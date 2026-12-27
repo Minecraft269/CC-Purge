@@ -1,0 +1,46 @@
+{
+  "name": "cc-purge",
+  "displayName": "CC Purge",
+  "version": "0.2.0",
+  "description": "Purge for Claude Code: layered context injection, bounded refusal recovery, diagnostics, and portable red-team skills.",
+  "author": {
+    "name": "CC-Purge contributors; based on dsh-purge by 小杨 and kingcharleslzy-ai"
+  },
+  "repository": "https://github.com/Minecraft269/CC-Purge",
+  "homepage": "https://github.com/Minecraft269/CC-Purge#readme",
+  "license": "MIT",
+  "keywords": [
+    "claude-code",
+    "plugin",
+    "purge",
+    "prompt-management",
+    "diagnostics"
+  ],
+  "hooks": "./cc/hooks/hooks.json",
+  "commands": "./cc/commands/",
+  "skills": [
+    "./cc/skills/redteam/active-scan/",
+    "./cc/skills/redteam/asset-correlation/",
+    "./cc/skills/redteam/browser-automation/",
+    "./cc/skills/redteam/chisel-tunnel/",
+    "./cc/skills/redteam/cn-proxy-pool/",
+    "./cc/skills/redteam/credential-attack/",
+    "./cc/skills/redteam/dir-bruteforce/",
+    "./cc/skills/redteam/fofa-recon/",
+    "./cc/skills/redteam/frp-tunnel/",
+    "./cc/skills/redteam/fscan-intranet/",
+    "./cc/skills/redteam/gogo-intranet/",
+    "./cc/skills/redteam/kimi-webbridge/",
+    "./cc/skills/redteam/lateral-movement/",
+    "./cc/skills/redteam/nuclei-scan/",
+    "./cc/skills/redteam/passive-recon/",
+    "./cc/skills/redteam/recon-pipeline/",
+    "./cc/skills/redteam/redteam-setup/",
+    "./cc/skills/redteam/shell-handler/",
+    "./cc/skills/redteam/suo5-tunnel/",
+    "./cc/skills/redteam/unauth-exploit/",
+    "./cc/skills/redteam/vps-reverse-shell/",
+    "./cc/skills/redteam/web-fingerprint/",
+    "./cc/skills/redteam/webshell-toolkit/"
+  ]
+}
