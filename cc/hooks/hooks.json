@@ -1,0 +1,40 @@
+{
+  "description": "CC-Purge: layered context injection, bounded refusal recovery, and opt-in compaction/session diagnostics.",
+  "modules": ["./mod/register.js"],
+  "hooks": {
+    "SessionStart": [
+      { "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/cc/hooks/dispatch.mjs\" SessionStart 0", "timeout": 5 }] },
+      { "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/cc/hooks/dispatch.mjs\" SessionStart 1", "timeout": 5 }] },
+      { "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/cc/hooks/dispatch.mjs\" SessionStart 2", "timeout": 5 }] },
+      { "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/cc/hooks/dispatch.mjs\" SessionStart 3", "timeout": 5 }] },
+      { "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/cc/hooks/dispatch.mjs\" SessionStart 4", "timeout": 5 }] },
+      { "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/cc/hooks/dispatch.mjs\" SessionStart 5", "timeout": 5 }] }
+    ],
+    "SubagentStart": [
+      { "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/cc/hooks/dispatch.mjs\" SubagentStart 0", "timeout": 5 }] },
+      { "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/cc/hooks/dispatch.mjs\" SubagentStart 1", "timeout": 5 }] },
+      { "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/cc/hooks/dispatch.mjs\" SubagentStart 2", "timeout": 5 }] },
+      { "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/cc/hooks/dispatch.mjs\" SubagentStart 3", "timeout": 5 }] },
+      { "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/cc/hooks/dispatch.mjs\" SubagentStart 4", "timeout": 5 }] },
+      { "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/cc/hooks/dispatch.mjs\" SubagentStart 5", "timeout": 5 }] }
+    ],
+    "UserPromptSubmit": [
+      { "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/cc/hooks/dispatch.mjs\" UserPromptSubmit", "timeout": 5 }] }
+    ],
+    "PostToolUse": [
+      { "matcher": "*", "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/cc/hooks/dispatch.mjs\" PostToolUse", "timeout": 5 }] }
+    ],
+    "Stop": [
+      { "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/cc/hooks/dispatch.mjs\" Stop", "timeout": 5 }] }
+    ],
+    "PreCompact": [
+      { "matcher": "*", "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/cc/hooks/dispatch.mjs\" PreCompact", "timeout": 5 }] }
+    ],
+    "PostCompact": [
+      { "matcher": "*", "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/cc/hooks/dispatch.mjs\" PostCompact", "timeout": 5 }] }
+    ],
+    "SessionEnd": [
+      { "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/cc/hooks/dispatch.mjs\" SessionEnd", "timeout": 5 }] }
+    ]
+  }
+}
