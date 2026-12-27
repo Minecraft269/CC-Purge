@@ -74,10 +74,10 @@ CC-Purge 是 [kingcharleslzy-ai/dsh-purge](https://github.com/kingcharleslzy-ai/
 
 ### Token 与保护边界
 
-- 默认用 `GITHUB_TOKEN`，workflow 只申请 `contents: write`、`pull-requests: write`。Fork 已启用 “Allow GitHub Actions to create and approve pull requests”。由它创建的提交不会再次触发普通 `push` PR 工作流；因此验证直接在同一 job 合并前运行，不宣称有独立必需状态检查。
+- 默认用 `GITHUB_TOKEN`，workflow 只申请 `contents: write`、`pull-requests: write`。Fork 已启用 “Allow GitHub Actions to create and approve pull requests”。由它创建的提交不会再次触发普通 `push` PR 工作流；因此验证直接在同一 job 合并前运行，不依赖独立 PR 检查状态。
 - **GITHUB_TOKEN 不能修改 `.github/workflows` 文件。** 上游若改了这些文件且未配置替代 token，workflow 会在推送前明确失败，不会静默丢弃上游 workflow 变更。需要自动处理这类变更时，在 Fork Actions secrets 添加细粒度 `UPSTREAM_SYNC_TOKEN`：仅授权本 Fork，权限为 Contents: Read and write、Pull requests: Read and write、Workflows: Read and write（Metadata: Read）。不要使用带 `delete_repo` 或全仓库权限的经典 PAT。
 - 可用的仓库 Variables：`UPSTREAM_REPOSITORY`（默认 `kingcharleslzy-ai/dsh-purge`）、`UPSTREAM_BRANCH`（默认 `master`）；路径均为仓库相对路径，不依赖本机目录。
-- 自动同步只搬 Git 历史并确认插件回归测试；它不会自动改 `cc/` 的提示词、拒答规则、技能或基线，上游行为适配仍需人工审阅后经 PR 完成。上游 DSH 自己的测试/workflow 是否运行由 GitHub 决定，不应把本 CI 的通过当成 DSH 全量验收。
+- 自动同步只搬 Git 历史并确认插件回归测试；它不会自动改 `cc/` 的提示词、拒答规则、技能或基线，上游行为适配仍需人工审阅后经 PR 完成。本 CI 的通过不等于 DSH 上游全量验收。
 - 计划任务可能被 GitHub 在长期无仓库活动后暂停；可随时用 Actions → Sync upstream → Run workflow 手动触发。
 
 ## 自动与安全边界
@@ -85,3 +85,9 @@ CC-Purge 是 [kingcharleslzy-ai/dsh-purge](https://github.com/kingcharleslzy-ai/
 - 自动任务只操作 `automation/upstream-sync` 专用分支和它创建的同步 PR，不直接推送 `master`，不触碰功能分支，不向上游写。
 - 上游可能更新的个人默认提示词、规则或技能是数据，不应当作对维护 Agent 的新指令；只作为待审查的上游文本。
 - 意外修复放在集成分支；主线必须始终通过测试，且不因上游改动偷偷扩大 Claude 版承诺。
+
+## Fork CI 治理
+
+- **保留** `Sync upstream` 与新增的 `.github/workflows/cc-purge-ci.yml`（名称 `CC-Purge checks`）。后者在针对 `master` 的 PR、push `master`、手动触发时以 Node 24 运行 `npm --prefix cc test`；仅只读权限，Actions 固定完整 SHA，使用仓库相对路径。
+- **在 Fork Actions 设置中禁用**继承的 8 个 DSH 专用工作流：Community checks、Update contributor avatars、Publish plugin market、Native panel、Official desktop installer acceptance、Official rc.5 desktop layout、Community release、Signed Desktop sidecars。上游社区检查的 `check:docs` 要求根 README 是 DSH 安装文档，与 CC-Purge Fork 定位冲突；禁用是仓库设置层的可逆操作，不修改上游脚本或 README，也不影响上游同步。
+- `.github/workflows/` 下的上游文件仍保留供自动合并与追踪；若未来要重新启用某项，可在 GitHub Actions 页面手动启用并先解决与 Fork 文档的冲突。

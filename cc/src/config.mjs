@@ -14,7 +14,7 @@ export const DEFAULT_CONFIG = Object.freeze({
     maxChunkChars: 9000
   }),
   filters: Object.freeze({ agents: Object.freeze([]), models: Object.freeze([]), excludeSessions: Object.freeze([]) }),
-  refusalRetry: Object.freeze({ enabled: true, maxAttempts: 3, seed: true, decompose: true }),
+  refusalRetry: Object.freeze({ enabled: true, maxAttempts: 4, seed: true, decompose: true }),
   mod: Object.freeze({ enabled: true, nativePrompt: false, toolAudit: true, commands: true, uiStatus: true }),
   diagnostics: Object.freeze({ verbose: false })
 });

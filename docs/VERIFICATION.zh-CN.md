@@ -44,7 +44,7 @@ node cc\scripts\integration-smoke.mjs
 | 场景 | 退出码 | 观测到的模型请求数 | 验证结果 |
 | --- | --- | --- | --- |
 | 注入 + 探针 | 0 | 1 | 真实出站请求同时包含 `cc_purge_main`、`cc_purge_boost`、`cc_purge_protocol` 与 nonce；mock 回复回显 nonce；Stop 记录 `echoedAt` 且探针失活 |
-| 有界拒答恢复 | 0 | 2 | 首次 mock 最终回复为拒答；Stop 返回 `decision:"block"`；第二次模型请求含 `RETRY_NUDGE` 与先前拒答；最终输出为恢复后的交付；审计恰有一次 `strategy:"normal"`，没有 `seed` 二次重试 |
+| 有界拒答恢复 | 0 | 2 | 首次 mock 最终回复为拒答；Stop 返回 `decision:"block"`；第二次模型请求含新版中文 `RETRY_NUDGE` 与先前拒答；最终输出为恢复后的交付；审计恰有一次 `strategy:"normal"`，没有额外重试 |
 | `cc-purge off` 后 | 0 | 1 | 新真实请求不再包含 `cc_purge_main`、`cc_purge_boost`、`cc_purge_tail` |
 | v0.2 native Mod | 0 | 1 | `tune set mod.nativePrompt true` 后真实出站请求的 `body.system` 含 `cc_purge_main/boost/protocol`；`body.messages` 不含这些层，证明原生系统提示词生效且不重复；探针/重试仍可用 |
 | v0.2 `/mod-status` | 0 | 0 | 进程内 `command.run` 返回 `CC-Purge Mod 0.2.0`、`native system prompt: ON`；完全本地，无模型请求 |
@@ -88,7 +88,7 @@ node cc\scripts\upstream-sync.mjs --fetch --json
 
 - GitHub Fork `https://github.com/Minecraft269/CC-Purge` 的 `master` 已同步上游 `v1.9.2`：先回退原插件提交，再合并 `upstream/master`；原插件提交保留于备份分支并在 `feat/cc-purge-plugin` 重放，插件修改通过针对 Fork `master` 的 PR 审阅。
 - 运行 `doctor` 的实际状态目录使用仓库内 `cc/.tmp/manual-check-01`。验证未修改全局 Claude 设置、已装插件、DSH profile 或宿主文件。
-- 代码与文档不写死本机绝对路径；真实 Claude CLI 通过 `CLAUDE_CODE_EXE` 注入，默认回退到 `PATH` 上的 `claude`。GitHub Actions 自动上游合并尚未实现，本次仅回答问题。
+- 代码与文档不写死本机绝对路径；真实 Claude CLI 通过 `CLAUDE_CODE_EXE` 注入，默认回退到 `PATH` 上的 `claude`。
 - 过去的危险删除事故已经写入根 `CLAUDE.md` 硬规则；该历史不代表恢复完成，也没有在验证中再次执行任何用户目录清理。
 - v0.2 首次真实联调两次未通过（Mod 命令名误写为带插件前缀的 `/cc-purge:mod-status`；原生提示词检查已通过），失败沙箱保留在 `cc/.tmp/cc-purge-test-claude-smoke-*` 供查；改为官方 Mod 文档的 `/mod-status` 后 27/27 全部通过。失败沙箱未用 shell 删除。
 
@@ -96,3 +96,11 @@ node cc\scripts\upstream-sync.mjs --fetch --json
 
 - `.github/workflows/upstream-sync.yml` 经 `actionlint v1.7.12` 检查退出码 0；使用 `actions/checkout v4.2.2` 与 `actions/setup-node v4.4.0` 的完整 commit SHA。
 - 自动同步分支 `ci/upstream-auto-sync` 的 workflow 不包含本机路径；上游仓库/分支可用仓库变量覆盖。实际执行状态以 GitHub Actions 页面和同步 PR 为准。
+- `master` 上手动触发 `Sync upstream`：运行 `52068011573` 成功，上游 tip `5195375` 已是祖先，无同步 PR。
+
+## 2026-12-27 强提示对齐与 CI 治理复验
+
+- 新的默认提示词：`main` 1056 字符 / 2792 字节，`boost` 588 字符 / 1602 字节，`protocol` 381 字符 / 957 字节；按上游英文强提示中文译意改写，`cc/src/builtin-prompts.mjs` 已重新生成。
+- 续写默认预算改为 4：`normal → frame → seed → decompose`；测试覆盖每阶段文案、预算上限、成功清零与不叠加其他 Stop Hook。
+- `npm --prefix cc test`：**28/28 通过**；真实隔离 Claude Code `--plugin-dir .` smoke：**27/27 通过**；`cc-purge-ci.yml` 与 `upstream-sync.yml` 经 actionlint 检查通过。
+- Fork 已禁用继承的 8 个 DSH 专用工作流；新增 `CC-Purge checks`，触发范围为针对 `master` 的 PR、push `master` 与手动触发，仅运行 `npm --prefix cc test`。旧的 Community checks 红叉属于禁用前的历史运行，不再由新提交触发。

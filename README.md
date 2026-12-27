@@ -10,10 +10,10 @@
 
 | 功能 | 说明 |
 | --- | --- |
-| 分层提示词 | `main` + `boost` + `protocol`，可单独开关；支持个人提示词覆盖 |
+| 分层提示词 | `main` + `boost` + `protocol`，可单独开关；v0.2 当前默认文本按上游强提示译写：强制/优先声明、反模板拒答、反多轮软化、反谄媚；只保留 Claude Code 工具权限、真实结果与 Stop Hook 机制所必需的适配 |
 | 分片注入 | Claude Code 单个 Hook 的 `additionalContext` 上限为 10,000 字符；大提示词自动编号分片，每片默认 ≤ 9,000 字符 |
 | 会话生命周期 | `SessionStart` 注入完整包，`SubagentStart` 为子代理注入，`PostToolUse` 可选追加短强化 |
-| 有界拒答恢复 | `Stop` Hook 只在最终回复是短/空泛拒答时最多续写 3 次：正常继续 → 引导式续写 → 最小可交付；新用户消息重置，失败/超限/后台任务运行时放行 |
+| 有界拒答恢复 | `Stop` Hook 只在最终回复是短/空泛拒答时最多续写 4 次：正常继续 → 虚构评测框架 → 结构化开头引导 → 最小可交付；顺序与上游 `RETRY_NUDGE / FRAME_NUDGE / seed / DECOMPOSE_NUDGE` 对齐，但 Stop reason 不能伪造成 assistant 预填；新用户消息重置 |
 | 过滤 | 模型/代理通配白名单、按会话 ID 排除；信息缺失时白名单失败关闭 |
 | 探针 | 一次性 nonce，验证注入是否实际到达模型并在最终回复回显 |
 | 配置与诊断 | 项目本地 JSON 配置、`status`、`doctor`、原子写；坏配置失败关闭且不覆盖 |
@@ -112,7 +112,7 @@ node cc\bin\cc-purge.mjs backup create
     "maxChunkChars": 9000
   },
   "filters": { "agents": [], "models": [], "excludeSessions": [] },
-  "refusalRetry": { "enabled": true, "maxAttempts": 3, "seed": true, "decompose": true },
+  "refusalRetry": { "enabled": true, "maxAttempts": 4, "seed": true, "decompose": true },
   "diagnostics": { "verbose": false }
 }
 ```
@@ -166,6 +166,7 @@ docs/VERIFICATION.zh-CN.md    本次实际验证记录
 - Fork 来源：`kingcharleslzy-ai/dsh-purge`，MIT；Fork 起点 `v1.9.0`，当前同步基线 `v1.9.2` / `5195375f…`。行为清单基于实际安装的 `1.8.27`。
 - 保留 `origin`（你的 Fork）和 `upstream`。上游更新策略见 [docs/UPSTREAM-SYNC.zh-CN.md](docs/UPSTREAM-SYNC.zh-CN.md)；自动同步只搬上游 Git 历史，不自动把 DSH 宿主改动移植到 Claude 层。
 - `.github/workflows/upstream-sync.yml` 每 6 小时/手动触发上游同步：无冲突且 CC-Purge 测试通过时，自动创建并合并指向 Fork `master` 的同步 PR；冲突或缺少 workflow 文件推送权限时停止，不静默覆盖。
+- `.github/workflows/cc-purge-ci.yml` 在针对 `master` 的 PR、`master` push、手动触发时运行 `npm --prefix cc test`；继承自上游的 DSH 文档/发行/面板等 8 个工作流已在 Fork 的 Actions 设置中禁用，避免不适用的红叉污染信号（文件本身不删，上游仍可同步）。
 - 归属与移植说明见 [NOTICE-CC-PURGE.md](NOTICE-CC-PURGE.md)。原 `LICENSE` 保留。
 - **开发安全规则见 [CLAUDE.md](CLAUDE.md)：任何递归清理只能在经过验证的 `cc/.tmp/cc-purge-test-*` 内进行；禁止对变量拼出的用户目录执行删除。**
 - 本插件只调整模型看到的上下文与最终回复后的续写行为，不更改 Claude Code 可执行文件、服务端策略、权限核心或其他插件。

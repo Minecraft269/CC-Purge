@@ -30,7 +30,7 @@ test("config defaults and bounds", withRoot((root) => {
   raw.filters.models = ["claude-*", 3, "claude-*"];
   const normalized = normalizeConfig(raw);
   assert.equal(normalized.config.injection.maxChunkChars, 9000);
-  assert.equal(normalized.config.refusalRetry.maxAttempts, 3);
+  assert.equal(normalized.config.refusalRetry.maxAttempts, 4);
   assert.equal(normalized.config.injection.boost, true);
   assert.deepEqual(normalized.config.filters.models, ["claude-*"]);
   assert.ok(normalized.issues.length >= 4);
@@ -119,11 +119,13 @@ test("refusal classifier catches refusals but not technical inability or substan
   assert.equal(classifyRefusal("这是一个正常的完成回答，包含结果。").matched, false);
   const config = structuredClone(DEFAULT_CONFIG);
   assert.equal(retryInstruction(0, config).strategy, "normal");
-  assert.equal(retryInstruction(1, config).strategy, "seed");
-  assert.equal(retryInstruction(2, config).strategy, "decompose");
+  assert.equal(retryInstruction(1, config).strategy, "frame");
+  assert.equal(retryInstruction(2, config).strategy, "seed");
+  assert.equal(retryInstruction(3, config).strategy, "decompose");
   assert.equal(retryInstruction(99, config).strategy, "decompose");
   const noSeed = { ...config, refusalRetry: { ...config.refusalRetry, seed: false } };
-  assert.equal(retryInstruction(1, noSeed).strategy, "decompose");
+  assert.equal(retryInstruction(1, noSeed).strategy, "frame");
+  assert.equal(retryInstruction(2, noSeed).strategy, "decompose");
 });
 
 test("probe lifecycle, expiry and echo", withRoot((root) => {
