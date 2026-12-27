@@ -227,7 +227,7 @@ try {
   const run5 = await runClaude("/mod-status");
   report.runs.push({ name: "mod-command", code: run5.code, timedOut: run5.timedOut, requests: requests.length });
   check("Mod command exits zero", run5.code === 0 && !run5.timedOut, `code=${run5.code} stdout=${run5.stdout.slice(0, 600)} stderr=${run5.stderr.slice(0, 700)}`);
-  check("Mod command reached in-process handler", run5.stdout.includes("CC-Purge Mod 0.3.0") && run5.stdout.includes("native system prompt: ON"), run5.stdout.slice(0, 500));
+  check("Mod command reached in-process handler", run5.stdout.includes("CC-Purge Mod 0.3.1") && run5.stdout.includes("native system prompt: ON"), run5.stdout.slice(0, 500));
   check("Mod command was local and made no model request", requests.length === 0, `requests=${requests.length}`);
   report.ok = report.checks.every((entry) => entry.ok);
 } catch (error) {

@@ -9,8 +9,8 @@
     {
       "name": "cc-purge",
       "source": "./",
-      "version": "0.3.0",
-      "description": "CC-Purge 0.3.0: Purge for Claude Code — upstream-aligned English prompts, native Mod composition, bounded refusal recovery, diagnostics, backups and portable red-team skills.",
+      "version": "0.3.1",
+      "description": "CC-Purge 0.3.1: Purge for Claude Code — upstream-aligned English prompts, native Mod composition, user-level config fallback, diagnostics and portable red-team skills.",
       "category": "productivity",
       "keywords": [
         "claude-code",

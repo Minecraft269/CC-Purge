@@ -1,6 +1,6 @@
 # CC-Purge 与 DSH Purge 的能力对照
 
-行为基线：已安装的 DSH `dsh-purge-community@1.8.27`（官方市场提交 `679a5e59…`，DSH `0.3.0-rc.5`）。Claude 版代码写在 Fork 基点之后的新目录；当前插件版本 `0.3.0`。
+行为基线：已安装的 DSH `dsh-purge-community@1.8.27`（官方市场提交 `679a5e59…`，DSH `0.3.0-rc.5`）。Claude 版代码写在 Fork 基点之后的新目录；当前插件版本 `0.3.1`。
 
 设计原则：**只使用 Claude Code 官方插件接口；不伪造 DSH 宿主补丁数量，不把近似能力写成完全等价。**
 
