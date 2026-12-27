@@ -20,7 +20,7 @@ const stateDir = path.join(root, ".claude", "cc-purge");
 fs.mkdirSync(configDir, { recursive: true });
 fs.mkdirSync(stateDir, { recursive: true });
 
-const claudeExe = process.env.CLAUDE_CODE_EXE || (fs.existsSync("D:\\AGENTS\\Claude Code\\claude-code-main\\claude.exe") ? "D:\\AGENTS\\Claude Code\\claude-code-main\\claude.exe" : "claude");
+const claudeExe = process.env.CLAUDE_CODE_EXE || "claude";
 const requests = [];
 let responder = () => ({ text: "No responder configured." });
 

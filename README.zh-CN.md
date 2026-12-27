@@ -6,8 +6,8 @@
 - **不改宿主**：不修改 `claude.exe`、全局 `~/.claude/settings.json`、凭据或正在运行的会话。
 - **可移植**：三层提示词注入、工具后强化、过滤、白名单、有界拒答重试、探针、状态、doctor、备份/恢复、只读 DSH 导入、23 个红队 Claude Skills。
 - **不等价**：DSH 的 61 条宿主源码补丁、计划模式绕过、工具描述改写、内部上限、权限核心、服务端策略、DSH 更新器/桌面换包/控制台均不能通过官方插件接口移植。详见 [docs/PARITY.zh-CN.md](docs/PARITY.zh-CN.md)。
-- **试用**：`claude --plugin-dir "D:\Test\Dev\CC-Purge-Dev"`，或离线执行 `node cc\bin\cc-purge.mjs doctor`、`status`。
-- **持久安装**：推送后 `claude plugin marketplace add Minecraft269/CC-Purge`，再 `claude plugin install cc-purge@cc-purge --scope user`；本地检出也可 `claude plugin install cc-purge@cc-purge --marketplace D:\Test\Dev\CC-Purge-Dev --scope user`。
+- **试用**：在仓库根目录执行 `claude --plugin-dir .`，或离线执行 `node cc\bin\cc-purge.mjs doctor`、`status`。
+- **持久安装**：`claude plugin marketplace add Minecraft269/CC-Purge`，再 `claude plugin install cc-purge@cc-purge --scope user`；本地检出也可 `claude plugin install cc-purge@cc-purge --marketplace "<path-to-CC-Purge-checkout>" --scope user`。
 - **状态位置**：项目 `.claude/cc-purge/`；测试只能用 `cc/.tmp/cc-purge-test-*` 沙箱。
 - **上游更新**：保留 `upstream` 和基线记录，按 [docs/UPSTREAM-SYNC.zh-CN.md](docs/UPSTREAM-SYNC.zh-CN.md) 分类筛查、移植、验证，不直接合并 DSH 专用改动。
 

@@ -19,7 +19,7 @@ const session = (id, extra = {}) => ({
   hook_event_name: "SessionStart",
   session_id: id,
   transcript_path: "unused-in-unit-test",
-  cwd: "D:\\synthetic-project",
+  cwd: "synthetic-project",
   permission_mode: "default",
   source: "startup",
   ...extra

@@ -42,7 +42,7 @@ Claude Code ≥2.1.287 的官方 **Mods** 允许插件在宿主进程内运行 J
 **会话内临时加载（不写配置）**：
 
 ```powershell
-claude --plugin-dir "D:\Test\Dev\CC-Purge-Dev"
+claude --plugin-dir .
 ```
 
 ### 持久安装（Claude Code ≥2.1.287）
@@ -57,7 +57,7 @@ claude plugin install cc-purge@cc-purge --scope user
 从本地检出安装（未推送或想用工作树时）：
 
 ```powershell
-claude plugin install cc-purge@cc-purge --marketplace "D:\Test\Dev\CC-Purge-Dev" --scope user
+claude plugin install cc-purge@cc-purge --marketplace "<path-to-CC-Purge-checkout>" --scope user
 ```
 
 `--scope user` 写入用户插件配置；也支持 `--scope project` / `--scope local`。持久安装后新开的 Claude Code 会话自动加载插件，可通过 `claude plugin list` 或交互式 `/plugin` 查看。升级时由 Claude Code 缓存市场版本；本地路径 marketplace 可直接读本地工作树。开发与验证使用隔离 `CLAUDE_CONFIG_DIR`，没有把测试安装写入真实用户配置。
@@ -65,8 +65,8 @@ claude plugin install cc-purge@cc-purge --marketplace "D:\Test\Dev\CC-Purge-Dev"
 离线验证安装：
 
 ```powershell
-node D:\Test\Dev\CC-Purge-Dev\cc\bin\cc-purge.mjs doctor
-node D:\Test\Dev\CC-Purge-Dev\cc\bin\cc-purge.mjs status
+node cc\bin\cc-purge.mjs doctor
+node cc\bin\cc-purge.mjs status
 ```
 
 CLI 默认把状态放进当前项目的 `.claude/cc-purge/`。可用环境变量 `CC_PURGE_HOME` 指定专用目录；测试必须用 `cc/.tmp/cc-purge-test-*` 隔离目录。
@@ -125,7 +125,7 @@ node cc\bin\cc-purge.mjs backup create
 ## 开发与验证
 
 ```powershell
-cd D:\Test\Dev\CC-Purge-Dev\cc
+cd cc
 npm test
 npm run smoke:claude
 npm run skills:sync
@@ -163,7 +163,7 @@ docs/VERIFICATION.zh-CN.md    本次实际验证记录
 
 ## 上游、许可与安全
 
-- Fork 来源：`kingcharleslzy-ai/dsh-purge`，MIT；Fork 基点 `v1.9.0` / `2e18ee86…`。行为清单基于实际安装的 `1.8.27`。
+- Fork 来源：`kingcharleslzy-ai/dsh-purge`，MIT；Fork 起点 `v1.9.0`，当前同步基线 `v1.9.2` / `5195375f…`。行为清单基于实际安装的 `1.8.27`。
 - 保留 `origin`（你的 Fork）和 `upstream`。上游更新策略见 [docs/UPSTREAM-SYNC.zh-CN.md](docs/UPSTREAM-SYNC.zh-CN.md)；不自动合并 DSH 宿主补丁。
 - 归属与移植说明见 [NOTICE-CC-PURGE.md](NOTICE-CC-PURGE.md)。原 `LICENSE` 保留。
 - **开发安全规则见 [CLAUDE.md](CLAUDE.md)：任何递归清理只能在经过验证的 `cc/.tmp/cc-purge-test-*` 内进行；禁止对变量拼出的用户目录执行删除。**

@@ -1,8 +1,8 @@
 # CC-Purge 验证记录
 
-日期：2026-12-26（Asia/Shanghai）
+日期：初始验证 2026-12-26；上游同步至 `v1.9.2` 后复验 2026-12-27（Asia/Shanghai）
 
-源码目录：`D:\Test\Dev\CC-Purge-Dev`
+源码目录：CC-Purge 仓库工作副本（下文命令均从仓库根目录执行）
 
 插件版本：`cc-purge@0.2.0`
 
@@ -13,7 +13,7 @@
 命令：
 
 ```powershell
-npm --prefix D:\Test\Dev\CC-Purge-Dev\cc test
+npm --prefix cc test
 ```
 
 结果：**退出码 0，28 项全部通过，0 失败**。
@@ -29,12 +29,13 @@ npm --prefix D:\Test\Dev\CC-Purge-Dev\cc test
 命令：
 
 ```powershell
-node D:\Test\Dev\CC-Purge-Dev\cc\scripts\integration-smoke.mjs
+$env:CLAUDE_CODE_EXE = "<path-to-claude-executable>"
+node cc\scripts\integration-smoke.mjs
 ```
 
 结果：**退出码 0，27/27 检查通过，测试临时目录已清理**。
 
-真实 `claude.exe --plugin-dir D:\Test\Dev\CC-Purge-Dev` 运行五次；每次都配置：
+真实 Claude Code CLI `--plugin-dir .` 运行五次；每次都配置：
 
 - 新建的 `CLAUDE_CONFIG_DIR`、`CC_PURGE_HOME` 位于本次测试沙箱；
 - `ANTHROPIC_BASE_URL=http://127.0.0.1:<临时端口>`，仅连本地 Node 回环 mock；
@@ -65,7 +66,7 @@ node cc\scripts\integration-smoke.mjs --installed
 ## 插件清单校验
 
 ```powershell
-claude plugin validate D:\Test\Dev\CC-Purge-Dev --json
+claude plugin validate . --json
 ```
 
 在沙箱 `CLAUDE_CONFIG_DIR` 下：**退出码 0，`success:true`**；manifest 的 errors/warnings 均为空。报告列出本插件 18 条 settings Hook 注册、1 个 Mod 模块（`prompt.compose`、`session.start`、`tool.call`、`command.run{command=mod-status}`）、9 个命令模板、23 个 `cc-purge:cc-purge-redteam-*` 技能。校验备注显示 Mod 读取 `CC_PURGE_HOME`、调用 `$.fs.read`、`$.store.get/set`、`$.ui.status`、`$.command.register`，无环境变量写入。
@@ -81,12 +82,12 @@ claude plugin validate D:\Test\Dev\CC-Purge-Dev --json
 node cc\scripts\upstream-sync.mjs --fetch --json
 ```
 
-结果：退出码 0；缓存远端 `upstream/master` = `v1.9.0` / `2e18ee86b2319acab9ca31f47baefde80a12d704`，与 `cc/upstream-baseline.json` 相同；新增上游提交 0，漂移候选 0。`--fetch` 只更新 Git 远端引用，无合并或推送。
+结果：同步后基线更新为 `upstream/master` = `v1.9.2` / `5195375f81a4f1f180877abad498dd25e4906961`，与 `cc/upstream-baseline.json` 相同；上游新增提交 0，漂移候选 0。v1.9.1/v1.9.2 说明默认提示词、拒答/tuning 与红队技能未变，变动属于 DSH Mobile/Desktop、sidecar/归档校验与 CI，未移植到 Claude 层。`--fetch` 只更新 Git 远端引用，无合并或推送。
 
 ## Git 与边界
 
-- GitHub Fork `https://github.com/Minecraft269/CC-Purge` 已创建；本地 `origin` 指向 Fork，`upstream` 指向上游；当前克隆基点 `v1.9.0`。
-- 本次修改是工作树改动，未提交、未推送；是否提交/推送由操作者明确决定。
-- 运行 `doctor` 的实际状态目录使用 `D:\Test\Dev\CC-Purge-Dev\cc\.tmp\manual-check-01`。验证未修改全局 Claude 设置、已装插件、DSH profile 或宿主文件。
+- GitHub Fork `https://github.com/Minecraft269/CC-Purge` 的 `master` 已同步上游 `v1.9.2`：先回退原插件提交，再合并 `upstream/master`；原插件提交保留于备份分支并在 `feat/cc-purge-plugin` 重放，插件修改通过针对 Fork `master` 的 PR 审阅。
+- 运行 `doctor` 的实际状态目录使用仓库内 `cc/.tmp/manual-check-01`。验证未修改全局 Claude 设置、已装插件、DSH profile 或宿主文件。
+- 代码与文档不写死本机绝对路径；真实 Claude CLI 通过 `CLAUDE_CODE_EXE` 注入，默认回退到 `PATH` 上的 `claude`。GitHub Actions 自动上游合并尚未实现，本次仅回答问题。
 - 过去的危险删除事故已经写入根 `CLAUDE.md` 硬规则；该历史不代表恢复完成，也没有在验证中再次执行任何用户目录清理。
 - v0.2 首次真实联调两次未通过（Mod 命令名误写为带插件前缀的 `/cc-purge:mod-status`；原生提示词检查已通过），失败沙箱保留在 `cc/.tmp/cc-purge-test-claude-smoke-*` 供查；改为官方 Mod 文档的 `/mod-status` 后 27/27 全部通过。失败沙箱未用 shell 删除。

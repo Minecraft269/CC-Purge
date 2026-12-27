@@ -2,15 +2,17 @@
   "schemaVersion": 1,
   "upstream": {
     "repository": "https://github.com/kingcharleslzy-ai/dsh-purge",
-    "forkBaseTag": "v1.9.0",
-    "forkBaseCommit": "2e18ee86b2319acab9ca31f47baefde80a12d704"
+    "forkBaseTag": "v1.9.2",
+    "forkBaseCommit": "5195375f81a4f1f180877abad498dd25e4906961",
+    "previousForkBaseTag": "v1.9.0",
+    "previousForkBaseCommit": "2e18ee86b2319acab9ca31f47baefde80a12d704"
   },
   "behaviorReference": {
     "installedVersion": "1.8.27",
     "releaseTag": "v1.8.27",
     "releaseTagCommit": "f04f95ad5659fb09f2fd74d852f01197faa48b18",
     "officialMarketCommit": "679a5e5969d9a4cc4075192833ebfdf233317290",
-    "note": "Behavior inventory was inspected on the installed 1.8.27 build before this fork was created; the GitHub fork already contained upstream 1.9.0."
+    "note": "Behavior inventory was inspected on the installed 1.8.27 build before this fork was created. The fork started at upstream 1.9.0 and was synchronized to upstream 1.9.2 before the plugin work was reopened as a pull request."
   },
   "policy": "Do not merge DSH host changes by default. Inspect changes, port only portable prompt/refusal/skill/security improvements into cc/, and verify in an isolated Claude config."
 }
