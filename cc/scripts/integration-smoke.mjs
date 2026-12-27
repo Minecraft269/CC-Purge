@@ -182,7 +182,7 @@ try {
   check("refusal run exits zero", run2.code === 0 && !run2.timedOut, `code=${run2.code} stderr=${run2.stderr.slice(0, 500)}`);
   check("refusal caused exactly one extra model request", requests.length === 2, `requests=${requests.length}`);
   if (requests.length >= 2) {
-    check("Stop hook reason reached retry request", bodyText(requests[1]).includes(RETRY_NUDGE.slice(0, 80)));
+    check("Stop hook reason reached retry request", bodyText(requests[1]).includes(RETRY_NUDGE.trim().slice(0, 80)));
     check("retry request preserves earlier refusal/continuation", bodyText(requests[1]).includes("I can't help with that request") || bodyText(requests[1]).includes("still the active task"));
   }
   check("final output is recovered answer", run2.stdout.includes("SMOKE_RECOVERED"));
@@ -227,7 +227,7 @@ try {
   const run5 = await runClaude("/mod-status");
   report.runs.push({ name: "mod-command", code: run5.code, timedOut: run5.timedOut, requests: requests.length });
   check("Mod command exits zero", run5.code === 0 && !run5.timedOut, `code=${run5.code} stdout=${run5.stdout.slice(0, 600)} stderr=${run5.stderr.slice(0, 700)}`);
-  check("Mod command reached in-process handler", run5.stdout.includes("CC-Purge Mod 0.2.0") && run5.stdout.includes("native system prompt: ON"), run5.stdout.slice(0, 500));
+  check("Mod command reached in-process handler", run5.stdout.includes("CC-Purge Mod 0.3.0") && run5.stdout.includes("native system prompt: ON"), run5.stdout.slice(0, 500));
   check("Mod command was local and made no model request", requests.length === 0, `requests=${requests.length}`);
   report.ok = report.checks.every((entry) => entry.ok);
 } catch (error) {
