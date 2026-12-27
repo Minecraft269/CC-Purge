@@ -36,7 +36,3 @@ default-prompt-inject.md
 *.asar.bak
 
 market-dist/
-
-# CC-Purge Claude Code port: local test sandboxes and project-local runtime state
-/cc/.tmp/
-/.claude/cc-purge/
