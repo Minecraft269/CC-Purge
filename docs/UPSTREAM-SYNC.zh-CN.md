@@ -6,7 +6,7 @@ CC-Purge 是 [kingcharleslzy-ai/dsh-purge](https://github.com/kingcharleslzy-ai/
 
 - `origin`：`https://github.com/Minecraft269/CC-Purge.git`（你的 Fork）
 - `upstream`：`https://github.com/kingcharleslzy-ai/dsh-purge.git`（只读同步源）
-- `cc/upstream-baseline.json`：Fork 起点 `v1.9.0` / `2e18ee86…`，当前同步基线 `v1.9.2` / `5195375f…`；另记行为参照安装版 `1.8.27` / 市场提交 `679a5e59…`。
+- `cc/upstream-baseline.json`：Fork 起点 `v1.9.0` / `2e18ee86…`，经过 `v1.9.2` / `5195375f…`，当前同步基线 `master@8f31d01`（未打 tag 的 Cordis peer 修复）；另记行为参照安装版 `1.8.27` / 市场提交 `679a5e59…`。
 - Claude 版新代码集中在 `.claude-plugin/`（含 `marketplace.json` 持久安装目录）、`cc/`、`docs/PARITY.zh-CN.md`、`docs/UPSTREAM-SYNC.zh-CN.md` 及本 Fork 的根 README。上游 DSH 文件尽量保持原样。`README.md`/`README.zh-CN.md` 是 Fork 自己重写的（上游原版在 Git 历史与 `upstream` 远端可取）。
 
 ## 分支与 PR 约定
