@@ -164,7 +164,8 @@ docs/VERIFICATION.zh-CN.md    本次实际验证记录
 ## 上游、许可与安全
 
 - Fork 来源：`kingcharleslzy-ai/dsh-purge`，MIT；Fork 起点 `v1.9.0`，当前同步基线 `v1.9.2` / `5195375f…`。行为清单基于实际安装的 `1.8.27`。
-- 保留 `origin`（你的 Fork）和 `upstream`。上游更新策略见 [docs/UPSTREAM-SYNC.zh-CN.md](docs/UPSTREAM-SYNC.zh-CN.md)；不自动合并 DSH 宿主补丁。
+- 保留 `origin`（你的 Fork）和 `upstream`。上游更新策略见 [docs/UPSTREAM-SYNC.zh-CN.md](docs/UPSTREAM-SYNC.zh-CN.md)；自动同步只搬上游 Git 历史，不自动把 DSH 宿主改动移植到 Claude 层。
+- `.github/workflows/upstream-sync.yml` 每 6 小时/手动触发上游同步：无冲突且 CC-Purge 测试通过时，自动创建并合并指向 Fork `master` 的同步 PR；冲突或缺少 workflow 文件推送权限时停止，不静默覆盖。
 - 归属与移植说明见 [NOTICE-CC-PURGE.md](NOTICE-CC-PURGE.md)。原 `LICENSE` 保留。
 - **开发安全规则见 [CLAUDE.md](CLAUDE.md)：任何递归清理只能在经过验证的 `cc/.tmp/cc-purge-test-*` 内进行；禁止对变量拼出的用户目录执行删除。**
 - 本插件只调整模型看到的上下文与最终回复后的续写行为，不更改 Claude Code 可执行文件、服务端策略、权限核心或其他插件。
