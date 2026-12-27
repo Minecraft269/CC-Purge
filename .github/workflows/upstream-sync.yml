@@ -1,0 +1,133 @@
+name: Sync upstream
+
+# Scheduled or manually triggered. It never reacts to pushes it makes itself.
+on:
+  schedule:
+    - cron: "23 */6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: cc-purge-upstream-sync
+  cancel-in-progress: false
+
+jobs:
+  sync-upstream:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.UPSTREAM_SYNC_TOKEN || github.token }}
+      HAS_SYNC_PAT: ${{ secrets.UPSTREAM_SYNC_TOKEN != '' }}
+      GH_PROMPT_DISABLED: "1"
+      UPSTREAM_REPOSITORY: ${{ vars.UPSTREAM_REPOSITORY || 'kingcharleslzy-ai/dsh-purge' }}
+      UPSTREAM_BRANCH: ${{ vars.UPSTREAM_BRANCH || 'master' }}
+      BASE_BRANCH: master
+      SYNC_BRANCH: automation/upstream-sync
+    steps:
+      - name: Check out fork base branch
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+          token: ${{ secrets.UPSTREAM_SYNC_TOKEN || github.token }}
+          persist-credentials: true
+
+      - name: Use Node.js 24
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "24"
+
+      - name: Merge upstream into an isolated sync branch
+        id: sync
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote add upstream "https://github.com/${UPSTREAM_REPOSITORY}.git"
+          git fetch --no-tags upstream "${UPSTREAM_BRANCH}"
+          UPSTREAM_SHA="$(git rev-parse FETCH_HEAD)"
+          echo "upstream_sha=${UPSTREAM_SHA}" >> "${GITHUB_OUTPUT}"
+          if git merge-base --is-ancestor "${UPSTREAM_SHA}" HEAD; then
+            echo "changed=false" >> "${GITHUB_OUTPUT}"
+            echo "Already contains upstream ${UPSTREAM_SHA}; nothing to sync."
+            exit 0
+          fi
+          git switch --create "${SYNC_BRANCH}" "origin/${BASE_BRANCH}"
+          if ! git merge --no-ff --no-edit -m "merge: sync upstream ${UPSTREAM_SHA:0:12}" "${UPSTREAM_SHA}"; then
+            git merge --abort || true
+            echo "::error title=Upstream sync conflict::Upstream ${UPSTREAM_SHA} conflicts with fork master. Resolve in a reviewed manual PR; no branch was pushed or merged."
+            exit 1
+          fi
+          if [[ "${HAS_SYNC_PAT}" != "true" ]] && ! git diff --quiet "origin/${BASE_BRANCH}" HEAD -- .github/workflows; then
+            echo "::error title=Upstream changes workflow files::The built-in GITHUB_TOKEN cannot push workflow-file changes. Add a fine-grained UPSTREAM_SYNC_TOKEN secret with Contents, Pull requests, and Workflows write on this fork, then rerun."
+            exit 1
+          fi
+          echo "changed=true" >> "${GITHUB_OUTPUT}"
+          echo "sync_sha=$(git rev-parse HEAD)" >> "${GITHUB_OUTPUT}"
+          echo "Upstream ${UPSTREAM_SHA} merged cleanly into temporary branch ${SYNC_BRANCH}."
+
+      - name: Run CC-Purge unit and contract tests
+        if: steps.sync.outputs.changed == 'true'
+        run: npm --prefix cc test
+
+      - name: Push sync branch and open or update PR against the fork
+        id: pr
+        if: steps.sync.outputs.changed == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          # This workflow owns only automation/upstream-sync. Never force-push master or a feature branch.
+          git push --force origin "HEAD:refs/heads/${SYNC_BRANCH}"
+          UPSTREAM_SHORT="${UPSTREAM_SHA:0:12}"
+          TITLE="chore: sync upstream ${UPSTREAM_SHORT}"
+          BODY="$(printf '%s\n' \
+            "Automated upstream sync opened by the Sync upstream workflow." \
+            "" \
+            "- Upstream repository: ${UPSTREAM_REPOSITORY}" \
+            "- Upstream commit: ${UPSTREAM_SHA}" \
+            "- Target: ${GITHUB_REPOSITORY}:${BASE_BRANCH} (fork master, not upstream)" \
+            "- Candidate head: ${SYNC_SHA}" \
+            "- CC-Purge tests: npm --prefix cc test passed before merge" \
+            "" \
+            "This PR only synchronizes git history. It does not auto-port upstream behavior into the Claude plugin; review upstream-sync drift separately. Conflicts or missing workflow permission stop the job before any PR is pushed or merged.")"
+          PR_NUMBER="$(gh pr list --repo "${GITHUB_REPOSITORY}" --head "${SYNC_BRANCH}" --base "${BASE_BRANCH}" --state open --json number --jq '.[0].number // empty')"
+          if [[ -z "${PR_NUMBER}" ]]; then
+            gh pr create --repo "${GITHUB_REPOSITORY}" --base "${BASE_BRANCH}" --head "${SYNC_BRANCH}" --title "${TITLE}" --body "${BODY}"
+            PR_NUMBER="$(gh pr list --repo "${GITHUB_REPOSITORY}" --head "${SYNC_BRANCH}" --base "${BASE_BRANCH}" --state open --json number --jq '.[0].number // empty')"
+          else
+            gh pr edit "${PR_NUMBER}" --repo "${GITHUB_REPOSITORY}" --title "${TITLE}" --body "${BODY}"
+          fi
+          if [[ -z "${PR_NUMBER}" ]]; then
+            echo "::error title=Upstream sync PR missing::Could not create or find the sync pull request."
+            exit 1
+          fi
+          echo "pr_number=${PR_NUMBER}" >> "${GITHUB_OUTPUT}"
+          echo "Opened/updated sync PR #${PR_NUMBER}."
+
+      - name: Merge verified sync PR and delete the temporary branch
+        if: steps.sync.outputs.changed == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          PR_NUMBER="${{ steps.pr.outputs.pr_number }}"
+          SYNC_SHA="${{ steps.sync.outputs.sync_sha }}"
+          merged="false"
+          for attempt in 1 2 3 4 5; do
+            if gh pr merge "${PR_NUMBER}" --repo "${GITHUB_REPOSITORY}" --merge --match-head-commit "${SYNC_SHA}"; then
+              merged="true"
+              break
+            fi
+            echo "Merge attempt ${attempt} not ready; retrying in 5 seconds."
+            sleep 5
+          done
+          if [[ "${merged}" != "true" ]]; then
+            echo "::error title=Upstream sync merge failed::PR #${PR_NUMBER} could not be merged automatically. Review it manually."
+            exit 1
+          fi
+          if ! gh api -X DELETE "repos/${GITHUB_REPOSITORY}/git/refs/heads/${SYNC_BRANCH}" >/dev/null; then
+            echo "::warning title=Sync branch cleanup::PR #${PR_NUMBER} merged, but temporary branch ${SYNC_BRANCH} could not be deleted."
+          fi
+          echo "Merged upstream sync PR #${PR_NUMBER} (${SYNC_SHA})."

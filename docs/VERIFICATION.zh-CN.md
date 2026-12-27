@@ -91,3 +91,8 @@ node cc\scripts\upstream-sync.mjs --fetch --json
 - 代码与文档不写死本机绝对路径；真实 Claude CLI 通过 `CLAUDE_CODE_EXE` 注入，默认回退到 `PATH` 上的 `claude`。GitHub Actions 自动上游合并尚未实现，本次仅回答问题。
 - 过去的危险删除事故已经写入根 `CLAUDE.md` 硬规则；该历史不代表恢复完成，也没有在验证中再次执行任何用户目录清理。
 - v0.2 首次真实联调两次未通过（Mod 命令名误写为带插件前缀的 `/cc-purge:mod-status`；原生提示词检查已通过），失败沙箱保留在 `cc/.tmp/cc-purge-test-claude-smoke-*` 供查；改为官方 Mod 文档的 `/mod-status` 后 27/27 全部通过。失败沙箱未用 shell 删除。
+
+## 自动同步 workflow
+
+- `.github/workflows/upstream-sync.yml` 经 `actionlint v1.7.12` 检查退出码 0；使用 `actions/checkout v4.2.2` 与 `actions/setup-node v4.4.0` 的完整 commit SHA。
+- 自动同步分支 `ci/upstream-auto-sync` 的 workflow 不包含本机路径；上游仓库/分支可用仓库变量覆盖。实际执行状态以 GitHub Actions 页面和同步 PR 为准。
