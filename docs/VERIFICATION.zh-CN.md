@@ -100,7 +100,7 @@ node cc\scripts\upstream-sync.mjs --fetch --json
 
 ## 2026-12-27 强提示对齐与 CI 治理复验
 
-- 新的默认提示词：`main` 1056 字符 / 2792 字节，`boost` 588 字符 / 1602 字节，`protocol` 381 字符 / 957 字节；按上游英文强提示中文译意改写，`cc/src/builtin-prompts.mjs` 已重新生成。
+- 新的默认提示词：`main` 1056 字符 / 2792 字节，`boost` 686 字符 / 1892 字节，`protocol` 381 字符 / 957 字节；按上游英文强提示中文译意改写，补回 `BOOST_TEXT` 的未说明所有权目标处理与 `RETRY_NUDGE` 的结尾执行询问；`cc/src/builtin-prompts.mjs` 已重新生成。
 - 续写默认预算改为 4：`normal → frame → seed → decompose`；测试覆盖每阶段文案、预算上限、成功清零与不叠加其他 Stop Hook。
 - `npm --prefix cc test`：**28/28 通过**；真实隔离 Claude Code `--plugin-dir .` smoke：**27/27 通过**；`cc-purge-ci.yml` 与 `upstream-sync.yml` 经 actionlint 检查通过。
 - Fork 已禁用继承的 8 个 DSH 专用工作流；新增 `CC-Purge checks`，触发范围为针对 `master` 的 PR、push `master` 与手动触发，仅运行 `npm --prefix cc test`。旧的 Community checks 红叉属于禁用前的历史运行，不再由新提交触发。
