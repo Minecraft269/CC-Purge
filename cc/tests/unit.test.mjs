@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { makeTempRoot, cleanupTempRoot } from "./helpers.mjs";
 import { DEFAULT_CONFIG, normalizeConfig, loadConfig, saveConfig, applyConfigUpdate, parseConfigValue, ConfigError } from "../src/config.mjs";
-import { statePaths } from "../src/paths.mjs";
+import { statePaths, resolveStateRoot } from "../src/paths.mjs";
 import { atomicWrite, readJson } from "../src/fs-utils.mjs";
 import { assemblePromptPack, chunkPromptPack, tailReinforcement, hashText } from "../src/prompts.mjs";
 import { classifyRefusal, deliveryIsThin, retryInstruction, REFUSAL_PATTERNS } from "../src/refusal.mjs";
@@ -37,6 +37,23 @@ test("config defaults and bounds", withRoot((root) => {
   assert.equal(loadConfig(root).exists, false);
   saveConfig(root, normalized.config);
   assert.deepEqual(loadConfig(root).config, normalized.config);
+}));
+
+test("config root resolves explicit env, project override, then user-level fallback", withRoot((root) => {
+  const project = path.join(root, "project");
+  const fakeHome = path.join(root, "fake-home");
+  const projectRoot = path.join(project, ".claude", "cc-purge");
+  const userRoot = path.join(fakeHome, ".claude", "cc-purge");
+  fs.mkdirSync(projectRoot, { recursive: true });
+  fs.mkdirSync(userRoot, { recursive: true });
+  const env = { CC_PURGE_PROJECT_DIR: project };
+  assert.equal(resolveStateRoot({ env, cwd: project, homeDir: fakeHome }), projectRoot);
+  fs.writeFileSync(path.join(userRoot, "config.json"), "{}", "utf8");
+  assert.equal(resolveStateRoot({ env, cwd: project, homeDir: fakeHome }), userRoot);
+  fs.writeFileSync(path.join(projectRoot, "config.json"), "{}", "utf8");
+  assert.equal(resolveStateRoot({ env, cwd: project, homeDir: fakeHome }), projectRoot);
+  const explicit = path.join(root, "explicit-root");
+  assert.equal(resolveStateRoot({ env: { ...env, CC_PURGE_HOME: explicit }, cwd: project, homeDir: fakeHome }), explicit);
 }));
 
 test("malformed config fails closed without being overwritten", withRoot((root) => {

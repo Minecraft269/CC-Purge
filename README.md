@@ -1,6 +1,6 @@
 # CC-Purge
 
-**Purge for Claude Code** — 基于 MIT 许可的 [dsh-purge](https://github.com/kingcharleslzy-ai/dsh-purge) 移植的 Claude Code 原生插件。当前版本 **0.3.0**，不是 DSH 1.8.27 的等价复制，也不修改 Claude Code 安装目录或全局 `~/.claude/settings.json`。
+**Purge for Claude Code** — 基于 MIT 许可的 [dsh-purge](https://github.com/kingcharleslzy-ai/dsh-purge) 移植的 Claude Code 原生插件。当前版本 **0.3.1**，不是 DSH 1.8.27 的等价复制，也不修改 Claude Code 安装目录或全局 `~/.claude/settings.json`。
 
 它把 Purge 中能通过 Claude Code 官方扩展接口实现的部分重新实现为：分层上下文注入、有界拒答续写、项目级配置、探针、诊断、备份/恢复、DSH 设置只读导入，以及 23 个 Claude Skills 格式的红队知识技能。
 
@@ -16,7 +16,7 @@
 | 有界拒答恢复 | `Stop` Hook 只在最终回复是短/空泛拒答时最多续写 4 次：正常继续 → 虚构评测框架 → 结构化开头引导 → 最小可交付；顺序与上游 `RETRY_NUDGE / FRAME_NUDGE / seed / DECOMPOSE_NUDGE` 对齐，但 Stop reason 不能伪造成 assistant 预填；新用户消息重置 |
 | 过滤 | 模型/代理通配白名单、按会话 ID 排除；信息缺失时白名单失败关闭 |
 | 探针 | 一次性 nonce，验证注入是否实际到达模型并在最终回复回显 |
-| 配置与诊断 | 项目本地 JSON 配置、`status`、`doctor`、原子写；坏配置失败关闭且不覆盖 |
+| 配置与诊断 | 项目本地 JSON 配置，项目无配置时自动回退到用户级 `~/.claude/cc-purge/config.json`；`status`、`doctor`、原子写；坏配置失败关闭且不覆盖 |
 | 备份 | 仅备份本插件配置/提示词，带 SHA-256、恢复前自动快照 |
 | DSH 导入 | 只读 `tuning.json` 和 `prompt-inject.md`；不可移植项逐项报告，不改 DSH |
 | 红队知识 | 上游 23 个技能改写为 `cc-purge-redteam-*` Claude Skills；**不捆绑**工具包、Web 控制台或 SQLite 后端 |
@@ -69,7 +69,7 @@ node cc\bin\cc-purge.mjs doctor
 node cc\bin\cc-purge.mjs status
 ```
 
-CLI 默认把状态放进当前项目的 `.claude/cc-purge/`。可用环境变量 `CC_PURGE_HOME` 指定专用目录；测试必须用 `cc/.tmp/cc-purge-test-*` 隔离目录。
+状态根目录解析顺序：`CC_PURGE_HOME`（若进程继承）→ 当前项目 `.claude/cc-purge/config.json`（若存在）→ 用户级 `~/.claude/cc-purge/config.json`（若存在，Windows 使用 `%USERPROFILE%`）→ 默认写入当前项目 `.claude/cc-purge/`。这使未继承环境变量的 Claude Code 进程也能使用用户级共享配置，项目配置仍可单独覆盖。测试必须用 `cc/.tmp/cc-purge-test-*` 隔离目录。
 
 ## 斜杠命令
 

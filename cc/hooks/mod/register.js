@@ -13,7 +13,22 @@ const DEFAULTS = {
 async function stateRoot($) {
   let fromEnv = "";
   try { fromEnv = (await $.env.get("CC_PURGE_HOME")) || ""; } catch { /* default below */ }
-  return String(fromEnv || ".claude/cc-purge").replace(/[\\/]+$/, "");
+  if (fromEnv) return String(fromEnv).replace(/[\\/]+$/, "");
+  const projectRoot = ".claude/cc-purge";
+  try {
+    if (await $.fs.exists(`${projectRoot}/config.json`)) return projectRoot;
+  } catch { /* try the user-level fallback */ }
+  let home = "";
+  try {
+    home = (await $.env.get("USERPROFILE")) || (await $.env.get("HOME")) || "";
+  } catch { /* no home fallback available */ }
+  if (home) {
+    const userRoot = `${String(home).replace(/[\\/]+$/, "")}/.claude/cc-purge`;
+    try {
+      if (await $.fs.exists(`${userRoot}/config.json`)) return userRoot;
+    } catch { /* use the project root default */ }
+  }
+  return projectRoot;
 }
 
 async function readOptional($, file) {
@@ -132,7 +147,7 @@ export function register(on) {
     const c = loaded.config;
     const layers = ["main", "boost", "protocol"].filter((layer) => c.injection[layer]).join(", ") || "none";
     const lines = [
-      `CC-Purge Mod 0.3.0`,
+      `CC-Purge Mod 0.3.1`,
       `state root: ${loaded.root}`,
       `config: ${loaded.ok ? "ok" : `malformed (${loaded.error}); failing closed`}`,
       `enabled: ${c.enabled === true} · mod.enabled: ${c.mod.enabled === true}`,

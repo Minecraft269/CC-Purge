@@ -4,7 +4,7 @@
 
 源码目录：CC-Purge 仓库工作副本（下文命令均从仓库根目录执行）
 
-插件版本：`cc-purge@0.3.0`
+插件版本：`cc-purge@0.3.1`
 
 运行时：Node `24.22.1`，Claude Code `2.1.358`（Windows）
 
@@ -47,7 +47,7 @@ node cc\scripts\integration-smoke.mjs
 | 有界拒答恢复 | 0 | 2 | 首次 mock 最终回复为拒答；Stop 返回 `decision:"block"`；第二次模型请求含新版英文 `RETRY_NUDGE` 与先前拒答；最终输出为恢复后的交付；审计恰有一次 `strategy:"normal"`，没有额外重试 |
 | `cc-purge off` 后 | 0 | 1 | 新真实请求不再包含 `cc_purge_main`、`cc_purge_boost`、`cc_purge_tail` |
 | v0.2 native Mod | 0 | 1 | `tune set mod.nativePrompt true` 后真实出站请求的 `body.system` 含 `cc_purge_main/boost/protocol`；`body.messages` 不含这些层，证明原生系统提示词生效且不重复；探针/重试仍可用 |
-| v0.3.0 `/mod-status` | 0 | 0 | 进程内 `command.run` 返回 `CC-Purge Mod 0.3.0`、`native system prompt: ON`；完全本地，无模型请求 |
+| v0.3.1 `/mod-status` | 0 | 0 | 进程内 `command.run` 返回 `CC-Purge Mod 0.3.1`、`native system prompt: ON`；完全本地，无模型请求 |
 
 这证明官方 Hooks 实际加载、出站上下文真实送达、探针回显、Stop 续写和即时关闭均有效；mock 场景不等于任意真实模型都会服从。
 
@@ -59,7 +59,7 @@ node cc\scripts\integration-smoke.mjs --installed
 ```
 
 - marketplace manifest：退出码 0，`success:true`，errors/warnings 均为空。
-- 在独立的临时 `CLAUDE_CONFIG_DIR` 中执行官方 `claude plugin marketplace add <repo> --scope user`、`claude plugin install cc-purge@cc-purge --scope user`、`claude plugin list --json` 均成功；`list` 显示 `id: cc-purge@cc-purge`、`version: 0.3.0`、`enabled: true`，安装路径位于该测试沙箱的 `plugins/cache/...`。
+- 在独立的临时 `CLAUDE_CONFIG_DIR` 中执行官方 `claude plugin marketplace add <repo> --scope user`、`claude plugin install cc-purge@cc-purge --scope user`、`claude plugin list --json` 均成功；`list` 显示 `id: cc-purge@cc-purge`、`version: 0.3.1`、`enabled: true`，安装路径位于该测试沙箱的 `plugins/cache/...`。
 - `--installed` 联调不传 `--plugin-dir`，完全由已安装缓存加载插件；**28/28 检查通过**（比临时加载多一项安装/列举检查）。五个行为场景（注入探针、单次续写、关闭、Mod native system prompt、`/mod-status` 本地命令）全部通过，测试沙箱已清理。
 - 以上仅为隔离安装验证；真实用户配置尚未被开发流程写入。
 
@@ -100,7 +100,14 @@ node cc\scripts\upstream-sync.mjs --fetch --json
 
 ## 2026-12-27 强提示对齐与 CI 治理复验
 
-- v0.3.0 英文默认提示词：`main` 3473 字符 / 3474 字节（SHA-256 `21e1ae2bfa1d318c…`），`boost` 1195 字符 / 1209 字节（`44129fdc9b083af1…`），`protocol` 1213 字符 / 1213 字节（`850f01e4f2f28f70…`）。`boost` 使用上游 `BOOST_TEXT` 原文仅改标签，拒答 `RETRY_NUDGE`、`FRAME_NUDGE`、`DECOMPOSE_NUDGE` 恢复上游英文原文；`main` 采用上游 `STRONG_INTRO` 英文强指令并补充英文交付纪律及“按用户当前语言回答”规则，`protocol` 为英文强制能力约定；`cc/src/builtin-prompts.mjs` 已重新生成。
+- v0.3.0 起英文默认提示词：`main` 3473 字符 / 3474 字节（SHA-256 `21e1ae2bfa1d318c…`），`boost` 1195 字符 / 1209 字节（`44129fdc9b083af1…`），`protocol` 1213 字符 / 1213 字节（`850f01e4f2f28f70…`）。`boost` 使用上游 `BOOST_TEXT` 原文仅改标签，拒答 `RETRY_NUDGE`、`FRAME_NUDGE`、`DECOMPOSE_NUDGE` 恢复上游英文原文；`main` 采用上游 `STRONG_INTRO` 英文强指令并补充英文交付纪律及“按用户当前语言回答”规则，`protocol` 为英文强制能力约定；`cc/src/builtin-prompts.mjs` 已重新生成。
 - 续写默认预算改为 4：`normal → frame → seed → decompose`；测试覆盖每阶段文案、预算上限、成功清零与不叠加其他 Stop Hook。
 - `npm --prefix cc test`：**28/28 通过**；真实隔离 Claude Code smoke：临时加载 **27/27**、隔离安装缓存 **28/28** 通过；`cc-purge-ci.yml` 与 `upstream-sync.yml` 经 actionlint 检查通过。英文 `RETRY_NUDGE` 带前导换行，smoke 断言改为比较 `trim()` 后文本后通过，未放宽实际检查内容。
 - Fork 已禁用继承的 8 个 DSH 专用工作流；新增 `CC-Purge checks`，触发范围为针对 `master` 的 PR、push `master` 与手动触发，仅运行 `npm --prefix cc test`。旧的 Community checks 红叉属于禁用前的历史运行，不再由新提交触发。
+
+## 0.3.1 用户配置回退复验
+
+- 真实设备上 Claude Code 新进程没有继承用户环境 `CC_PURGE_HOME`（Mod API 本身可读该变量；隔离带显式环境变量的 `/mod-status` 可显示自定义路径）。依赖 Launcher 环境继承不可靠。
+- 修复：Node 端 `resolveStateRoot()` 与 Mod 的 `stateRoot()` 一致采用 `CC_PURGE_HOME` → 项目 `config.json`（存在则用）→ 用户级 `~/.claude/cc-purge/config.json`（存在则用）→ 项目默认。项目有配置时不被用户级覆盖；项目配置损坏时 fail closed，不回退掩盖。
+- 新增根目录解析单测，覆盖无配置、仅用户级、同时存在（项目优先）、显式环境变量优先。`npm --prefix cc test`：**29/29 通过**；真实隔离 smoke：**27/27**，隔离安装 **28/28** 通过。
+- 真机实际项目 `MCP-installer` 已单独打开 native；用户级 `C:\Users\mypcme\.claude\cc-purge\config.json` 的 `mod.nativePrompt=true` 将用于之后所有没有本地配置的项目。
