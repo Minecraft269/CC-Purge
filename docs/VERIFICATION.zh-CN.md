@@ -118,3 +118,4 @@ node cc\scripts\upstream-sync.mjs --fetch --json
 - 首次手动触发运行 `52081163306` 暴露 workflow bug：合并与 `npm --prefix cc test`（29/29）成功，临时分支已推送，但创建 PR 的 shell 引用未导出的 `UPSTREAM_SHA`；未创建 PR、未修改 master、未合并。PR #7（`534e16a`，合并 `64735ee`）仅修复 workflow 的 step 输出映射；actionlint 通过，PR `plugin-tests` 通过。
 - 再次手动触发运行 `52081364859`：**成功**。步骤依次 merge → CC-Purge tests 29/29 → push `automation/upstream-sync` → 自动创建并合并 **PR #8** → 删除远端临时分支。实际合并提交 `fc20c54`，包含上游 `8f31d01`；本地快进同步。
 - 已通过 PR #9 更新审阅基线到 `master@8f31d01`；上游无新的提示词/拒答/技能改动，因此插件版本仍为 `0.3.1`。
+- 运行 `52081409878`：自动 PR #8 的独立 `CC-Purge checks` 为 `failure` 且 `jobs.total_count=0`，是同步 job 合并且删临时分支后的排队竞态，不是测试断言失败；同一候选树已在同步 job 内 29/29 通过，合并后的 `master` 运行 `52081580777` 成功。后续由 PR #10 让 `cc-purge-ci.yml` 跳过 `automation/upstream-sync` 的重复 PR 触发，避免假红叉。
