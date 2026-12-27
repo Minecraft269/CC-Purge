@@ -77,6 +77,9 @@ jobs:
         id: pr
         if: steps.sync.outputs.changed == 'true'
         shell: bash
+        env:
+          UPSTREAM_SHA: ${{ steps.sync.outputs.upstream_sha }}
+          SYNC_SHA: ${{ steps.sync.outputs.sync_sha }}
         run: |
           set -euo pipefail
           # This workflow owns only automation/upstream-sync. Never force-push master or a feature branch.
