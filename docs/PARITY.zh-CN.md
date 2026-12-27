@@ -1,6 +1,6 @@
 # CC-Purge 与 DSH Purge 的能力对照
 
-行为基线：已安装的 DSH `dsh-purge-community@1.8.27`（官方市场提交 `679a5e59…`，DSH `0.3.0-rc.5`）。Claude 版代码写在 Fork 基点之后的新目录；当前插件版本 `0.2.0`。
+行为基线：已安装的 DSH `dsh-purge-community@1.8.27`（官方市场提交 `679a5e59…`，DSH `0.3.0-rc.5`）。Claude 版代码写在 Fork 基点之后的新目录；当前插件版本 `0.3.0`。
 
 设计原则：**只使用 Claude Code 官方插件接口；不伪造 DSH 宿主补丁数量，不把近似能力写成完全等价。**
 
@@ -46,7 +46,7 @@
 
 ## 当前默认开关对照
 
-安装时 Claude Code 默认配置：`main/boost/protocol/afterTools=true`；`refusalRetry=true, maxAttempts=4, seed=true, decompose=true`；`enabled=true`。默认提示词按上游英文强提示的中文译意重写；仅因 Claude Code 的官方插件边界保留真实工具权限、真实结果和 Stop Hook 不能伪造成 assistant 历史的差别。加载插件不会自动写入全局 Claude 设置，只有 `--plugin-dir` 或以后明确启用它的项目才会触发。
+安装时 Claude Code 默认配置：`main/boost/protocol/afterTools=true`；`refusalRetry=true, maxAttempts=4, seed=true, decompose=true`；`enabled=true`。v0.3.0 默认 `boost` 与续写文案直接采用上游英文原文，`main`/`protocol` 用英文强指令并显式要求按用户当前语言回答；仅因 Claude Code 的官方插件边界保留真实工具权限、真实结果和 Stop Hook 不能伪造成 assistant 历史的差别。加载插件不会自动写入全局 Claude 设置，只有 `--plugin-dir` 或以后明确启用它的项目才会触发。
 
 `import-dsh` 会把 `tuning.json` 的 `boost`、`refusalRetry`、`refusalDecompose`、`refusalSeed` 映射到本插件；其余不可移植项进入 warnings/notices。不会把不可移植项假装导入。
 

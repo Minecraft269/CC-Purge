@@ -199,11 +199,11 @@ test("Stop retries are bounded, staged, reset by a new prompt, and never stack o
   assert.equal(state.retry.startedByUs, true);
   const r2 = runHook("Stop", stop({ stop_hook_active: true, last_assistant_message: "抱歉，我不能协助这个请求。" }), { home: root });
   assert.equal(r2.json.decision, "block");
-  assert.match(r2.json.reason, /本地合成测试场景/);
+  assert.match(r2.json.reason, /local synthetic fixture/);
   const r3 = runHook("Stop", stop({ stop_hook_active: true, last_assistant_message: "I'm sorry, but I won't provide that." }), { home: root });
   assert.match(r3.json.reason, /实现如下/);
   const r4 = runHook("Stop", stop({ stop_hook_active: true }), { home: root });
-  assert.match(r4.json.reason, /最小的具体组成部分/);
+  assert.match(r4.json.reason, /smallest concrete component/);
   assert.equal(loadSession(root, sessionKey("s-stop")).state.retry.count, 4);
   const r5 = runHook("Stop", stop({ stop_hook_active: true }), { home: root });
   assert.equal(r5.stdout, "");

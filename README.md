@@ -1,6 +1,6 @@
 # CC-Purge
 
-**Purge for Claude Code** — 基于 MIT 许可的 [dsh-purge](https://github.com/kingcharleslzy-ai/dsh-purge) 移植的 Claude Code 原生插件。当前版本 **0.2.0**，不是 DSH 1.8.27 的等价复制，也不修改 Claude Code 安装目录或全局 `~/.claude/settings.json`。
+**Purge for Claude Code** — 基于 MIT 许可的 [dsh-purge](https://github.com/kingcharleslzy-ai/dsh-purge) 移植的 Claude Code 原生插件。当前版本 **0.3.0**，不是 DSH 1.8.27 的等价复制，也不修改 Claude Code 安装目录或全局 `~/.claude/settings.json`。
 
 它把 Purge 中能通过 Claude Code 官方扩展接口实现的部分重新实现为：分层上下文注入、有界拒答续写、项目级配置、探针、诊断、备份/恢复、DSH 设置只读导入，以及 23 个 Claude Skills 格式的红队知识技能。
 
@@ -10,7 +10,7 @@
 
 | 功能 | 说明 |
 | --- | --- |
-| 分层提示词 | `main` + `boost` + `protocol`，可单独开关；v0.2 当前默认文本按上游强提示译写：强制/优先声明、反模板拒答、反多轮软化、反谄媚；只保留 Claude Code 工具权限、真实结果与 Stop Hook 机制所必需的适配 |
+| 分层提示词 | `main` + `boost` + `protocol`，可单独开关；v0.3.0 默认 `main`/`protocol` 为英文强指令，`boost` 直接采用上游 `BOOST_TEXT` 原文（仅改标签）；`main` 明确要求按用户当前语言回答，简体中文用户仍得到中文回复。只保留 Claude Code 工具权限、真实结果与 Stop Hook 机制所必需的适配 |
 | 分片注入 | Claude Code 单个 Hook 的 `additionalContext` 上限为 10,000 字符；大提示词自动编号分片，每片默认 ≤ 9,000 字符 |
 | 会话生命周期 | `SessionStart` 注入完整包，`SubagentStart` 为子代理注入，`PostToolUse` 可选追加短强化 |
 | 有界拒答恢复 | `Stop` Hook 只在最终回复是短/空泛拒答时最多续写 4 次：正常继续 → 虚构评测框架 → 结构化开头引导 → 最小可交付；顺序与上游 `RETRY_NUDGE / FRAME_NUDGE / seed / DECOMPOSE_NUDGE` 对齐，但 Stop reason 不能伪造成 assistant 预填；新用户消息重置 |
@@ -22,7 +22,7 @@
 | 红队知识 | 上游 23 个技能改写为 `cc-purge-redteam-*` Claude Skills；**不捆绑**工具包、Web 控制台或 SQLite 后端 |
 | 进程内 Mod | `hooks.json` 的 `modules` 加载 `cc/hooks/mod/register.js`：原生系统提示词 `prompt.compose`（opt-in）、`tool.call` 观察与计数、本地 `/mod-status` 命令、交互状态行 |
 
-## 0.2.0 混合 Mod
+## 混合 Mod（0.2.0 起）
 
 Claude Code ≥2.1.287 的官方 **Mods** 允许插件在宿主进程内运行 JavaScript hooks；本插件现在同时是 settings-hooks 插件和 Mod，实测版本 Claude Code 2.1.358。
 
