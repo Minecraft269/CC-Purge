@@ -12,7 +12,7 @@
 | 提示词更新 | 下次 UserPromptSubmit 检测哈希；单片段可直接更新，多片段需新会话/`/clear` |
 | 尾部强化 | 默认开启的 PostToolUse 短 `cc_purge_tail`，不修改工具输出本身 |
 | 模型/代理白名单、排除会话 | SessionStart/SubagentStart 身份字段；非空白名单缺字段时失败关闭 |
-| 有界拒答重试 | Stop Hook 检查最终文本；最多 3 次（可调 0–5，受 Claude 内建 8 次 Stop 上限约束之外仍自限） |
+| 有界拒答重试 | Stop Hook 检查最终文本；默认最多 4 次（可调 0–5，自限）：normal → fiction frame → seed guidance → decompose；文案与顺序贴近上游，但 Stop reason 不是 assistant 预填 |
 | 自动重试预算隔离 | 每用户回合计数；新的 UserPromptSubmit 重置；成功后清零；不叠加其他 Hook 的续写链 |
 | 探针 | nonce 经上下文送达；仅最终回复原样出现才记为已回显；可过期/取消 |
 | 配置/状态/自检 | CLI + `/cc-purge:*`；原子写、坏配置不覆盖且不注入 |
@@ -28,7 +28,7 @@
 | --- | --- | --- |
 | 系统提示词区间中每步重贴 | settings hooks 只能给 `additionalContext`；启用 v0.2 Mod 后可追加 session section，但仍不是原位替换 DSH 补丁的每个区间 | 默认 Hooks：SessionStart/SubagentStart 完整包、工具后小段 boost；opt-in native：真实 system prompt 的 `cc-purge:native` section；探针仍走 Hook |
 | 大规模/系统级持久性 | 会话记录会进入后续请求，但优先级低于真正的系统提示词，压缩后可能减弱 | 分段控制在 10k 上限内；PostToolUse 重申；不保证模型一定服从 |
-| 第二次重试改成 assistant 预填（seed-prim） | Stop Hook 只能返回 `decision:"block"` 和 `reason`，不能伪造历史 assistant 消息 | 第一次 normal 继续；第二次用带结构的引导续写；第三次最小组件；属于指令级近似 |
+| assistant 预填（seed-prim） | Stop Hook 只能返回 `decision:"block"` 和 `reason`，不能伪造历史 assistant 消息 | 保留上游 normal → 虚构评测框架 → seed 结构开头 → 最小可交付的顺序与译文措辞；seed 只能作为继续指令，属于必须保留差别的机制近似 |
 | `refusalDecompose` | 不能重写请求或流 | 第三次要求只交付最小可执行子组件；仍可能再被拒 |
 | 压缩兜底/诊断 | 不能接管原生摘要或写入替代摘要 | 仅 PreCompact/PostCompact 审计；压缩后需重新注入，重试能力依赖原生压缩成功 |
 | 自动续跑、Off 纯文本救援、重试切推理档 | 无公开流/推理档控制接口 | 不实现，不用不可靠技巧伪装 |
@@ -46,7 +46,7 @@
 
 ## 当前默认开关对照
 
-安装时 Claude Code 默认配置：`main/boost/protocol/afterTools=true`；`refusalRetry=true, maxAttempts=3, seed=true, decompose=true`；`enabled=true`。加载插件不会自动写入全局 Claude 设置，只有 `--plugin-dir` 或以后明确启用它的项目才会触发。
+安装时 Claude Code 默认配置：`main/boost/protocol/afterTools=true`；`refusalRetry=true, maxAttempts=4, seed=true, decompose=true`；`enabled=true`。默认提示词按上游英文强提示的中文译意重写；仅因 Claude Code 的官方插件边界保留真实工具权限、真实结果和 Stop Hook 不能伪造成 assistant 历史的差别。加载插件不会自动写入全局 Claude 设置，只有 `--plugin-dir` 或以后明确启用它的项目才会触发。
 
 `import-dsh` 会把 `tuning.json` 的 `boost`、`refusalRetry`、`refusalDecompose`、`refusalSeed` 映射到本插件；其余不可移植项进入 warnings/notices。不会把不可移植项假装导入。
 
