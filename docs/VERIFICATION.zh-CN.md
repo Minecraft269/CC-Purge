@@ -111,3 +111,10 @@ node cc\scripts\upstream-sync.mjs --fetch --json
 - 修复：Node 端 `resolveStateRoot()` 与 Mod 的 `stateRoot()` 一致采用 `CC_PURGE_HOME` → 项目 `config.json`（存在则用）→ 用户级 `~/.claude/cc-purge/config.json`（存在则用）→ 项目默认。项目有配置时不被用户级覆盖；项目配置损坏时 fail closed，不回退掩盖。
 - 新增根目录解析单测，覆盖无配置、仅用户级、同时存在（项目优先）、显式环境变量优先。`npm --prefix cc test`：**29/29 通过**；真实隔离 smoke：**27/27**，隔离安装 **28/28** 通过。
 - 真机实际项目 `MCP-installer` 已单独打开 native；用户级 `C:\Users\mypcme\.claude\cc-purge\config.json` 的 `mod.nativePrompt=true` 将用于之后所有没有本地配置的项目。
+
+## 自动同步正向路径实测（2026-12-27）
+
+- 上游新增 PR #640（`bae5a79`，合并提交 `8f31d01`）：让 DSH profile 使用宿主共享 Cordis peer，仅改上游 `package.json`、`package-lock.json`；不涉及提示词、拒答、技能或 Claude 插件，无需移植代码，只需同步 Fork。
+- 首次手动触发运行 `52081163306` 暴露 workflow bug：合并与 `npm --prefix cc test`（29/29）成功，临时分支已推送，但创建 PR 的 shell 引用未导出的 `UPSTREAM_SHA`；未创建 PR、未修改 master、未合并。PR #7（`534e16a`，合并 `64735ee`）仅修复 workflow 的 step 输出映射；actionlint 通过，PR `plugin-tests` 通过。
+- 再次手动触发运行 `52081364859`：**成功**。步骤依次 merge → CC-Purge tests 29/29 → push `automation/upstream-sync` → 自动创建并合并 **PR #8** → 删除远端临时分支。实际合并提交 `fc20c54`，包含上游 `8f31d01`；本地快进同步。
+- 已通过 PR #9 更新审阅基线到 `master@8f31d01`；上游无新的提示词/拒答/技能改动，因此插件版本仍为 `0.3.1`。

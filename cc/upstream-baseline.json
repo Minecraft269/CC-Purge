@@ -2,17 +2,19 @@
   "schemaVersion": 1,
   "upstream": {
     "repository": "https://github.com/kingcharleslzy-ai/dsh-purge",
-    "forkBaseTag": "v1.9.2",
-    "forkBaseCommit": "5195375f81a4f1f180877abad498dd25e4906961",
-    "previousForkBaseTag": "v1.9.0",
-    "previousForkBaseCommit": "2e18ee86b2319acab9ca31f47baefde80a12d704"
+    "forkBaseTag": "master@8f31d01",
+    "forkBaseCommit": "8f31d0159e6f9f3de851e5d0f4739530e6a4364c",
+    "previousForkBaseTag": "v1.9.2",
+    "previousForkBaseCommit": "5195375f81a4f1f180877abad498dd25e4906961",
+    "initialForkBaseTag": "v1.9.0",
+    "initialForkBaseCommit": "2e18ee86b2319acab9ca31f47baefde80a12d704"
   },
   "behaviorReference": {
     "installedVersion": "1.8.27",
     "releaseTag": "v1.8.27",
     "releaseTagCommit": "f04f95ad5659fb09f2fd74d852f01197faa48b18",
     "officialMarketCommit": "679a5e5969d9a4cc4075192833ebfdf233317290",
-    "note": "Behavior inventory was inspected on the installed 1.8.27 build before this fork was created. The fork started at upstream 1.9.0 and was synchronized to upstream 1.9.2 before the plugin work was reopened as a pull request."
+    "note": "Behavior inventory was inspected on the installed 1.8.27 build before this fork was created. The fork started at upstream 1.9.0, synchronized to v1.9.2, then automatically synced the untagged post-v1.9.2 Cordis peer fix at upstream master 8f31d01. That upstream fix changes only DSH package manifests and has no portable prompt/refusal/skill behavior."
   },
   "policy": "Do not merge DSH host changes by default. Inspect changes, port only portable prompt/refusal/skill/security improvements into cc/, and verify in an isolated Claude config."
 }
