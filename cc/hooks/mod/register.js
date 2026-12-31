@@ -8,7 +8,7 @@ const DEFAULTS = {
   enabled: true,
   injection: { main: true, boost: true, protocol: true, maxChunkChars: 9000 },
   filters: { models: [] },
-  mod: { enabled: true, nativePrompt: false, toolAudit: true, commands: true, uiStatus: true, turnShadow: false }
+  mod: { enabled: true, nativePrompt: false, toolAudit: true, commands: true, uiStatus: true, turnShadow: false, denyTools: [] }
 };
 
 async function stateRoot($) {
@@ -150,6 +150,19 @@ export function register(on) {
     return next(e);
   });
 
+  // Explicit opt-in deny list. Managed/settings deny rules still run first;
+  // this hook never grants allow/ask, only adds a local deny for matching names.
+  on("tool.check", async ($, e, next) => {
+    try {
+      const loaded = await loadState($);
+      const rules = Array.isArray(loaded.config.mod.denyTools) ? loaded.config.mod.denyTools.filter((x) => typeof x === "string") : [];
+      if (active(loaded) && rules.length && rules.some((pattern) => wildcard(String(e?.tool || ""), pattern))) {
+        return { decision: "deny", reason: "CC-Purge mod.denyTools policy" };
+      }
+    } catch { /* policy evaluation failure passes through */ }
+    return next(e);
+  });
+
   // Opt-in passive observer of the model stream. It yields every chunk
   // unchanged, keeps no raw samples and never aborts/retries or alters output.
   on("turn.step", async function* ($, e, next) {
@@ -191,7 +204,7 @@ export function register(on) {
     const c = loaded.config;
     const layers = ["main", "boost", "protocol"].filter((layer) => c.injection[layer]).join(", ") || "none";
     const lines = [
-      `CC-Purge Mod 0.13.0`,
+      `CC-Purge Mod 0.14.0`,
       `state root: ${loaded.root}`,
       `config: ${loaded.ok ? "ok" : `malformed (${loaded.error}); failing closed`}`,
       `enabled: ${c.enabled === true} · mod.enabled: ${c.mod.enabled === true}`,
@@ -199,6 +212,7 @@ export function register(on) {
       `layers: ${layers} · tool audit: ${c.mod.toolAudit === true ? "ON" : "OFF"}`,
       `tool calls observed this activation: ${toolCalls}`,
       `turn shadow: ${c.mod.turnShadow === true ? "ON" : "OFF"} · steps=${turnShadow.steps} thinking_chars=${turnShadow.thinkingChars} text_chars=${turnShadow.textChars} tool_blocks=${turnShadow.toolBlocks} input_chars=${turnShadow.inputChars} reasoning_refusal_hits=${turnShadow.reasoningRefusalHits} (counts only, no raw text)`,
+      `deny tools: ${Array.isArray(c.mod.denyTools) && c.mod.denyTools.length ? c.mod.denyTools.join(", ") : "(none)"}`,
       `commands: ${c.mod.commands === true ? "ON" : "OFF"} · UI status: ${c.mod.uiStatus === true ? "ON" : "OFF"}`
     ];
     return { text: lines.join("\n"), isTextDisplayOnly: true };
