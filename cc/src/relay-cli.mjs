@@ -20,7 +20,7 @@ const HELP = `cc-purge relay ${VERSION} — opt-in local loopback relay for prov
       自检配置/健康/PID/日志/上游 loopback/自启包装是否指向当前安装版本。
   cc-purge relay serve [--config <file>]
       前台运行，仅监听 127.0.0.1；Ctrl+C 停止。透明转发流式响应，不记录请求体/认证头。
-  cc-purge relay start | stop | restart [--config <file>]
+  cc-purge relay start | stop | restart [--if-updated] [--config <file>]
       后台启动/停止/重启独立子进程（PID 与无敏感日志在配置目录）。
   cc-purge relay logs [--tail N] [--config <file>]
       查看后台日志最后 N 行（默认40；仅访问摘要，不记 header/body/token）。
@@ -69,7 +69,7 @@ async function waitHealth(config, up) {
   return false;
 }
 
-async function startBackground(configPath, config, json) {
+async function startBackground(configPath, config, json, env = process.env) {
   if (config.listen.port === 0) throw new RelayConfigError("background start requires a fixed non-zero listen.port");
   const current = await relayHealth(config, 800);
   if (current.running) {
@@ -96,6 +96,8 @@ async function startBackground(configPath, config, json) {
     const tail = fs.existsSync(file) ? fs.readFileSync(file, "utf8").trim().split(/\r?\n/).slice(-4).join("\n") : "";
     throw new RelayConfigError(`relay failed health check after background start${tail ? `: ${tail}` : ""}`);
   }
+  // Refresh a registered Startup wrapper so future logons launch this exact CLI.
+  try { if (fs.existsSync(startupFile(env))) startupAction(configPath, env); } catch { /* optional autostart refresh */ }
   const report = { ok: true, started: true, pid: child.pid, configPath, listen: config.listen, log: file };
   if (json) out(JSON.stringify(report, null, 2));
   else { out(`Relay 已在后台启动（PID ${child.pid}）`); out(`日志：${file}`); }
@@ -305,9 +307,12 @@ export async function runRelayCli(args, { json = false, env = process.env, homeD
     if (!Number.isInteger(tailCount) || tailCount < 1 || tailCount > 500) throw new RelayConfigError("--tail must be an integer 1..500");
   }
   const autostartAction = sub === "autostart" ? args.shift() : undefined;
+  const ifUpdated = args.includes("--if-updated");
+  if (ifUpdated) args.splice(args.indexOf("--if-updated"), 1);
+  if (ifUpdated && sub !== "restart") throw new RelayConfigError("--if-updated is valid only with relay restart");
   if (args.length) throw new RelayConfigError(`unknown relay options: ${args.join(" ")}`);
   if (sub === "start") {
-    return await startBackground(effectiveConfig, loadRelayConfig(effectiveConfig), json);
+    return await startBackground(effectiveConfig, loadRelayConfig(effectiveConfig), json, env);
   }
   if (sub === "doctor") {
     const report = await relayDoctor(effectiveConfig, env);
@@ -323,8 +328,20 @@ export async function runRelayCli(args, { json = false, env = process.env, homeD
   }
   if (sub === "restart") {
     const config = loadRelayConfig(effectiveConfig);
+    if (ifUpdated) {
+      const health = await relayHealth(config, 800);
+      const startup = process.platform === "win32" ? startupFile(env) : null;
+      const wrapper = path.join(path.dirname(effectiveConfig), "relay-service.cmd");
+      const expected = `"${process.execPath}" "${BIN}" relay serve --config "${effectiveConfig}"`;
+      const wrapperFresh = !fs.existsSync(startup) || (fs.existsSync(wrapper) && fs.readFileSync(wrapper, "utf8").includes(expected));
+      if (health.running && health.payload?.relayVersion === VERSION && wrapperFresh) {
+        const report = { ok: true, upToDate: true, restarted: false, relayVersion: VERSION, pid: health.payload?.pid ?? null, configPath: effectiveConfig };
+        if (json) out(JSON.stringify(report, null, 2)); else out(`Relay 已是 ${VERSION}，无需重启。`);
+        return 0;
+      }
+    }
     await stopBackground(effectiveConfig, config, json, false);
-    return await startBackground(effectiveConfig, config, json);
+    return await startBackground(effectiveConfig, config, json, env);
   }
   if (sub === "logs") {
     const file = logPath(effectiveConfig);

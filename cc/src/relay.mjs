@@ -8,6 +8,7 @@ import path from "node:path";
 import { Transform } from "node:stream";
 import { writeJsonAtomic } from "./fs-utils.mjs";
 import { createSseShadow } from "./sse-shadow.mjs";
+import { VERSION } from "./constants.mjs";
 
 export class RelayConfigError extends Error {
   constructor(message) { super(message); this.name = "RelayConfigError"; }
@@ -127,7 +128,7 @@ export function createRelayServer(rawConfig, { logger = () => {} } = {}) {
     try {
       const incoming = new URL(req.url || "/", "http://127.0.0.1");
       if (req.method === "GET" && incoming.pathname === "/__cc_purge/health") {
-        const body = JSON.stringify({ ok: true, service: "cc-purge-relay", version: 1, routes: Object.keys(config.routes), stats });
+        const body = JSON.stringify({ ok: true, service: "cc-purge-relay", version: 1, relayVersion: VERSION, pid: process.pid, routes: Object.keys(config.routes), stats });
         res.writeHead(200, { "content-type": "application/json; charset=utf-8", "content-length": Buffer.byteLength(body) });
         res.end(body);
         return;

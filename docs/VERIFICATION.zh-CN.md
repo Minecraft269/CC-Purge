@@ -4,7 +4,7 @@
 
 源码目录：CC-Purge 仓库工作副本（下文命令均从仓库根目录执行）
 
-插件版本：`cc-purge@0.10.0`
+插件版本：`cc-purge@0.11.0`
 
 运行时：Node `24.22.1`，Claude Code `2.1.358`（Windows）
 
@@ -150,3 +150,4 @@ node cc\scripts\upstream-sync.mjs --fetch --json
 - 0.8.0 `relay doctor`：自检配置、health、PID、日志、shadow stats、upstream loopback、Startup 包装版本；可选自启缺失为 WARN，包装过期 FAIL。总测试仍 38/38（doctor 断言并入现有守护测试）。配置热重载与代码版本自动重启尚未实现。
 - 0.9.0 多 route：`relay route list/add/remove` 管理同一 config.listen 下多个路径；add 保留各自 format/system追加/shadow，要求显式 `--force` 才覆盖，不能删除最后一条；修改后报告 restartRequired 并提示 `relay restart` 生效。新增独立沙箱测试，总测试 **39/39**。热重载/自动重启仍未实现。
 - 0.10.0 配置热重载：后台 `relay serve` watch `relay.json`（400ms），重载先 normalize 校验，非法或修改 listen.host/port 时拒绝并保留旧路由；合法时原子替换内存 config，后续请求立即生效、在途流不中断。`relay route add/remove` 返回 `hotReload:true, restartRequired:false`。真实 background relay 测试 route add 后轮询 `/health` 看到新 route。代码版本变化自动重启仍未实现；总测试仍 39/39（热重载断言并入守护测试）。
+- 0.11.0 版本可观测/受控重启：`/health` 增加 `relayVersion` 与 `pid`；`relay restart --if-updated` 在版本一致且自启包装新鲜时 no-op（测试断言 restarted=false），版本或包装过期才停旧起新；后台启动会自动刷新已注册 Startup 包装，避免再次写死旧版本路径。没有无条件的裸文件自动重启守护。
