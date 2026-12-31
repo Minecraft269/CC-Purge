@@ -4,7 +4,7 @@
 
 源码目录：CC-Purge 仓库工作副本（下文命令均从仓库根目录执行）
 
-插件版本：`cc-purge@0.15.0`
+插件版本：`cc-purge@0.16.0`
 
 运行时：Node `24.22.1`，Claude Code `2.1.358`（Windows）
 
@@ -155,3 +155,4 @@ node cc\scripts\upstream-sync.mjs --fetch --json
 - 0.13.0 脱敏评估：新增 `cc/src/evaluation.mjs` 与 `cc-purge evaluate <samples.json> [--json]`，按注入模式输出 explicitRefusal/thin/substantive 表面率、平均字符/工具调用/耗时；不回显原文、不是正确性评分。测试含敏感 sentinel 不出报告、输入校验，全量 **40/40**。
 - 0.14.0 可选工具规则：`mod.denyTools` 默认 `[]`，支持精确名或 `*` 通配；仅通过 Mod `tool.check` 追加 deny（托管/企业规则仍先执行），绝不授予 allow/ask、不改工具输入/输出；`/mod-status` 显示规则。配置单测覆盖去重/忽略非字符串，全量 **40/40**；真实工具拒绝 E2E 尚未触发（Mod validate 接受 hook）。
 - 0.15.0 状态行细化：交互状态显示注入模式、工具计数、启用时的 turn.step steps/reasoning hits、deny 规则数量；每个 turn.step 完成后刷新，不保存或显示原文。无头 `-p` 不绘制 UI，行为无敏感输出变化；真实交互终端视觉验收仍待人工查看；全量 **40/40**。
+- 0.16.0 native 注入可观测：Mod 在 `prompt.compose` 真正进入时记录 `observed`，文本实际追加到 system sections 时记录 `injected`（均只存布尔值，并在新 session.start 重置），状态行显示 native hook seen/injected，`/mod-status` 显示 observed/injected。用于识别 Guard 抑制 hook 或模型未应用；**尚不自动回退 hooks**。全量单测 **40/40**，隔离真实 Claude smoke **30/30**；Guard 阻止场景未在真机复现。

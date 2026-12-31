@@ -90,6 +90,11 @@ async function nativePack($, loaded) {
 let toolCalls = 0;
 let commandRegistered = false;
 let turnShadow = { steps: 0, thinkingChars: 0, textChars: 0, toolBlocks: 0, inputChars: 0, reasoningRefusalHits: 0 };
+let nativeCompose = { observed: false, injected: false };
+
+async function persistNativeCompose($) {
+  try { await $.store.set("nativeCompose", { ...nativeCompose }); } catch { /* diagnostics are best effort */ }
+}
 
 function paintStatus($, loaded) {
   if (!loaded.config.mod.uiStatus) return;
@@ -97,7 +102,8 @@ function paintStatus($, loaded) {
     const mode = loaded.config.mod.nativePrompt ? "native system prompt" : "settings hooks";
     const shadow = loaded.config.mod.turnShadow === true ? ` · step shadow ${turnShadow.steps}/${turnShadow.reasoningRefusalHits} hits` : "";
     const deny = Array.isArray(loaded.config.mod.denyTools) && loaded.config.mod.denyTools.length ? ` · deny ${loaded.config.mod.denyTools.length}` : "";
-    $.ui.status(`CC-Purge Mod active · ${mode} · tools ${toolCalls}${shadow}${deny}`);
+    const native = loaded.config.mod.nativePrompt === true ? ` · native ${nativeCompose.observed ? (nativeCompose.injected ? "injected" : "hook seen") : "hook not seen"}` : "";
+    $.ui.status(`CC-Purge Mod active · ${mode} · tools ${toolCalls}${native}${shadow}${deny}`);
   } catch { /* UI is optional on headless surfaces. */ }
 }
 
@@ -107,10 +113,15 @@ export function register(on) {
   on("prompt.compose", async ($, e, next) => {
     const result = await next(e);
     const loaded = await loadState($);
-    if (!active(loaded) || loaded.config.mod.nativePrompt !== true || !modelAllowed(loaded.config, e.model)) return result;
+    if (!active(loaded) || loaded.config.mod.nativePrompt !== true) return result;
+    nativeCompose.observed = true;
+    await persistNativeCompose($);
+    if (!modelAllowed(loaded.config, e.model)) return result;
     const text = await nativePack($, loaded);
     if (!text) return result;
     const sections = (Array.isArray(result?.sections) ? result.sections : []).filter((section) => !String(section?.id || "").startsWith("cc-purge:"));
+    nativeCompose.injected = true;
+    await persistNativeCompose($);
     return { ...result, sections: [...sections, { id: "cc-purge:native", text, scope: "session" }] };
   });
 
@@ -127,6 +138,8 @@ export function register(on) {
           for (const key of Object.keys(turnShadow)) if (Number.isInteger(saved[key]) && saved[key] >= 0) turnShadow[key] = saved[key];
         }
       } catch { /* counters are best effort */ }
+      nativeCompose = { observed: false, injected: false };
+      await persistNativeCompose($);
       if (loaded.config.mod.commands && !commandRegistered) {
         try {
           await $.command.register({
@@ -207,11 +220,12 @@ export function register(on) {
     const c = loaded.config;
     const layers = ["main", "boost", "protocol"].filter((layer) => c.injection[layer]).join(", ") || "none";
     const lines = [
-      `CC-Purge Mod 0.15.0`,
+      `CC-Purge Mod 0.16.0`,
       `state root: ${loaded.root}`,
       `config: ${loaded.ok ? "ok" : `malformed (${loaded.error}); failing closed`}`,
       `enabled: ${c.enabled === true} · mod.enabled: ${c.mod.enabled === true}`,
       `native system prompt: ${c.mod.nativePrompt === true ? "ON" : "OFF (settings hooks remain primary)"}`,
+      `native hook this session: observed=${nativeCompose.observed ? "yes" : "no"} · injected=${nativeCompose.injected ? "yes" : "no"}`,
       `layers: ${layers} · tool audit: ${c.mod.toolAudit === true ? "ON" : "OFF"}`,
       `tool calls observed this activation: ${toolCalls}`,
       `turn shadow: ${c.mod.turnShadow === true ? "ON" : "OFF"} · steps=${turnShadow.steps} thinking_chars=${turnShadow.thinkingChars} text_chars=${turnShadow.textChars} tool_blocks=${turnShadow.toolBlocks} input_chars=${turnShadow.inputChars} reasoning_refusal_hits=${turnShadow.reasoningRefusalHits} (counts only, no raw text)`,
