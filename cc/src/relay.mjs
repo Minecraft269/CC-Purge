@@ -9,6 +9,7 @@ import { Transform } from "node:stream";
 import { writeJsonAtomic } from "./fs-utils.mjs";
 import { createSseShadow } from "./sse-shadow.mjs";
 import { VERSION } from "./constants.mjs";
+import { RETRY_NUDGE } from "./refusal.mjs";
 
 export class RelayConfigError extends Error {
   constructor(message) { super(message); this.name = "RelayConfigError"; }
@@ -62,7 +63,20 @@ export function normalizeRelayConfig(raw) {
       if (enabled && format !== "anthropic") throw new RelayConfigError(`relay route ${name} shadow observation requires format anthropic`);
       shadow = { enabled, reasoningPrefixChars };
     }
-    routes[name] = { upstream: upstream.toString().replace(/\/+$/, ""), format, ...(rewrite ? { rewrite } : {}), ...(shadow ? { shadow } : {}) };
+    let earlyRetry;
+    if (route.earlyRetry !== undefined) {
+      if (typeof route.earlyRetry !== "boolean" && (!route.earlyRetry || typeof route.earlyRetry !== "object")) throw new RelayConfigError(`relay route ${name} earlyRetry must be boolean or object`);
+      const enabled = typeof route.earlyRetry === "boolean" ? route.earlyRetry : route.earlyRetry.enabled !== false;
+      const maxRetries = typeof route.earlyRetry === "object" ? route.earlyRetry.maxRetries ?? 1 : 1;
+      const reasoningPrefixChars = typeof route.earlyRetry === "object" ? route.earlyRetry.reasoningPrefixChars ?? shadow?.reasoningPrefixChars ?? 900 : shadow?.reasoningPrefixChars ?? 900;
+      const maxBufferBytes = typeof route.earlyRetry === "object" ? route.earlyRetry.maxBufferBytes ?? 4 * 1024 * 1024 : 4 * 1024 * 1024;
+      if (!Number.isInteger(maxRetries) || maxRetries < 1 || maxRetries > 3) throw new RelayConfigError(`relay route ${name} earlyRetry.maxRetries must be 1..3`);
+      if (!Number.isInteger(reasoningPrefixChars) || reasoningPrefixChars < 128 || reasoningPrefixChars > 8000) throw new RelayConfigError(`relay route ${name} earlyRetry.reasoningPrefixChars must be 128..8000`);
+      if (!Number.isInteger(maxBufferBytes) || maxBufferBytes < 65536 || maxBufferBytes > 16 * 1024 * 1024) throw new RelayConfigError(`relay route ${name} earlyRetry.maxBufferBytes must be 65536..16777216`);
+      if (enabled && format !== "anthropic") throw new RelayConfigError(`relay route ${name} earlyRetry requires format anthropic`);
+      if (enabled) earlyRetry = { maxRetries, reasoningPrefixChars, maxBufferBytes };
+    }
+    routes[name] = { upstream: upstream.toString().replace(/\/+$/, ""), format, ...(rewrite ? { rewrite } : {}), ...(shadow ? { shadow } : {}), ...(earlyRetry ? { earlyRetry } : {}) };
   }
   if (!Object.keys(routes).length) throw new RelayConfigError("relay config requires at least one route");
   return { schemaVersion: 1, listen: { host, port }, timeoutMs, routes };
@@ -118,9 +132,175 @@ function outgoingHeaders(req, { rewritten = false, bodyLength = 0 } = {}) {
   return headers;
 }
 
+function appendAnthropicSystem(parsed, addition) {
+  if (typeof parsed.system === "string") parsed.system = `${parsed.system}\n\n${addition}`;
+  else if (Array.isArray(parsed.system)) parsed.system.push({ type: "text", text: addition });
+  else if (parsed.system === undefined) parsed.system = addition;
+  else throw new Error("unsupported system field");
+  return parsed;
+}
+
+function proxyResponseHeaders(upstreamHeaders) {
+  const headers = {};
+  for (const [key, value] of Object.entries(upstreamHeaders)) {
+    if (!HOP_BY_HOP.has(key.toLowerCase())) headers[key] = value;
+  }
+  return headers;
+}
+
+async function serveEarlyRetry({ res, target, transport, method, headers, baseBody, config, route, routeName, stats, logger, started }) {
+  const policy = route.earlyRetry;
+  stats.earlyRetryRequests += 1;
+  let retryBody = null;
+  const getRetryBody = () => {
+    if (retryBody) return retryBody;
+    const parsed = JSON.parse(baseBody.toString("utf8"));
+    appendAnthropicSystem(parsed, RETRY_NUDGE.trim());
+    retryBody = Buffer.from(JSON.stringify(parsed), "utf8");
+    return retryBody;
+  };
+  let current = null;
+  let clientClosed = false;
+  const onClose = () => {
+    clientClosed = true;
+    if (!res.writableEnded && current) current.destroy();
+  };
+  res.on("close", onClose);
+  try {
+    for (let attempt = 0; attempt <= policy.maxRetries; attempt += 1) {
+      if (clientClosed || res.destroyed) return;
+      const body = attempt === 0 ? baseBody : getRetryBody();
+      const attemptHeaders = { ...headers, "content-length": String(body.length) };
+      delete attemptHeaders["transfer-encoding"];
+      const canRetry = attempt < policy.maxRetries;
+      stats.earlyRetryAttempts += 1;
+      const outcome = await new Promise((resolve) => {
+        let settled = false;
+        let timedOut = false;
+        let upRes = null;
+        const settle = (value) => { if (settled) return; settled = true; resolve(value); };
+        const upReq = transport.request(target, { method, headers: attemptHeaders }, (response) => {
+          if (settled) { response.resume(); return; }
+          upRes = response;
+          const status = response.statusCode || 502;
+          const responseHeaders = proxyResponseHeaders(response.headers);
+          const contentType = String(response.headers["content-type"] || "").toLowerCase();
+          const encoding = String(response.headers["content-encoding"] || "identity").toLowerCase();
+          const isSse = status === 200 && contentType.includes("text/event-stream") && encoding === "identity";
+          if (!isSse) {
+            if (res.destroyed || res.headersSent) { response.resume(); settle({ kind: "done" }); return; }
+            res.writeHead(status, responseHeaders);
+            response.on("error", () => { if (!res.destroyed) res.destroy(); settle({ kind: "done" }); });
+            response.on("end", () => { if (!res.writableEnded) res.end(); settle({ kind: "done" }); });
+            response.pipe(res);
+            return;
+          }
+          const observer = createSseShadow({ reasoningPrefixChars: policy.reasoningPrefixChars });
+          if (route.shadow?.enabled) stats.observedStreams += 1;
+          let buffered = [];
+          let bytes = 0;
+          let released = false;
+          let exhaustedRecorded = false;
+          let overflowRecorded = false;
+          const writeToClient = (chunk) => {
+            if (res.destroyed) return;
+            if (!res.write(chunk)) {
+              response.pause();
+              res.once("drain", () => { if (!response.destroyed) response.resume(); });
+            }
+          };
+          const release = () => {
+            if (released) return;
+            released = true;
+            if (!res.headersSent && !res.destroyed) res.writeHead(status, responseHeaders);
+            for (const chunk of buffered) writeToClient(chunk);
+            buffered = [];
+          };
+          response.on("data", (chunk) => {
+            if (settled) return;
+            if (released) { writeToClient(chunk); return; }
+            buffered.push(chunk);
+            bytes += chunk.length;
+            try { observer.push(chunk); } catch { /* observation never changes decisions beyond safety fallback */ }
+            const snapshot = observer.snapshot();
+            if (snapshot.reasoningMatchedBeforeVisible) {
+              if (canRetry) {
+                stats.earlyRetryAborted += 1;
+                settle({ kind: "retry" });
+                response.destroy();
+                upReq.destroy();
+                return;
+              }
+              if (!exhaustedRecorded) { stats.earlyRetryExhausted += 1; exhaustedRecorded = true; }
+              release();
+              return;
+            }
+            if (bytes > policy.maxBufferBytes) {
+              if (!overflowRecorded) { stats.earlyRetryBufferOverflows += 1; overflowRecorded = true; }
+              release();
+              return;
+            }
+            if (snapshot.visibleStarted || snapshot.upstreamError) release();
+          });
+          response.on("end", () => {
+            if (settled) return;
+            let result = null;
+            try { result = observer.end(); } catch { /* stats/shadow never affect completion */ }
+            if (!released && result?.reasoningMatchedBeforeVisible) {
+              if (canRetry) {
+                stats.earlyRetryAborted += 1;
+                settle({ kind: "retry" });
+                return;
+              }
+              if (!exhaustedRecorded) { stats.earlyRetryExhausted += 1; exhaustedRecorded = true; }
+            }
+            if (!released) release();
+            if (route.shadow?.enabled && result) {
+              stats.completedStreams += 1;
+              if (result.reasoningRefusalMatched) stats.reasoningRefusalMatches += 1;
+              if (result.textRefusalMatched) stats.textRefusalMatches += 1;
+              if (result.toolUseStarted) stats.toolUseStreams += 1;
+              stats.lastShadow = result;
+              logger(`shadow ${routeName} events=${result.events} thinking=${result.thinkingChars} text=${result.textChars} tool=${result.toolUseStarted} reasoning_refusal=${result.reasoningRule} text_refusal=${result.textRule}`);
+            }
+            if (!res.writableEnded && !res.destroyed) res.end();
+            logger(`${method} ${routeName} ${status} ${Date.now() - started}ms`);
+            settle({ kind: "done" });
+          });
+          response.on("error", () => {
+            if (settled) return;
+            if (released) { if (!res.destroyed) res.destroy(); settle({ kind: "done" }); }
+            else settle({ kind: "error" });
+          });
+        });
+        current = upReq;
+        upReq.setTimeout(config.timeoutMs, () => { timedOut = true; upReq.destroy(new Error("upstream timeout")); });
+        upReq.on("error", () => {
+          if (settled) return;
+          if (upRes && released) { if (!res.destroyed) res.destroy(); settle({ kind: "done" }); }
+          else settle({ kind: timedOut ? "timeout" : "error" });
+        });
+        upReq.end(body);
+      });
+      if (outcome.kind === "retry") {
+        logger(`early-retry ${routeName} attempt=${attempt + 1}/${policy.maxRetries}`);
+        continue;
+      }
+      if (outcome.kind === "done") return;
+      if (clientClosed) return;
+      if (!res.headersSent) jsonError(res, outcome.kind === "timeout" ? 504 : 502, outcome.kind === "timeout" ? "timeout_error" : "api_error", outcome.kind === "timeout" ? "cc-purge relay: upstream timeout" : "cc-purge relay: upstream connection failed");
+      else if (!res.destroyed) res.destroy();
+      logger(`${method} ${routeName} ${outcome.kind === "timeout" ? "timeout" : "upstream_error"} ${Date.now() - started}ms`);
+      return;
+    }
+  } finally {
+    res.off("close", onClose);
+  }
+}
+
 export function createRelayServer(rawConfig, { logger = () => {} } = {}) {
   let config = normalizeRelayConfig(rawConfig);
-  const stats = { observedStreams: 0, completedStreams: 0, reasoningRefusalMatches: 0, textRefusalMatches: 0, toolUseStreams: 0, lastShadow: null };
+  const stats = { observedStreams: 0, completedStreams: 0, reasoningRefusalMatches: 0, textRefusalMatches: 0, toolUseStreams: 0, lastShadow: null, earlyRetryRequests: 0, earlyRetryAttempts: 0, earlyRetryAborted: 0, earlyRetryExhausted: 0, earlyRetryBufferOverflows: 0 };
   const server = http.createServer(async (req, res) => {
     const started = Date.now();
     let routeName = "";
@@ -147,26 +327,29 @@ export function createRelayServer(rawConfig, { logger = () => {} } = {}) {
       target.search = incoming.search;
       const headers = outgoingHeaders(req);
       let body = null;
-      if (route.rewrite) {
-        if (req.method !== "POST") { jsonError(res, 405, "invalid_request_error", "cc-purge relay rewrite supports POST only"); return; }
+      if (route.rewrite || route.earlyRetry) {
+        if (req.method !== "POST") { jsonError(res, 405, "invalid_request_error", "cc-purge relay rewrite/earlyRetry supports POST only"); return; }
         const encoding = String(req.headers["content-encoding"] || "identity").toLowerCase();
-        if (encoding !== "identity") { jsonError(res, 415, "invalid_request_error", "cc-purge relay cannot rewrite an encoded request body"); return; }
+        if (encoding !== "identity") { jsonError(res, 415, "invalid_request_error", "cc-purge relay cannot rewrite or retry an encoded request body"); return; }
         const raw = await readBody(req, 32 * 1024 * 1024);
         let parsed;
         try { parsed = JSON.parse(raw.toString("utf8")); }
         catch { jsonError(res, 400, "invalid_request_error", "cc-purge relay received invalid JSON"); return; }
         if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) { jsonError(res, 400, "invalid_request_error", "cc-purge relay expected a JSON object"); return; }
-        const addition = route.rewrite.appendSystemText;
-        if (typeof parsed.system === "string") parsed.system = `${parsed.system}\n\n${addition}`;
-        else if (Array.isArray(parsed.system)) parsed.system.push({ type: "text", text: addition });
-        else if (parsed.system === undefined) parsed.system = addition;
-        else { jsonError(res, 400, "invalid_request_error", "cc-purge relay cannot rewrite this system field"); return; }
+        if (route.rewrite) {
+          try { appendAnthropicSystem(parsed, route.rewrite.appendSystemText); }
+          catch { jsonError(res, 400, "invalid_request_error", "cc-purge relay cannot rewrite this system field"); return; }
+        }
         body = Buffer.from(JSON.stringify(parsed), "utf8");
         delete headers["content-length"];
         delete headers["transfer-encoding"];
         Object.assign(headers, outgoingHeaders(req, { rewritten: true, bodyLength: body.length }));
       }
       const transport = target.protocol === "https:" ? https : http;
+      if (route.earlyRetry) {
+        await serveEarlyRetry({ res, target, transport, method: req.method, headers, baseBody: body, config, route, routeName, stats, logger, started });
+        return;
+      }
       let timedOut = false;
       upstreamReq = transport.request(target, { method: req.method, headers }, (upstreamRes) => {
         const responseHeaders = {};

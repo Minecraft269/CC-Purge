@@ -16,6 +16,8 @@ export function createSseShadow({ reasoningPrefixChars = 900 } = {}) {
     model: null,
     thinkingChars: 0,
     textChars: 0,
+    visibleStarted: false,
+    reasoningMatchedBeforeVisible: false,
     toolUseStarted: false,
     toolInputChars: 0,
     reasoningRefusalMatched: false,
@@ -43,6 +45,7 @@ export function createSseShadow({ reasoningPrefixChars = 900 } = {}) {
       case "content_block_start": {
         const type = event.content_block?.type;
         if (typeof event.index === "number") blocks.set(event.index, { type });
+        if (type !== "thinking" && type !== "redacted_thinking") state.visibleStarted = true;
         if (type === "tool_use") state.toolUseStarted = true;
         break;
       }
@@ -60,9 +63,11 @@ export function createSseShadow({ reasoningPrefixChars = 900 } = {}) {
               state.reasoningRefusalMatched = true;
               state.reasoningRule = rule;
               state.reasoningAtChars = Math.min(state.thinkingChars, reasoningSample.length);
+              if (!state.visibleStarted) state.reasoningMatchedBeforeVisible = true;
             }
           }
         } else if (delta.type === "text_delta" || block?.type === "text") {
+          state.visibleStarted = true;
           const text = String(delta.text || "");
           state.textChars += text.length;
           if (!state.textRefusalMatched && textSample.length < 1400) {
@@ -75,7 +80,10 @@ export function createSseShadow({ reasoningPrefixChars = 900 } = {}) {
             }
           }
         } else if (delta.type === "input_json_delta") {
+          state.visibleStarted = true;
           state.toolInputChars += String(delta.partial_json || "").length;
+        } else if (delta.type !== "signature_delta") {
+          state.visibleStarted = true;
         }
         break;
       }
@@ -115,6 +123,9 @@ export function createSseShadow({ reasoningPrefixChars = 900 } = {}) {
       buffer = "";
       reasoningSample = "";
       textSample = "";
+      return { ...state };
+    },
+    snapshot() {
       return { ...state };
     }
   };

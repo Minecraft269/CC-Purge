@@ -1,6 +1,6 @@
 # CC-Purge Relay：位于 CCSwitch 上游的可选本机 HTTP relay
 
-**0.5.0 定位**：给 CCSwitch 等会重写 `settings.json` 的供应商管理器配套的可选独立组件。Claude Code → CCSwitch（继续管理真实 provider、token 和 settings）→ CC-Purge relay → 真实上游。
+**当前（0.18.0）定位**：给 CCSwitch 等会重写 `settings.json` 的供应商管理器配套的可选独立组件。Claude Code → CCSwitch（继续管理真实 provider、token 和 settings）→ CC-Purge relay → 真实上游。
 
 CC-Purge CLI **不修改** `settings.json`、CCSwitch 数据库、Claude 程序或 DSH；真实 API token 仍只在 CCSwitch/provider 侧，relay 仅透传请求头且不记认证头/请求体。默认只绑定 `127.0.0.1`。
 
@@ -55,9 +55,39 @@ node cc\bin\cc-purge.mjs relay init --force `
 - 请求体上限 32 MiB；压缩请求体拒绝改写（415）；invalid JSON 返回 400，不会发半截请求。
 - 只追加 system，不修改 messages、tools、模型或认证头。
 
+## SSE opt-in 早停重试（0.18.0）
+
+仅对显式启用 `earlyRetry` 的 Anthropic route 生效；默认透明转发的 route 行为不变。
+
+```powershell
+node cc\bin\cc-purge.mjs relay init --force `
+  --upstream "https://provider.example/anthropic" `
+  --route my-provider --port 15731 `
+  --early-retry
+```
+
+`relay route add <name> ... --early-retry` 同样支持。进一步限制直接在 `relay.json` 的 route 下配置（热重载会校验）：
+
+```json
+"earlyRetry": {
+  "enabled": true,
+  "maxRetries": 1,
+  "reasoningPrefixChars": 900,
+  "maxBufferBytes": 4194304
+}
+```
+
+- 仅处理 `POST` + JSON 身份编码的 Anthropic 请求；请求体最多 32 MiB（压缩请求返回 415）。
+- 仅处理上游 `200`、`text/event-stream`、无压缩的响应；此时先缓冲响应字节，不立即向客户端发 header。
+- 只在 thinking 中命中 reasoning 拒答规则，且此前**尚无任何 text/tool 可见内容**时中止本次上游请求并重发。重试请求在原 `system` 末尾追加固定纠正指令，`messages/tools`、工具输入与认证头不改。
+- 默认最多重试 1 次、最多缓冲 4 MiB、reasoning 前缀最多检查 8000 字符；`maxRetries` 范围 1..3。达到上限时不再吞掉最终响应，而是把最后一次原始 SSE 完整交给客户端。
+- 一旦出现可见 text/tool、上游错误事件或缓冲超限，就立即释放全部已缓冲字节并切换为透明直通；已经释放后不会再中止或重试。可重试尝试被中止时客户端不会收到该次任何字节，也不会产生重复工具调用。
+- 成功响应来自最后一次尝试；被中止的上游请求仍可能被 provider 计费，重试也可能产生额外请求。`/health.stats` 增加 `earlyRetryRequests/Attempts/Aborted/Exhausted/BufferOverflows`，日志只记 route 与尝试次数，不记 body/header/token。
+- 这是有限的前置重试，不是通用错误重试；网络错误、非 200、非 SSE、可见输出之后的拒答不会重发。
+
 ## 已支持 / 尚未支持
 
-| 能力 | 0.5.0 |
+| 能力 | 0.18.0 |
 |---|---|
 | loopback only、配置校验、健康检查 | 支持 |
 | 流式响应透明转发、保序、取消/超时传播、上游错误 502/504 | 支持 |
@@ -65,7 +95,8 @@ node cc\bin\cc-purge.mjs relay init --force `
 | Anthropic 请求 system 追加 | 支持 opt-in |
 | SSE 影子观测 `--shadow [--reasoning-prefix-chars N]` | 0.7.0 支持：只读统计 thinking/text/tool、reasoning/text 拒答规则命中；不保存原文、不改写或延迟字节、不阻断；`/health.stats` 可读 |
 | `relay doctor [--json]` | 0.8.0 支持：配置、health、PID、日志、shadow stats、loopback upstream、Startup 包装版本自检；包装过期会提示用当前版本重新 `autostart on` |
-| 修改 response/SSE、流中识别拒答并中止重发 | **未实现**；需要后续 SSE 状态机、重试与计费边界设计，不能宣称已生效 |
+| SSE opt-in 早停重试 `--early-retry` / `earlyRetry` | 0.18.0 支持：仅 Anthropic、无压缩 SSE，在可见 text/tool 前的 thinking 拒答可中止并有限重发；默认关闭，默认 route 仍透明 |
+| 修改已释放的 text/tool、重试非 SSE/非 200/网络错误、流中任意位置截断 | 未实现；命中可见输出或达到上限后保持透明 |
 | 修改 messages/tools、多 vendor 格式转换 | 未实现 |
 | 后台 `start/stop/restart/status/logs`（独立 Node 子进程、PID 文件、健康检查、5MiB 日志轮转） | 0.6.0 已支持 |
 | Windows 当前用户登录自启 `relay autostart on/off/status`（当前用户 Startup 文件夹 `.vbs`，隐藏调用 `relay-service.cmd`） | 0.6.1 已支持；**不需要管理员或 `schtasks`**；不自动立即启动，请另跑 `relay start` |
@@ -77,6 +108,6 @@ node cc\bin\cc-purge.mjs relay init --force `
 - `relay.json` 可能含 `rewrite.appendSystemText`（不是认证秘密），建议保持用户目录权限；不要把文件提交 Git。
 - 上游 TLS 证书按 Node 默认校验；不提供关闭校验开关。
 - 只有设置 `CC_PURGE_RELAY_LOG=1` 才写一行无敏感信息的访问日志（method、route 名、status、耗时），永不记录 header/body/token。
-- 不做自动重试，避免代理层与 CCSwitch/Claude 的重试相乘重复计费。
+- 默认不做自动重试。只有路线显式启用 `earlyRetry` 才做前述有界重试；默认最多多 1 次上游请求，可能增加计费，且不作用于可见输出之后。
 - 影子观测永远旁路，只统计长度/布尔/规则编号，内存样本只用于判定并在流结束清空；不会把 reasoning/text/tool 参数写入日志或 health。`--shadow` 仅 Anthropic SSE 且未压缩时生效。
 - 后台模式自动写 `CC_PURGE_RELAY_LOG=1` 的无敏感访问摘要到 `<relay.json>.log`；`relay logs --tail N` 查看，严禁日志出现 header/body/token。`autostart` 只在当前用户 Startup 文件夹创建 `CC-Purge Relay.vbs` 和状态目录内的 `relay-service.cmd`，不修改 CCSwitch、Claude 或系统全局代理；登录时若 relay 已运行，新的实例会因端口占用退出，不影响已运行实例。
