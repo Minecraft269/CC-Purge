@@ -14,6 +14,7 @@ An earlier development command assigned `$home` in PowerShell (colliding with re
 6. **Never modify running Claude Code**: no changes to the user's Claude config directory, `claude.exe`, user settings/credentials/plugins or other sessions. Real integration testing uses `CLAUDE_CONFIG_DIR` inside the repo sandbox, `--plugin-dir repo`, dummy auth, and only a loopback mock model endpoint.
 7. DSH side is read-only reference. Do not change `.dsh`, its profile, or installed Purge. Import preview/apply reads DSH files only.
 8. Do not commit or push unless the operator explicitly requests it. No secrets or personal prompt text in logs/git.
+9. **Every merged PR must delete its head branch.** The GitHub repository setting `delete_branch_on_merge` is enabled. After any manual `gh pr merge`, also delete the local feature branch and run `git fetch origin --prune`; a merge is not complete while its merged head remains. Never delete an unmerged branch or the 16 reserved upstream work branches without explicit review.
 
 ## Build and verify
 
