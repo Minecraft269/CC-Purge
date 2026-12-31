@@ -860,6 +860,51 @@
   white-space: nowrap;
   width: 52px;
 }
+.dshpp-tolerance {
+  margin-top: 16px;
+}
+.dshpp-tolerance-head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.dshpp-tolerance-head strong {
+  font-size: 14px;
+  font-weight: 600;
+}
+.dshpp-tolerance-head span {
+  color: var(--dshpp-mute);
+  font-size: 12.5px;
+}
+.dshpp-tolerance-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: 12px;
+}
+.dshpp-tolerance-grid > * {
+  min-width: 0;
+}
+.dshpp-tolerance-grid > .dshpp-cg-section {
+  margin-top: 0;
+}
+.dshpp-tolerance-grid .dshpp-sw-note {
+  order: 1;
+  grid-column: 1 / -1;
+}
+.dshpp-tolerance .dshpp-sw {
+  min-height: 136px;
+}
+@container purge-page (min-width: 740px) {
+  .dshpp-tolerance-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .dshpp-tolerance-grid > .dshpp-cg-section:has(details[open]) {
+    grid-column: 1 / -1;
+  }
+}
 .dshpp-options > * {
   min-width: 0;
 }
@@ -939,12 +984,6 @@
   color: var(--dshpp-mute);
 }
 
-.dshpp-switches {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 12px;
-  margin-top: 12px;
-}
 .dshpp-sw {
   border: 1px solid var(--dshpp-line);
   border-radius: 12px;
@@ -989,6 +1028,10 @@
 .dshpp-chip.is-on {
   color: var(--dshpp-accent);
   border-color: currentColor;
+}
+.dshpp-chip-effect {
+  border-color: transparent;
+  background: var(--dshpp-bg-2);
 }
 .dshpp-track {
   position: relative;
@@ -1159,9 +1202,6 @@
   }
   .dshpp-tiles {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .dshpp-switches {
-    grid-template-columns: 1fr;
   }
   .dshpp-steps {
     grid-template-columns: 1fr;
@@ -1394,7 +1434,6 @@
 }
 .dshpp-scope-head {
   justify-content: space-between;
-  margin-bottom: 18px;
 }
 .dshpp-scope-body {
   min-width: 0;
@@ -1403,9 +1442,28 @@
   color: var(--dshpp-mute);
   font-size: 13px;
 }
+/* Keep the next checkbox under the same finger, including when counts wrap. */
+.dshpp-scope-feedback,
+.dshpp-scope-counts {
+  display: grid;
+  font-variant-numeric: tabular-nums;
+}
+.dshpp-scope-feedback {
+  margin: 4px 0;
+}
 .dshpp-scope-ok {
   color: var(--dshpp-ok);
-  margin: 0 0 10px;
+}
+.dshpp-scope-feedback::before,
+.dshpp-scope-counts::before {
+  content: attr(data-size);
+  visibility: hidden;
+}
+.dshpp-scope-feedback::before,
+.dshpp-scope-feedback > span,
+.dshpp-scope-counts::before,
+.dshpp-scope-counts > span {
+  grid-area: 1 / 1;
 }
 .dshpp-scope-info {
   border-radius: 12px;
