@@ -229,7 +229,7 @@ try {
   const run5 = await runClaude("/mod-status");
   report.runs.push({ name: "mod-command", code: run5.code, timedOut: run5.timedOut, requests: requests.length });
   check("Mod command exits zero", run5.code === 0 && !run5.timedOut, `code=${run5.code} stdout=${run5.stdout.slice(0, 600)} stderr=${run5.stderr.slice(0, 700)}`);
-  check("Mod command reached in-process handler", run5.stdout.includes("CC-Purge Mod 0.18.0") && run5.stdout.includes("native system prompt: ON"), run5.stdout.slice(0, 500));
+  check("Mod command reached in-process handler", run5.stdout.includes("CC-Purge Mod 0.19.0") && run5.stdout.includes("native system prompt: ON"), run5.stdout.slice(0, 500));
   check("Mod status reports native hook observation separately from injection", run5.stdout.includes("native hook this session: observed=") && run5.stdout.includes("injected="), run5.stdout.slice(0, 900));
   check("turn.step shadow observed only counters", run5.stdout.includes("turn shadow: ON") && run5.stdout.includes("reasoning_refusal_hits=0") && !run5.stdout.includes("SMOKE_NATIVE_OK"), run5.stdout.slice(0, 900));
   check("Mod command was local and made no model request", requests.length === 0, `requests=${requests.length}`);
@@ -284,6 +284,15 @@ try {
   } else {
     check("auto fallback stale run made a model request", false, "no request captured");
   }
+
+  // Run 9: the native pane command stays local and degrades to a text hint in
+  // headless mode where no native surface can place the pane.
+  requests.length = 0;
+  responder = () => ({ text: "UNEXPECTED_MODEL_CALL_FOR_PANEL_COMMAND" });
+  const run9 = await runClaude("/mod-panel");
+  report.runs.push({ name: "mod-panel-command", code: run9.code, timedOut: run9.timedOut, requests: requests.length });
+  check("Mod panel command exits zero", run9.code === 0 && !run9.timedOut, `code=${run9.code} stdout=${run9.stdout.slice(0, 600)} stderr=${run9.stderr.slice(0, 700)}`);
+  check("Mod panel command handled locally with headless fallback", run9.stdout.includes("CC-Purge status pane") && requests.length === 0, `requests=${requests.length} stdout=${run9.stdout.slice(0, 600)}`);
   report.ok = report.checks.every((entry) => entry.ok);
 } catch (error) {
   report.error = String(error?.stack || error);

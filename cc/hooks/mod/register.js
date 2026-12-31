@@ -118,11 +118,22 @@ async function nativePack($, loaded) {
 
 let toolCalls = 0;
 let commandRegistered = false;
+let panelCommandRegistered = false;
 let turnShadow = { steps: 0, thinkingChars: 0, textChars: 0, toolBlocks: 0, inputChars: 0, reasoningRefusalHits: 0 };
 let nativeCompose = { observed: false, injected: false };
+const PANE_ID = "cc-purge-status";
+let panelSnapshot = null;
+let panelActive = false;
 
 async function persistNativeCompose($) {
   try { await $.store.set("nativeCompose", { ...nativeCompose }); } catch { /* diagnostics are best effort */ }
+}
+
+function panelChanged($, loaded) {
+  panelSnapshot = { loaded };
+  if (panelActive) {
+    try { $.ui.invalidate("ui.render"); } catch { /* headless or guard */ }
+  }
 }
 
 function paintStatus($, loaded) {
@@ -146,6 +157,7 @@ export function register(on) {
     if (!active(loaded) || loaded.config.mod.nativePrompt !== true) return result;
     nativeCompose.observed = true;
     await persistNativeCompose($);
+    panelChanged($, loaded);
     const text = modelAllowed(loaded.config, e.model) ? await nativePack($, loaded) : "";
     const auto = loaded.config.mod.nativeFallback === true && loaded.config.filters.models.length === 0;
     let hooksInjected = false;
@@ -167,6 +179,7 @@ export function register(on) {
     const sections = (Array.isArray(result?.sections) ? result.sections : []).filter((section) => !String(section?.id || "").startsWith("cc-purge:"));
     nativeCompose.injected = true;
     await persistNativeCompose($);
+    panelChanged($, loaded);
     if (auto) await markNativeReady($, loaded.root);
     return { ...result, sections: [...sections, { id: "cc-purge:native", text, scope: "session" }] };
   });
@@ -186,6 +199,7 @@ export function register(on) {
       } catch { /* counters are best effort */ }
       nativeCompose = { observed: false, injected: false };
       await persistNativeCompose($);
+      panelChanged($, loaded);
       if (loaded.config.mod.commands && !commandRegistered) {
         try {
           await $.command.register({
@@ -195,6 +209,16 @@ export function register(on) {
           });
           commandRegistered = true;
         } catch { /* another hook or guard refused registration; core features continue */ }
+      }
+      if (loaded.config.mod.commands && !panelCommandRegistered) {
+        try {
+          await $.command.register({
+            name: "mod-panel",
+            description: "Open the native CC-Purge status pane (does not start a Claude turn)",
+            argumentHint: "[status]"
+          });
+          panelCommandRegistered = true;
+        } catch { /* panels are optional */ }
       }
       if (e?.isInteractive) paintStatus($, loaded);
     }
@@ -207,6 +231,7 @@ export function register(on) {
       toolCalls += 1;
       try { await $.store.set("toolCalls", toolCalls); } catch { /* observation must never block tools */ }
       try { if (loaded.config.mod.uiStatus) paintStatus($, loaded); } catch { /* optional UI */ }
+      panelChanged($, loaded);
     }
     return next(e);
   });
@@ -258,7 +283,79 @@ export function register(on) {
       reasoningSample = "";
       try { await $.store.set("turnShadow", { ...turnShadow }); } catch { /* best effort */ }
       try { if (loaded.config.mod.uiStatus) paintStatus($, loaded); } catch { /* optional UI */ }
+      panelChanged($, loaded);
     }
+  });
+
+  // Native, keyboard-focusable Pane drawn with the host's own elements. The
+  // panel is opened explicitly via /mod-panel and only reads in-memory counts
+  // and non-secret config; no reasoning/text/tool-input samples are stored.
+  on("ui.render", { component: "Pane", requestId: PANE_ID }, async ($, e) => {
+    const loaded = panelSnapshot?.loaded ?? await loadState($);
+    const { Box, Text, Button } = $.ui.resolve(e);
+    const c = loaded.config;
+    const mod = c.mod;
+    const auto = mod.nativePrompt === true && mod.nativeFallback === true && c.filters.models.length === 0;
+    const mode = mod.nativePrompt ? (auto ? "native auto" : "native system prompt") : "settings hooks";
+    if (e.props?.placement === "widget") {
+      return Text({ children: `CC-Purge · ${mode} · tools ${toolCalls} · steps ${turnShadow.steps}` });
+    }
+    const ready = auto ? (await nativeReady($, loaded.root) ? "fresh" : "stale") : "n/a";
+    const rules = Array.isArray(mod.denyTools) ? mod.denyTools : [];
+    const shownRules = rules.length ? `${rules.slice(0, 8).join(", ")}${rules.length > 8 ? ", …" : ""}` : "(none)";
+    const shadow = mod.turnShadow === true
+      ? `ON · steps=${turnShadow.steps} thinking=${turnShadow.thinkingChars} text=${turnShadow.textChars} input=${turnShadow.inputChars} tool_blocks=${turnShadow.toolBlocks} refusal_hits=${turnShadow.reasoningRefusalHits}`
+      : "OFF";
+    const children = [
+      Text({ children: "CC-Purge Mod 0.19.0" }),
+      Text({ children: `enabled=${c.enabled === true} · mod=${mod.enabled === true} · commands=${mod.commands === true}` }),
+      Text({ children: `injection mode: ${mode} · native fallback=${auto ? "ON" : "OFF"} · readiness=${ready}` }),
+      Text({ children: `native hook: observed=${nativeCompose.observed ? "yes" : "no"} · injected=${nativeCompose.injected ? "yes" : "no"}` }),
+      Text({ children: `tools observed: ${toolCalls} · deny rules: ${rules.length} · ${shownRules}` }),
+      Text({ children: `turn shadow: ${shadow}` }),
+      Text({ dimColor: true, children: "Read-only status · Tab focuses the pane · r refresh · c close" }),
+      Box({ flexDirection: "row", gap: 1, children: [
+        Button({
+          key: "refresh",
+          label: "Refresh",
+          hotkey: "r",
+          onPress: async () => {
+            const latest = await loadState($);
+            panelChanged($, latest);
+          }
+        }),
+        Button({
+          key: "close",
+          label: "Close",
+          hotkey: "c",
+          onPress: async () => {
+            panelActive = false;
+            try { await $.ui.close({ id: PANE_ID }); } catch { /* pane already closed */ }
+          }
+        })
+      ] })
+    ];
+    return Box({ flexDirection: "column", gap: 0, children });
+  });
+
+  on("command.run", { command: "mod-panel" }, async ($) => {
+    const loaded = await loadState($);
+    panelChanged($, loaded);
+    let opened;
+    try {
+      opened = await $.ui.open({ id: PANE_ID, title: "CC-Purge status", rows: 10, closeOnEscape: true });
+    } catch (error) {
+      opened = { isPlaced: false, reason: String(error?.message || error) };
+    }
+    const isPlaced = opened?.isPlaced === true;
+    if (isPlaced) {
+      panelActive = true;
+      panelChanged($, loaded);
+    }
+    const text = isPlaced
+      ? "CC-Purge status pane opened. Tab focuses it; press r to refresh, c to close."
+      : `CC-Purge status pane was not placed: ${opened?.reason || "no attached surface"}. Use /mod-status for the text summary.`;
+    return { text, isTextDisplayOnly: true };
   });
 
   on("command.run", { command: "mod-status" }, async ($) => {
@@ -279,7 +376,7 @@ export function register(on) {
       }
     }
     const lines = [
-      `CC-Purge Mod 0.18.0`,
+      `CC-Purge Mod 0.19.0`,
       `state root: ${loaded.root}`,
       `config: ${loaded.ok ? "ok" : `malformed (${loaded.error}); failing closed`}`,
       `enabled: ${c.enabled === true} · mod.enabled: ${c.mod.enabled === true}`,
