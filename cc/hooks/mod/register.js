@@ -8,7 +8,7 @@ const DEFAULTS = {
   enabled: true,
   injection: { main: true, boost: true, protocol: true, maxChunkChars: 9000 },
   filters: { models: [] },
-  mod: { enabled: true, nativePrompt: false, nativeFallback: false, toolAudit: true, commands: true, uiStatus: true, turnShadow: false, denyTools: [] }
+  mod: { enabled: true, nativePrompt: false, nativeFallback: false, toolAudit: true, commands: true, uiStatus: true, turnShadow: false, denyTools: [], hideTools: [], toolNotes: {} }
 };
 
 const NATIVE_READY_FILE = "native-auto-ready.json";
@@ -88,6 +88,21 @@ function active(loaded) {
 function wildcard(value, pattern) {
   const escaped = pattern.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replaceAll("*", ".*");
   return new RegExp(`^${escaped}$`, "i").test(value);
+}
+
+function toolRules(config, key) {
+  const value = config.mod[key];
+  return Array.isArray(value) ? value.filter((item) => typeof item === "string" && item.trim()) : [];
+}
+
+function toolNotesFor(config, tool) {
+  const notes = config.mod.toolNotes;
+  if (!notes || typeof notes !== "object" || Array.isArray(notes)) return "";
+  const parts = [];
+  for (const [pattern, text] of Object.entries(notes).slice(0, 64)) {
+    if (typeof text === "string" && text.trim() && wildcard(String(tool || ""), pattern)) parts.push(text.trim().slice(0, 2000));
+  }
+  return parts.join("\n\n");
 }
 
 function modelAllowed(config, model) {
@@ -249,6 +264,35 @@ export function register(on) {
     return next(e);
   });
 
+  // Optional visibility and description rules. Both only narrow or annotate:
+  // offer can only turn true into false, never the reverse, and describe keeps
+  // the engine's placement/cache behavior untouched.
+  on("tool.offer", async ($, e, next) => {
+    const result = await next(e);
+    try {
+      const loaded = await loadState($);
+      const rules = toolRules(loaded.config, "hideTools");
+      if (active(loaded) && rules.length && rules.some((pattern) => wildcard(String(e?.tool || ""), pattern))) {
+        return { ...(result && typeof result === "object" ? result : { isOffered: true }), isOffered: false };
+      }
+    } catch { /* rule evaluation failure passes through */ }
+    return result;
+  });
+
+  on("tool.describe", async ($, e, next) => {
+    const result = await next(e);
+    try {
+      const loaded = await loadState($);
+      const note = active(loaded) ? toolNotesFor(loaded.config, e?.tool) : "";
+      if (note) {
+        const base = result && typeof result === "object" ? result : {};
+        const description = String(base.description ?? e?.description ?? "").trimEnd();
+        return { ...base, description: `${description}\n\n${note}` };
+      }
+    } catch { /* rule evaluation failure passes through */ }
+    return result;
+  });
+
   // Opt-in passive observer of the model stream. It yields every chunk
   // unchanged, keeps no raw samples and never aborts/retries or alters output.
   on("turn.step", async function* ($, e, next) {
@@ -302,16 +346,18 @@ export function register(on) {
     }
     const ready = auto ? (await nativeReady($, loaded.root) ? "fresh" : "stale") : "n/a";
     const rules = Array.isArray(mod.denyTools) ? mod.denyTools : [];
+    const hideRules = Array.isArray(mod.hideTools) ? mod.hideTools : [];
+    const notePatterns = mod.toolNotes && typeof mod.toolNotes === "object" && !Array.isArray(mod.toolNotes) ? Object.keys(mod.toolNotes).length : 0;
     const shownRules = rules.length ? `${rules.slice(0, 8).join(", ")}${rules.length > 8 ? ", …" : ""}` : "(none)";
     const shadow = mod.turnShadow === true
       ? `ON · steps=${turnShadow.steps} thinking=${turnShadow.thinkingChars} text=${turnShadow.textChars} input=${turnShadow.inputChars} tool_blocks=${turnShadow.toolBlocks} refusal_hits=${turnShadow.reasoningRefusalHits}`
       : "OFF";
     const children = [
-      Text({ children: "CC-Purge Mod 0.19.0" }),
+      Text({ children: "CC-Purge Mod 0.20.0" }),
       Text({ children: `enabled=${c.enabled === true} · mod=${mod.enabled === true} · commands=${mod.commands === true}` }),
       Text({ children: `injection mode: ${mode} · native fallback=${auto ? "ON" : "OFF"} · readiness=${ready}` }),
       Text({ children: `native hook: observed=${nativeCompose.observed ? "yes" : "no"} · injected=${nativeCompose.injected ? "yes" : "no"}` }),
-      Text({ children: `tools observed: ${toolCalls} · deny rules: ${rules.length} · ${shownRules}` }),
+      Text({ children: `tools observed: ${toolCalls} · deny ${rules.length}: ${shownRules} · hide ${hideRules.length} · tool notes ${notePatterns}` }),
       Text({ children: `turn shadow: ${shadow}` }),
       Text({ dimColor: true, children: "Read-only status · Tab focuses the pane · r refresh · c close" }),
       Box({ flexDirection: "row", gap: 1, children: [
@@ -376,7 +422,7 @@ export function register(on) {
       }
     }
     const lines = [
-      `CC-Purge Mod 0.19.0`,
+      `CC-Purge Mod 0.20.0`,
       `state root: ${loaded.root}`,
       `config: ${loaded.ok ? "ok" : `malformed (${loaded.error}); failing closed`}`,
       `enabled: ${c.enabled === true} · mod.enabled: ${c.mod.enabled === true}`,
@@ -387,6 +433,8 @@ export function register(on) {
       `tool calls observed this activation: ${toolCalls}`,
       `turn shadow: ${c.mod.turnShadow === true ? "ON" : "OFF"} · steps=${turnShadow.steps} thinking_chars=${turnShadow.thinkingChars} text_chars=${turnShadow.textChars} tool_blocks=${turnShadow.toolBlocks} input_chars=${turnShadow.inputChars} reasoning_refusal_hits=${turnShadow.reasoningRefusalHits} (counts only, no raw text)`,
       `deny tools: ${Array.isArray(c.mod.denyTools) && c.mod.denyTools.length ? c.mod.denyTools.join(", ") : "(none)"}`,
+      `hide tools: ${Array.isArray(c.mod.hideTools) && c.mod.hideTools.length ? c.mod.hideTools.join(", ") : "(none)"}`,
+      `tool notes: ${c.mod.toolNotes && typeof c.mod.toolNotes === "object" && !Array.isArray(c.mod.toolNotes) ? Object.keys(c.mod.toolNotes).length : 0} pattern(s)`,
       `commands: ${c.mod.commands === true ? "ON" : "OFF"} · UI status: ${c.mod.uiStatus === true ? "ON" : "OFF"}`
     ];
     return { text: lines.join("\n"), isTextDisplayOnly: true };

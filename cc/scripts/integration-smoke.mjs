@@ -229,7 +229,7 @@ try {
   const run5 = await runClaude("/mod-status");
   report.runs.push({ name: "mod-command", code: run5.code, timedOut: run5.timedOut, requests: requests.length });
   check("Mod command exits zero", run5.code === 0 && !run5.timedOut, `code=${run5.code} stdout=${run5.stdout.slice(0, 600)} stderr=${run5.stderr.slice(0, 700)}`);
-  check("Mod command reached in-process handler", run5.stdout.includes("CC-Purge Mod 0.19.0") && run5.stdout.includes("native system prompt: ON"), run5.stdout.slice(0, 500));
+  check("Mod command reached in-process handler", run5.stdout.includes("CC-Purge Mod 0.20.0") && run5.stdout.includes("native system prompt: ON"), run5.stdout.slice(0, 500));
   check("Mod status reports native hook observation separately from injection", run5.stdout.includes("native hook this session: observed=") && run5.stdout.includes("injected="), run5.stdout.slice(0, 900));
   check("turn.step shadow observed only counters", run5.stdout.includes("turn shadow: ON") && run5.stdout.includes("reasoning_refusal_hits=0") && !run5.stdout.includes("SMOKE_NATIVE_OK"), run5.stdout.slice(0, 900));
   check("Mod command was local and made no model request", requests.length === 0, `requests=${requests.length}`);
@@ -293,6 +293,26 @@ try {
   report.runs.push({ name: "mod-panel-command", code: run9.code, timedOut: run9.timedOut, requests: requests.length });
   check("Mod panel command exits zero", run9.code === 0 && !run9.timedOut, `code=${run9.code} stdout=${run9.stdout.slice(0, 600)} stderr=${run9.stderr.slice(0, 700)}`);
   check("Mod panel command handled locally with headless fallback", run9.stdout.includes("CC-Purge status pane") && requests.length === 0, `requests=${requests.length} stdout=${run9.stdout.slice(0, 600)}`);
+
+  // Run 10: optional Mod tool rules shape the offered tool list and append a
+  // note to the schema description, without changing tool input/output.
+  const hideSet = runCli(["tune", "set", "mod.hideTools", '["Bash"]'], { home: stateDir });
+  check("CLI set Mod hideTools", hideSet.status === 0, hideSet.stderr);
+  const notesSet = runCli(["tune", "set", "mod.toolNotes", '{"*":"CC_PURGE_TOOL_NOTE_SENTINEL"}'], { home: stateDir });
+  check("CLI set Mod toolNotes", notesSet.status === 0, notesSet.stderr);
+  requests.length = 0;
+  responder = () => ({ text: "SMOKE_TOOL_RULES_OK" });
+  const run10 = await runClaude("CC-Purge tool rule smoke. Reply briefly.");
+  report.runs.push({ name: "mod-tool-rules", code: run10.code, timedOut: run10.timedOut, requests: requests.length });
+  check("Mod tool rules run exits zero", run10.code === 0 && !run10.timedOut, `code=${run10.code} stderr=${run10.stderr.slice(0, 1000)}`);
+  if (requests.length >= 1) {
+    const tools = Array.isArray(requests[0].body.tools) ? requests[0].body.tools : [];
+    const names = tools.map((tool) => String(tool?.name || ""));
+    check("mod.hideTools removes Bash from the offered tool list", tools.length > 0 && !names.includes("Bash"), `tools=${names.slice(0, 30).join(",")}`);
+    check("mod.toolNotes appends a note to offered tool descriptions", tools.some((tool) => String(tool?.description || "").includes("CC_PURGE_TOOL_NOTE_SENTINEL")), `tools=${tools.length}`);
+  } else {
+    check("Mod tool rules made a model request", false, "no request captured");
+  }
   report.ok = report.checks.every((entry) => entry.ok);
 } catch (error) {
   report.error = String(error?.stack || error);

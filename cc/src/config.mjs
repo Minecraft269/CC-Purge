@@ -15,7 +15,7 @@ export const DEFAULT_CONFIG = Object.freeze({
   }),
   filters: Object.freeze({ agents: Object.freeze([]), models: Object.freeze([]), excludeSessions: Object.freeze([]) }),
   refusalRetry: Object.freeze({ enabled: true, maxAttempts: 4, seed: true, decompose: true }),
-  mod: Object.freeze({ enabled: true, nativePrompt: false, nativeFallback: false, toolAudit: true, commands: true, uiStatus: true, turnShadow: false, denyTools: Object.freeze([]) }),
+  mod: Object.freeze({ enabled: true, nativePrompt: false, nativeFallback: false, toolAudit: true, commands: true, uiStatus: true, turnShadow: false, denyTools: Object.freeze([]), hideTools: Object.freeze([]), toolNotes: Object.freeze({}) }),
   diagnostics: Object.freeze({ verbose: false })
 });
 
@@ -40,6 +40,30 @@ function stringList(value, label, issues) {
   }
   if (value.some((item) => typeof item !== "string")) issues.push(`${label} contained non-string entries; they were ignored`);
   return [...new Set(value.filter((item) => typeof item === "string").map((item) => item.trim()).filter(Boolean))];
+}
+
+function stringMap(value, label, issues) {
+  if (value === undefined) return {};
+  if (!isObject(value)) {
+    issues.push(`${label} must be an object mapping tool-name patterns to strings; using {}`);
+    return {};
+  }
+  const out = {};
+  let kept = 0;
+  for (const [rawKey, rawText] of Object.entries(value)) {
+    if (kept >= 64) { issues.push(`${label} kept only the first 64 entries`); break; }
+    const key = rawKey.trim();
+    if (!key || typeof rawText !== "string" || !rawText.trim()) {
+      issues.push(`${label} ignored an empty key or non-string/blank value`);
+      continue;
+    }
+    if (key.length > 256) { issues.push(`${label} ignored a pattern longer than 256 characters`); continue; }
+    const text = rawText.trim();
+    out[key] = text.slice(0, 2000);
+    if (text.length > 2000) issues.push(`${label} truncated a note to 2000 characters`);
+    kept += 1;
+  }
+  return out;
 }
 
 export function normalizeConfig(raw) {
@@ -100,7 +124,9 @@ export function normalizeConfig(raw) {
         commands: boolField(modRaw, "commands", true, "mod.commands", issues),
         uiStatus: boolField(modRaw, "uiStatus", true, "mod.uiStatus", issues),
         turnShadow: boolField(modRaw, "turnShadow", false, "mod.turnShadow", issues),
-        denyTools: stringList(modRaw.denyTools, "mod.denyTools", issues)
+        denyTools: stringList(modRaw.denyTools, "mod.denyTools", issues),
+        hideTools: stringList(modRaw.hideTools, "mod.hideTools", issues),
+        toolNotes: stringMap(modRaw.toolNotes, "mod.toolNotes", issues)
       },
       diagnostics: {
         verbose: boolField(diagnosticsRaw, "verbose", false, "diagnostics.verbose", issues)

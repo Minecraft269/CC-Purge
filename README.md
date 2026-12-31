@@ -1,6 +1,6 @@
 # CC-Purge
 
-**Purge for Claude Code** — 基于 MIT 许可的 [dsh-purge](https://github.com/kingcharleslzy-ai/dsh-purge) 移植的 Claude Code 原生插件。当前版本 **0.19.0**，不是 DSH 1.8.27 的等价复制，也不修改 Claude Code 安装目录或全局 `~/.claude/settings.json`。
+**Purge for Claude Code** — 基于 MIT 许可的 [dsh-purge](https://github.com/kingcharleslzy-ai/dsh-purge) 移植的 Claude Code 原生插件。当前版本 **0.20.0**，不是 DSH 1.8.27 的等价复制，也不修改 Claude Code 安装目录或全局 `~/.claude/settings.json`。
 
 它把 Purge 中能通过 Claude Code 官方扩展接口实现的部分重新实现为：分层上下文注入、有界拒答续写、项目级配置、探针、诊断、备份/恢复、DSH 设置只读导入，以及 23 个 Claude Skills 格式的红队知识技能。
 
@@ -32,6 +32,7 @@ Claude Code ≥2.1.287 的官方 **Mods** 允许插件在宿主进程内运行 J
 - `mod.toolAudit`（默认开）只读观察 `tool.call`、累计次数并显示界面状态，不改变工具参数、不覆盖权限决定；管理员的 `tool.check`/deny 优先于 Mod。
 - `/mod-status` 由 `session.start` 在进程内注册，本地直接返回状态，不启动模型回合。它不是 `/cc-purge:status`，后者仍走 CLI。
 - 0.19.0 起 `/mod-panel` 打开官方原生 `Pane`（`$.ui.open` + `ui.render` 的 `Pane` 组件），显示注入模式、native/fallback/readiness、工具计数、turn shadow 计数与 denyTools，带原生 Refresh/Close 按钮；Tab 聚焦面板，`r` 刷新、`c` 关闭。无头模式没有可放置 surface 时明确提示并回退 `/mod-status` 文本。面板是只读状态视图，不从状态行直接点击打开，也不显示或保存 reasoning/text/tool 参数原文。
+- 0.20.0 起可选工具规则覆盖官方三处：`mod.denyTools` 经 `tool.check` 追加 deny（绝不授予 allow/ask）；`mod.hideTools` 经 `tool.offer` 从模型工具列表隐藏匹配工具并拒绝其调用；`mod.toolNotes`（pattern→文本）经 `tool.describe` 在匹配工具描述末尾追加说明。默认全部为空。offer 只能把 true 改为 false，describe 保留引擎的 `isDeferred` 与缓存策略，不主动 `breakPromptCache`；配置中途变更可能需新会话/新线程或 compaction 才完全生效。规则只收紧可见性或补充说明，不改工具输入输出，也不覆盖托管/企业拒绝。
 - 组织 Guard 可禁止用户 Mod 改系统提示词。0.17.0 起可选 `mod.nativeFallback=true`（须 `nativePrompt=true` 且 `filters.models` 为空）：先用 hooks 注入并写入本会话 marker；仅当 Mod 实际观察到 `prompt.compose` 时刷新 5 分钟 readiness 心跳，后续会话才切到 native。Guard 阻止 hook 时心跳过期，下一会话自动回到 hooks；过期时即使 Mod 恢复也不会重复注入。模型过滤存在时自动回退禁用，仍可手动设 `nativePrompt=false`。Mod 以用户权限运行，只应加载可信代码。
 - Mod 文件位于无 Node/DOM 的沙箱，只用 `$.fs`、`$.store`、`$.command.register`、`$.ui.status` 与静态纯 ESM 数据；默认提示词常量由 `npm run prompts:sync` 从 `cc/prompts/*.md` 生成。
 

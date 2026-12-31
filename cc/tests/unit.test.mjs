@@ -26,6 +26,11 @@ test("config defaults and bounds", withRoot((root) => {
   assert.equal(DEFAULT_CONFIG.mod.nativeFallback, false);
   assert.deepEqual(DEFAULT_CONFIG.mod.denyTools, []);
   assert.deepEqual(normalizeConfig({ ...DEFAULT_CONFIG, mod: { ...DEFAULT_CONFIG.mod, denyTools: ["Bash", "mcp__x__*", 3, "Bash"] } }).config.mod.denyTools, ["Bash", "mcp__x__*"]);
+  assert.deepEqual(DEFAULT_CONFIG.mod.hideTools, []);
+  assert.deepEqual(DEFAULT_CONFIG.mod.toolNotes, {});
+  const toolRules = normalizeConfig({ ...DEFAULT_CONFIG, mod: { ...DEFAULT_CONFIG.mod, hideTools: ["Bash", "mcp__x__*", 3, "Bash"], toolNotes: { "*": "  global note  ", Bash: 7, "": "skip", Read: "  read note " } } });
+  assert.deepEqual(toolRules.config.mod.hideTools, ["Bash", "mcp__x__*"]);
+  assert.deepEqual(toolRules.config.mod.toolNotes, { "*": "global note", Read: "read note" });
   assert.deepEqual(normalizeConfig({ ...DEFAULT_CONFIG }).issues, []);
   const raw = structuredClone(DEFAULT_CONFIG);
   raw.injection.maxChunkChars = 20;
