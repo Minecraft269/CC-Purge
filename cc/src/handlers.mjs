@@ -1,4 +1,6 @@
 import { createHash } from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
 import { MAX_SEGMENTS } from "./constants.mjs";
 import { resolveStateRoot } from "./paths.mjs";
 import { appendAudit, isoNow } from "./fs-utils.mjs";
@@ -8,6 +10,49 @@ import { sessionAllowed } from "./filters.mjs";
 import { loadSession, saveSession, sessionKey, removeSession } from "./session-store.mjs";
 import { probeReminder, checkProbeEcho } from "./probe.mjs";
 import { classifyRefusal, retryInstruction } from "./refusal.mjs";
+
+export const NATIVE_AUTO_FALLBACK_TTL_MS = 300000;
+const NATIVE_READY_FILE = "native-auto-ready.json";
+const NATIVE_HOOKS_DIR = "native-hooks";
+
+// Automatic native injection is intentionally disabled when model filters are
+// set: a readiness probe for one allowed model must never authorize skipping
+// hooks for a different, filtered-out model.
+export function nativeAutoEnabled(config) {
+  return config?.mod?.enabled === true && config.mod.nativePrompt === true && config.mod.nativeFallback === true
+    && (!Array.isArray(config.filters?.models) || config.filters.models.length === 0);
+}
+
+export function readNativeReadiness(root, now = Date.now()) {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(path.join(root, NATIVE_READY_FILE), "utf8"));
+    const lastSeenAt = Number(parsed?.lastSeenAt);
+    if (!Number.isFinite(lastSeenAt)) return false;
+    const age = now - lastSeenAt;
+    return age >= -60000 && age <= NATIVE_AUTO_FALLBACK_TTL_MS;
+  } catch { return false; }
+}
+
+export function nativeHookMarkerPath(root, sessionId) {
+  const safe = String(sessionId || "").replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 128);
+  return safe ? path.join(root, NATIVE_HOOKS_DIR, `${safe}.json`) : "";
+}
+
+export function markNativeHooksInjected(root, sessionId, now = Date.now()) {
+  const file = nativeHookMarkerPath(root, sessionId);
+  if (!file) return false;
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, `${JSON.stringify({ schemaVersion: 1, sessionId: String(sessionId), injectedAt: now })}\n`, "utf8");
+    return true;
+  } catch { return false; }
+}
+
+export function nativeModeActive(root, config, now = Date.now()) {
+  if (!(config?.mod?.enabled === true && config.mod.nativePrompt === true)) return false;
+  if (!nativeAutoEnabled(config)) return true;
+  return readNativeReadiness(root, now);
+}
 
 function contextFromInput(event, { isSubagent = false } = {}) {
   const root = resolveStateRoot();
@@ -51,9 +96,10 @@ export function handleStartInjection(eventName, event, segmentIndex = 0) {
     appendAudit(ctx.root, "injection_skipped", { sessionKey: ctx.key, event: eventName, reason: allowed.reason });
     return null;
   }
-  // Native Mod mode composes the layers into the real system prompt. Keep the
-  // session identity state, but do not duplicate them as additionalContext.
-  if (loaded.config.mod?.enabled && loaded.config.mod?.nativePrompt) {
+  // Native Mod mode composes the layers into the real system prompt. In
+  // nativeFallback auto mode, hooks stay primary until an in-process
+  // prompt.compose observation produced a fresh readiness heartbeat.
+  if (nativeModeActive(ctx.root, loaded.config)) {
     if (segmentIndex === 0) saveSession(ctx.root, ctx.key, state);
     return null;
   }
@@ -80,6 +126,7 @@ export function handleStartInjection(eventName, event, segmentIndex = 0) {
       fragments: total,
       truncated
     });
+    if (nativeAutoEnabled(loaded.config)) markNativeHooksInjected(ctx.root, ctx.rawSession);
   }
   return hookContext(eventName, chunks[segmentIndex]);
 }
@@ -103,7 +150,7 @@ export function handleUserPromptSubmit(event) {
   const probe = probeReminder(ctx.root, { sessionKey: ctx.key });
   if (probe) additions.push(probe);
 
-  if (!(loaded.config.mod?.enabled && loaded.config.mod?.nativePrompt) && loaded.config.injection.reloadOnChange) {
+  if (!nativeModeActive(ctx.root, loaded.config) && loaded.config.injection.reloadOnChange) {
     const pack = assemblePromptPack(ctx.root, loaded.config);
     if (pack.text) {
       const { chunks } = chunkPromptPack(pack.text, {

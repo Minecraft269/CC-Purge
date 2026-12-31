@@ -8,8 +8,11 @@ const DEFAULTS = {
   enabled: true,
   injection: { main: true, boost: true, protocol: true, maxChunkChars: 9000 },
   filters: { models: [] },
-  mod: { enabled: true, nativePrompt: false, toolAudit: true, commands: true, uiStatus: true, turnShadow: false, denyTools: [] }
+  mod: { enabled: true, nativePrompt: false, nativeFallback: false, toolAudit: true, commands: true, uiStatus: true, turnShadow: false, denyTools: [] }
 };
+
+const NATIVE_READY_FILE = "native-auto-ready.json";
+const NATIVE_AUTO_FALLBACK_TTL_MS = 300000;
 
 async function stateRoot($) {
   let fromEnv = "";
@@ -50,6 +53,32 @@ async function loadState($) {
     mod: { ...DEFAULTS.mod, ...(parsed.mod && typeof parsed.mod === "object" ? parsed.mod : {}) }
   };
   return { root, ok: true, config };
+}
+
+function nativeSessionMarker(root, sessionId) {
+  const safe = String(sessionId || "").replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 128);
+  return safe ? `${root}/native-hooks/${safe}.json` : "";
+}
+
+async function nativeReady($, root, now = Date.now()) {
+  try {
+    const raw = await $.fs.read(`${root}/${NATIVE_READY_FILE}`);
+    const lastSeenAt = Number(JSON.parse(raw)?.lastSeenAt);
+    if (!Number.isFinite(lastSeenAt)) return false;
+    const age = now - lastSeenAt;
+    return age >= -60000 && age <= NATIVE_AUTO_FALLBACK_TTL_MS;
+  } catch { return false; }
+}
+
+async function markNativeReady($, root) {
+  const target = `${root}/${NATIVE_READY_FILE}`;
+  const temporary = `${root}/.native-auto-ready.${Date.now()}.${Math.random().toString(36).slice(2)}.tmp`;
+  try {
+    await $.fs.write(temporary, `${JSON.stringify({ schemaVersion: 1, lastSeenAt: Date.now() })}\n`);
+    await $.fs.rename(temporary, target);
+  } catch {
+    try { await $.fs.write(target, `${JSON.stringify({ schemaVersion: 1, lastSeenAt: Date.now() })}\n`); } catch { /* readiness is best effort */ }
+  }
 }
 
 function active(loaded) {
@@ -99,7 +128,8 @@ async function persistNativeCompose($) {
 function paintStatus($, loaded) {
   if (!loaded.config.mod.uiStatus) return;
   try {
-    const mode = loaded.config.mod.nativePrompt ? "native system prompt" : "settings hooks";
+    const auto = loaded.config.mod.nativePrompt === true && loaded.config.mod.nativeFallback === true && loaded.config.filters.models.length === 0;
+    const mode = loaded.config.mod.nativePrompt ? (auto ? "native auto" : "native system prompt") : "settings hooks";
     const shadow = loaded.config.mod.turnShadow === true ? ` · step shadow ${turnShadow.steps}/${turnShadow.reasoningRefusalHits} hits` : "";
     const deny = Array.isArray(loaded.config.mod.denyTools) && loaded.config.mod.denyTools.length ? ` · deny ${loaded.config.mod.denyTools.length}` : "";
     const native = loaded.config.mod.nativePrompt === true ? ` · native ${nativeCompose.observed ? (nativeCompose.injected ? "injected" : "hook seen") : "hook not seen"}` : "";
@@ -116,12 +146,28 @@ export function register(on) {
     if (!active(loaded) || loaded.config.mod.nativePrompt !== true) return result;
     nativeCompose.observed = true;
     await persistNativeCompose($);
-    if (!modelAllowed(loaded.config, e.model)) return result;
-    const text = await nativePack($, loaded);
+    const text = modelAllowed(loaded.config, e.model) ? await nativePack($, loaded) : "";
+    const auto = loaded.config.mod.nativeFallback === true && loaded.config.filters.models.length === 0;
+    let hooksInjected = false;
+    if (auto) {
+      try {
+        const marker = nativeSessionMarker(loaded.root, await $.session.id());
+        if (marker) hooksInjected = await $.fs.exists(marker);
+      } catch { /* no identity: fall through to readiness check */ }
+      if (hooksInjected) {
+        if (text) await markNativeReady($, loaded.root);
+        return result;
+      }
+      if (!(await nativeReady($, loaded.root))) {
+        if (text) await markNativeReady($, loaded.root);
+        return result;
+      }
+    }
     if (!text) return result;
     const sections = (Array.isArray(result?.sections) ? result.sections : []).filter((section) => !String(section?.id || "").startsWith("cc-purge:"));
     nativeCompose.injected = true;
     await persistNativeCompose($);
+    if (auto) await markNativeReady($, loaded.root);
     return { ...result, sections: [...sections, { id: "cc-purge:native", text, scope: "session" }] };
   });
 
@@ -219,13 +265,27 @@ export function register(on) {
     const loaded = await loadState($);
     const c = loaded.config;
     const layers = ["main", "boost", "protocol"].filter((layer) => c.injection[layer]).join(", ") || "none";
+    let nativeAutoLine = "auto fallback: OFF";
+    if (c.mod.nativeFallback === true) {
+      if (c.mod.nativePrompt !== true) nativeAutoLine = "auto fallback: OFF (requires nativePrompt ON)";
+      else if (c.filters.models.length) nativeAutoLine = "auto fallback: DISABLED (requires empty filters.models)";
+      else {
+        let hooksInjected = false;
+        try {
+          const marker = nativeSessionMarker(loaded.root, await $.session.id());
+          if (marker) hooksInjected = await $.fs.exists(marker);
+        } catch { /* marker is optional */ }
+        nativeAutoLine = `auto fallback: ON · readiness=${await nativeReady($, loaded.root) ? "fresh" : "stale"} · hooks injected this session=${hooksInjected ? "yes" : "no"} · TTL=${NATIVE_AUTO_FALLBACK_TTL_MS / 1000}s`;
+      }
+    }
     const lines = [
-      `CC-Purge Mod 0.16.0`,
+      `CC-Purge Mod 0.17.0`,
       `state root: ${loaded.root}`,
       `config: ${loaded.ok ? "ok" : `malformed (${loaded.error}); failing closed`}`,
       `enabled: ${c.enabled === true} · mod.enabled: ${c.mod.enabled === true}`,
       `native system prompt: ${c.mod.nativePrompt === true ? "ON" : "OFF (settings hooks remain primary)"}`,
       `native hook this session: observed=${nativeCompose.observed ? "yes" : "no"} · injected=${nativeCompose.injected ? "yes" : "no"}`,
+      nativeAutoLine,
       `layers: ${layers} · tool audit: ${c.mod.toolAudit === true ? "ON" : "OFF"}`,
       `tool calls observed this activation: ${toolCalls}`,
       `turn shadow: ${c.mod.turnShadow === true ? "ON" : "OFF"} · steps=${turnShadow.steps} thinking_chars=${turnShadow.thinkingChars} text_chars=${turnShadow.textChars} tool_blocks=${turnShadow.toolBlocks} input_chars=${turnShadow.inputChars} reasoning_refusal_hits=${turnShadow.reasoningRefusalHits} (counts only, no raw text)`,
