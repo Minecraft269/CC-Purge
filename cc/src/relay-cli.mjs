@@ -14,6 +14,8 @@ const HELP = `cc-purge relay ${VERSION} — opt-in local loopback relay for prov
       不修改 settings.json、CCSwitch 数据库或任何真实 provider 密钥。
   cc-purge relay status [--config <file>]
       校验配置并探测本机 relay /__cc_purge/health。
+  cc-purge relay route list|add <name>|remove <name> [options]
+      管理多个 provider route（add 支持 --upstream/--format/--append-system-file/--shadow/--force）。
   cc-purge relay doctor [--config <file>] [--json]
       自检配置/健康/PID/日志/上游 loopback/自启包装是否指向当前安装版本。
   cc-purge relay serve [--config <file>]
@@ -192,6 +194,54 @@ async function relayDoctor(configPath, env) {
   return { ok: checks.every((check) => check.ok), version: VERSION, configPath, checks, warnings, health: health.payload ?? null };
 }
 
+async function routeCommand(args, configPath, json) {
+  const action = args.shift() || "list";
+  const config = loadRelayConfig(configPath);
+  if (action === "list") {
+    if (args.length) throw new RelayConfigError("usage: relay route list [--config FILE]");
+    const routes = Object.entries(config.routes).map(([name, route]) => ({ name, upstream: route.upstream, format: route.format, rewrite: Boolean(route.rewrite), shadow: Boolean(route.shadow?.enabled), providerBaseUrl: `http://${config.listen.host}:${config.listen.port}/r/${name}` }));
+    if (json) out(JSON.stringify({ ok: true, configPath, listen: config.listen, routes }, null, 2));
+    else for (const r of routes) out(`${r.name} · ${r.format} · ${r.upstream} · rewrite=${r.rewrite} shadow=${r.shadow}\n  CCSwitch Base URL: ${r.providerBaseUrl}`);
+    return 0;
+  }
+  if (action === "remove" || action === "rm") {
+    const name = args.shift();
+    if (!name) throw new RelayConfigError("usage: relay route remove <name>");
+    if (args.length) throw new RelayConfigError(`unknown route remove options: ${args.join(" ")}`);
+    if (!Object.prototype.hasOwnProperty.call(config.routes, name)) throw new RelayConfigError(`route not found: ${name}`);
+    if (Object.keys(config.routes).length === 1) throw new RelayConfigError("cannot remove the last route; edit/init a replacement first");
+    delete config.routes[name];
+    saveRelayConfig(configPath, config);
+    const running = (await relayHealth(config, 500)).running;
+    const report = { ok: true, removed: name, configPath, routes: Object.keys(config.routes), restartRequired: running };
+    if (json) out(JSON.stringify(report, null, 2)); else out(`已移除 route ${name}${running ? "；relay 正在运行，执行 relay restart 生效" : ""}。`);
+    return 0;
+  }
+  if (action === "add") {
+    const name = args.shift();
+    const upstream = take(args, "--upstream");
+    const format = take(args, "--format") || "anthropic";
+    const appendFile = take(args, "--append-system-file");
+    const shadow = args.includes("--shadow");
+    if (shadow) args.splice(args.indexOf("--shadow"), 1);
+    const prefixText = take(args, "--reasoning-prefix-chars");
+    const force = args.includes("--force");
+    if (force) args.splice(args.indexOf("--force"), 1);
+    if (!name || !upstream || args.length) throw new RelayConfigError("usage: relay route add <name> --upstream <URL> [--format anthropic|openai] [--append-system-file FILE] [--shadow] [--reasoning-prefix-chars N] [--force]");
+    if (Object.prototype.hasOwnProperty.call(config.routes, name) && !force) throw new RelayConfigError(`route already exists: ${name}; pass --force to replace it`);
+    const rewrite = appendFile ? { appendSystemText: fs.readFileSync(path.resolve(appendFile), "utf8") } : undefined;
+    const shadowConfig = shadow ? { enabled: true, ...(prefixText !== undefined ? { reasoningPrefixChars: Number(prefixText) } : {}) } : undefined;
+    config.routes[name] = { upstream, format, ...(rewrite ? { rewrite } : {}), ...(shadowConfig ? { shadow: shadowConfig } : {}) };
+    saveRelayConfig(configPath, config);
+    const running = (await relayHealth(config, 500)).running;
+    const providerBaseUrl = `http://${config.listen.host}:${config.listen.port}/r/${name}`;
+    const report = { ok: true, added: name, upstream: config.routes[name].upstream, format, rewrite: Boolean(rewrite), shadow: Boolean(shadow), providerBaseUrl, configPath, restartRequired: running };
+    if (json) out(JSON.stringify(report, null, 2)); else out(`已${force ? "更新" : "添加"} route ${name}\nCCSwitch Base URL: ${providerBaseUrl}${running ? "\nrelay 正在运行，执行 relay restart 生效。" : "\n启动 relay 后生效。"}`);
+    return 0;
+  }
+  throw new RelayConfigError(`unknown route action: ${action}; use list|add|remove`);
+}
+
 export async function runRelayCli(args, { json = false, env = process.env, homeDir } = {}) {
   const sub = args.shift() || "help";
   if (sub === "help" || sub === "--help" || sub === "-h") {
@@ -247,6 +297,7 @@ export async function runRelayCli(args, { json = false, env = process.env, homeD
     args.splice(configFlag, 2);
   }
   if (!effectiveConfig) effectiveConfig = defaultRelayConfigPath({ env, homeDir });
+  if (sub === "route" || sub === "routes") return await routeCommand(args, effectiveConfig, json);
   let tailCount = 40;
   const tailText = take(args, "--tail");
   if (tailText !== undefined) {

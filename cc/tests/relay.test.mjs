@@ -257,3 +257,31 @@ test("relay autostart uses current-user Startup folder without schtasks or admin
     assert.equal(JSON.parse(runCli(["relay", "autostart", "status", "--json"], options).stdout).registered, false);
   } finally { cleanupTempRoot(root); }
 });
+
+test("relay route CLI adds, lists, replaces and removes multiple routes", () => {
+  const root = makeTempRoot("relay-routes");
+  try {
+    runCli(["relay", "init", "--upstream", "https://one.example/anthropic", "--route", "one", "--port", "15998", "--shadow", "--json"], { home: root });
+    const add = runCli(["relay", "route", "add", "two", "--upstream", "https://two.example/v1", "--format", "openai", "--json"], { home: root });
+    assert.equal(add.status, 0, add.stderr);
+    const added = JSON.parse(add.stdout);
+    assert.equal(added.providerBaseUrl, "http://127.0.0.1:15998/r/two");
+    assert.equal(added.format, "openai");
+    const conflict = runCli(["relay", "route", "add", "two", "--upstream", "https://three.example", "--json"], { home: root });
+    assert.equal(conflict.status, 1);
+    assert.match(conflict.stderr, /already exists/);
+    const list = JSON.parse(runCli(["relay", "route", "list", "--json"], { home: root }).stdout);
+    assert.deepEqual(list.routes.map((r) => r.name), ["one", "two"]);
+    assert.equal(list.routes.find((r) => r.name === "one").shadow, true);
+    assert.equal(list.routes.find((r) => r.name === "two").format, "openai");
+    const replace = runCli(["relay", "route", "add", "two", "--upstream", "https://three.example", "--shadow", "--force", "--json"], { home: root });
+    assert.equal(replace.status, 0, replace.stderr);
+    assert.equal(JSON.parse(replace.stdout).shadow, true);
+    assert.equal(loadRelayConfig(path.join(root, "relay.json")).routes.two.upstream, "https://three.example");
+    assert.equal(JSON.parse(runCli(["relay", "route", "remove", "two", "--json"], { home: root }).stdout).removed, "two");
+    assert.deepEqual(loadRelayConfig(path.join(root, "relay.json")).routes.one.upstream, "https://one.example/anthropic");
+    const last = runCli(["relay", "route", "remove", "one", "--json"], { home: root });
+    assert.equal(last.status, 1);
+    assert.match(last.stderr, /cannot remove the last route/);
+  } finally { cleanupTempRoot(root); }
+});
