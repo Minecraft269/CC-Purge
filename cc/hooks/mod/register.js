@@ -279,7 +279,7 @@ export function register(on) {
       }
     }
     const lines = [
-      `CC-Purge Mod 0.17.0`,
+      `CC-Purge Mod 0.18.0`,
       `state root: ${loaded.root}`,
       `config: ${loaded.ok ? "ok" : `malformed (${loaded.error}); failing closed`}`,
       `enabled: ${c.enabled === true} · mod.enabled: ${c.mod.enabled === true}`,

@@ -4,7 +4,7 @@
 
 源码目录：CC-Purge 仓库工作副本（下文命令均从仓库根目录执行）
 
-插件版本：`cc-purge@0.17.0`
+插件版本：`cc-purge@0.18.0`
 
 运行时：Node `24.22.1`，Claude Code `2.1.358`（Windows）
 
@@ -157,3 +157,4 @@ node cc\scripts\upstream-sync.mjs --fetch --json
 - 0.15.0 状态行细化：交互状态显示注入模式、工具计数、启用时的 turn.step steps/reasoning hits、deny 规则数量；每个 turn.step 完成后刷新，不保存或显示原文。无头 `-p` 不绘制 UI，行为无敏感输出变化；真实交互终端视觉验收仍待人工查看；全量 **40/40**。
 - 0.16.0 native 注入可观测：Mod 在 `prompt.compose` 真正进入时记录 `observed`，文本实际追加到 system sections 时记录 `injected`（均只存布尔值，并在新 session.start 重置），状态行显示 native hook seen/injected，`/mod-status` 显示 observed/injected。用于识别 Guard 抑制 hook 或模型未应用；**尚不自动回退 hooks**。全量单测 **40/40**，隔离真实 Claude smoke **30/30**；Guard 阻止场景未在真机复现。
 - 0.17.0 native 自动回退（opt-in `mod.nativeFallback`）：仅在 `nativePrompt=true` 且 `filters.models` 为空时生效。Node hooks 在 readiness 缺失/过期时注入并写会话 marker；Mod 实际观察到 `prompt.compose` 后才刷新 5 分钟心跳，且发现本会话 marker 时不重复注入。心跳过期后下次 SessionStart 自动回 hooks；模型过滤时禁用以避免跨模型误判。单测覆盖 hooks 首次注入→native 跳过 hooks→心跳过期回落、marker 与配置门控，全量 **41/41**。隔离真实 Claude smoke **38/38**，覆盖首会话 hooks、次会话 native、过期后 hooks 且不重复注入；真实 Guard 阻断本身仍未模拟/复现，回退延迟至最多一个心跳周期后的新会话。
+- 0.18.0 SSE 早停重试（opt-in `route.earlyRetry` / CLI `--early-retry`）：仅 Anthropic 身份编码 SSE；缓冲至可见 text/tool，若此前 thinking 命中 reasoning 拒答则中止并发起重试（默认最多 1 次，`system` 追加固定纠正指令）；达到上限返回最终原始响应；出现可见内容、上游错误事件或超过 `maxBufferBytes` 后透明直通，不再中止。`/health.stats` 增加 earlyRetry 计数；不记 body/header/token。新增 relay 集成测试验证中止隐藏拒答、重试请求含 nudge、客户端只收到正常第二响应、上限返回原始响应与统计；全量 **43/43**（relay 11/11）。真实 provider 计费/早停频率尚未实测；默认 route 仍不做任何重试。
