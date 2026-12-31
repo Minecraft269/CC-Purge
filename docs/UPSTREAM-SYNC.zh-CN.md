@@ -67,15 +67,17 @@ CC-Purge 是 [kingcharleslzy-ai/dsh-purge](https://github.com/kingcharleslzy-ai/
 
 1. 用完整 SHA 固定的 `actions/checkout`、`actions/setup-node` 检出 Fork，Node 24。
 2. fetch 上游默认分支；如果上游 tip 已是 `master` 的祖先，直接成功退出，不建分支、不开 PR。
-3. 否则从 `origin/master` 建专用临时分支 `automation/upstream-sync`，`git merge --no-ff` 合入上游；**冲突立即停止并报错**，不推送、不合并、不强解。
-4. 在候选合并树上运行 `npm --prefix cc test`。
-5. 测试通过后推送专用分支，向 **Fork 的 `master`** 创建或更新 PR（不是向上游）；PR 正文列出上游 SHA、目标、测试状态，并说明不会自动移植行为。
-6. 通过 `gh pr merge --merge --match-head-commit` 合并该 PR，随后删除专用临时分支。若合并 API 暂时未就绪会有限重试，最终失败则 job 明确失败。
+3. 若已存在打开的 `automation/upstream-sync` PR，直接成功退出并保持该分支/PR 不变，避免覆盖正在人工解决的冲突或已推送的解决方案。
+4. 否则从 `origin/master` 建专用临时分支，`git merge --no-commit --no-ff` 尝试合入上游；无论是否冲突，都把 **Fork 自有的 `README.md`、`README.zh-CN.md`、`.github/workflows`** 恢复为 `master` 版本。上游对上游 README（含协作头像等）和上游 CI workflow 的改动不进入我们的主线，这是有意的路径级忽略，其他文件正常同步。
+5. 若恢复后没有剩余冲突：提交合并，在候选树上运行 `npm --prefix cc test`。测试通过后推送专用分支，向 **Fork 的 `master`** 创建 PR，并以 `--match-head-commit` 自动合并，随后删除临时分支。
+6. 若仍有其他文件冲突：**job 不报错退出，也不自动合并**。workflow 以 `upstream/master` tip 为起点、仅叠加紧回 Fork 自有 README/workflow 的提交后推送同一专用分支，创建指向 Fork `master` 的普通 PR。GitHub 会把它标为冲突；PR 正文列出冲突文件，测试跳过。等待维护者在该分支合并 `master` 并解决冲突、推送后，再人工审查合并（也可后续扩展为自动验证已解决的 PR）。workflow 不写入冲突标记假合并。
+7. 只有在冲突未发生或只存在于被忽略路径时才会自动合并；任何真实的代码/配置冲突都保持打开，等待人工处理。
 
 ### Token 与保护边界
 
-- 默认用 `GITHUB_TOKEN`，workflow 只申请 `contents: write`、`pull-requests: write`。Fork 已启用 “Allow GitHub Actions to create and approve pull requests”。验证直接在同一 job 合并前运行，不依赖独立 PR 检查状态。实测 `GITHUB_TOKEN` 创建的自动同步 PR 仍可能排队触发 `CC-Purge checks`，但同步 job 会立即合并并删除临时分支，导致独立检查无 job 可跑而假失败；`cc-purge-ci.yml` 因此显式跳过 `automation/upstream-sync` 的重复 PR 运行，只保留同步 job 内的同套 29 项测试作为本次合并门禁。普通功能分支 PR、push `master`、手动触发仍跑 `plugin-tests`。
-- **GITHUB_TOKEN 不能修改 `.github/workflows` 文件。** 上游若改了这些文件且未配置替代 token，workflow 会在推送前明确失败，不会静默丢弃上游 workflow 变更。需要自动处理这类变更时，在 Fork Actions secrets 添加细粒度 `UPSTREAM_SYNC_TOKEN`：仅授权本 Fork，权限为 Contents: Read and write、Pull requests: Read and write、Workflows: Read and write（Metadata: Read）。不要使用带 `delete_repo` 或全仓库权限的经典 PAT。
+- 默认用 `GITHUB_TOKEN`，workflow 只申请 `contents: write`、`pull-requests: write`。Fork 已启用 “Allow GitHub Actions to create and approve pull requests”。验证直接在同一 job 合并前运行，不依赖独立 PR 检查状态。实测 `GITHUB_TOKEN` 创建的自动同步 PR 仍可能排队触发 `CC-Purge checks`，但同步 job 会立即合并并删除临时分支，导致独立检查无 job 可跑而假失败；`cc-purge-ci.yml` 因此显式跳过 `automation/upstream-sync` 的重复 PR 运行，只保留同步 job 内的同套测试作为无冲突合并门禁。普通功能分支 PR、push `master`、手动触发仍跑 `plugin-tests`。
+- `GITHUB_TOKEN` 不能推送“上游新提交中修改过 `.github/workflows`”的历史。普通代码/文档/README 更新不需要额外 token，且最终始终保留 Fork 自有 workflow。若上游新提交确实改了 workflow 文件，未配置 `UPSTREAM_SYNC_TOKEN` 时仍会提前明确失败、不会创建分支/PR；此时请在 Fork Actions secrets 配置仅授权本 Fork 的细粒度 PAT（Contents、Pull requests、Workflows 写，Metadata 只读），再重跑。workflow 仍不会把上游 workflow 改动落入 Fork 最终树。
+- 被忽略的 Fork 自有路径是 `README.md`、`README.zh-CN.md`、`.github/workflows`；`.gitignore`、`package.json`、`docs/` 等其他上游改动仍参与正常三方合并和冲突检测。
 - 可用的仓库 Variables：`UPSTREAM_REPOSITORY`（默认 `kingcharleslzy-ai/dsh-purge`）、`UPSTREAM_BRANCH`（默认 `master`）；路径均为仓库相对路径，不依赖本机目录。
 - 自动同步只搬 Git 历史并确认插件回归测试；它不会自动改 `cc/` 的提示词、拒答规则、技能或基线，上游行为适配仍需人工审阅后经 PR 完成。本 CI 的通过不等于 DSH 上游全量验收。
 - 计划任务可能被 GitHub 在长期无仓库活动后暂停；可随时用 Actions → Sync upstream → Run workflow 手动触发。
@@ -90,4 +92,4 @@ CC-Purge 是 [kingcharleslzy-ai/dsh-purge](https://github.com/kingcharleslzy-ai/
 
 - **保留** `Sync upstream` 与新增的 `.github/workflows/cc-purge-ci.yml`（名称 `CC-Purge checks`）。后者在针对 `master` 的 PR、push `master`、手动触发时以 Node 24 运行 `npm --prefix cc test`；仅只读权限，Actions 固定完整 SHA，使用仓库相对路径。
 - **在 Fork Actions 设置中禁用**继承的 8 个 DSH 专用工作流：Community checks、Update contributor avatars、Publish plugin market、Native panel、Official desktop installer acceptance、Official rc.5 desktop layout、Community release、Signed Desktop sidecars。上游社区检查的 `check:docs` 要求根 README 是 DSH 安装文档，与 CC-Purge Fork 定位冲突；禁用是仓库设置层的可逆操作，不修改上游脚本或 README，也不影响上游同步。
-- `.github/workflows/` 下的上游文件仍保留供自动合并与追踪；若未来要重新启用某项，可在 GitHub Actions 页面手动启用并先解决与 Fork 文档的冲突。
+- `.github/workflows/` 在 Fork 中视作自有目录：可继续添加/修改我们的 `cc-purge-ci.yml`、`upstream-sync.yml`、`actionlint` 等；上游未来的 workflow 修改留在上游历史中但不覆盖 Fork。若要恢复某个上游工作流，需先人工评估其与 Fork 文档/触发器的冲突。
