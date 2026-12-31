@@ -112,7 +112,10 @@ async function stopBackground(configPath, config, json, emit = true) {
   }
   process.kill(pinfo.pid, "SIGTERM");
   if (!(await waitHealth(config, false))) throw new RelayConfigError(`relay PID ${pinfo.pid} did not stop in time; no force kill was attempted`);
-  if (!alive(pinfo.pid)) { try { fs.unlinkSync(pidPath(configPath)); } catch { /* gone */ } }
+  // The health endpoint is gone, so this instance no longer serves traffic.
+  // Remove our PID record even if a just-terminated detached child is still
+  // being reaped and process.kill(pid, 0) briefly reports it as alive.
+  try { fs.unlinkSync(pidPath(configPath)); } catch { /* already gone */ }
   if (emit) { if (json) out(JSON.stringify({ ok: true, stopped: true, pid: pinfo.pid }, null, 2)); else out(`Relay 已停止（PID ${pinfo.pid}）。`); }
   return 0;
 }
