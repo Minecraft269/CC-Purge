@@ -205,6 +205,8 @@ try {
   check("CLI on succeeded", runCli(["on"], { home: stateDir }).status === 0);
   const nativeToggle = runCli(["tune", "set", "mod.nativePrompt", "true"], { home: stateDir });
   check("CLI enabled Mod native prompt", nativeToggle.status === 0, nativeToggle.stderr);
+  const shadowToggle = runCli(["tune", "set", "mod.turnShadow", "true"], { home: stateDir });
+  check("CLI enabled passive turn.step shadow", shadowToggle.status === 0, shadowToggle.stderr);
   requests.length = 0;
   responder = () => ({ text: "SMOKE_NATIVE_OK" });
   const run4 = await runClaude("CC-Purge native prompt smoke. Reply briefly.");
@@ -227,7 +229,8 @@ try {
   const run5 = await runClaude("/mod-status");
   report.runs.push({ name: "mod-command", code: run5.code, timedOut: run5.timedOut, requests: requests.length });
   check("Mod command exits zero", run5.code === 0 && !run5.timedOut, `code=${run5.code} stdout=${run5.stdout.slice(0, 600)} stderr=${run5.stderr.slice(0, 700)}`);
-  check("Mod command reached in-process handler", run5.stdout.includes("CC-Purge Mod 0.11.0") && run5.stdout.includes("native system prompt: ON"), run5.stdout.slice(0, 500));
+  check("Mod command reached in-process handler", run5.stdout.includes("CC-Purge Mod 0.12.0") && run5.stdout.includes("native system prompt: ON"), run5.stdout.slice(0, 500));
+  check("turn.step shadow observed only counters", run5.stdout.includes("turn shadow: ON") && run5.stdout.includes("reasoning_refusal_hits=0") && !run5.stdout.includes("SMOKE_NATIVE_OK"), run5.stdout.slice(0, 900));
   check("Mod command was local and made no model request", requests.length === 0, `requests=${requests.length}`);
   report.ok = report.checks.every((entry) => entry.ok);
 } catch (error) {

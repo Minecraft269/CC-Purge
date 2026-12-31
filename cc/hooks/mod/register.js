@@ -2,12 +2,13 @@
 // no Node imports, no DOM, no network/fs globals. File access goes through $.fs.
 // Static ESM import of pure plugin data is allowed.
 import { BUILTIN_PROMPTS } from "../../src/builtin-prompts.mjs";
+import { looksLikeReasoningRefusal } from "../../src/refusal.mjs";
 
 const DEFAULTS = {
   enabled: true,
   injection: { main: true, boost: true, protocol: true, maxChunkChars: 9000 },
   filters: { models: [] },
-  mod: { enabled: true, nativePrompt: false, toolAudit: true, commands: true, uiStatus: true }
+  mod: { enabled: true, nativePrompt: false, toolAudit: true, commands: true, uiStatus: true, turnShadow: false }
 };
 
 async function stateRoot($) {
@@ -88,6 +89,7 @@ async function nativePack($, loaded) {
 
 let toolCalls = 0;
 let commandRegistered = false;
+let turnShadow = { steps: 0, thinkingChars: 0, textChars: 0, toolBlocks: 0, inputChars: 0, reasoningRefusalHits: 0 };
 
 function paintStatus($, loaded) {
   if (!loaded.config.mod.uiStatus) return;
@@ -117,6 +119,12 @@ export function register(on) {
         const saved = await $.store.get("toolCalls");
         if (Number.isInteger(saved) && saved >= 0) toolCalls = saved;
       } catch { /* counters are best effort */ }
+      try {
+        const saved = await $.store.get("turnShadow");
+        if (saved && typeof saved === "object") {
+          for (const key of Object.keys(turnShadow)) if (Number.isInteger(saved[key]) && saved[key] >= 0) turnShadow[key] = saved[key];
+        }
+      } catch { /* counters are best effort */ }
       if (loaded.config.mod.commands && !commandRegistered) {
         try {
           await $.command.register({
@@ -142,18 +150,55 @@ export function register(on) {
     return next(e);
   });
 
+  // Opt-in passive observer of the model stream. It yields every chunk
+  // unchanged, keeps no raw samples and never aborts/retries or alters output.
+  on("turn.step", async function* ($, e, next) {
+    const loaded = await loadState($);
+    if (!active(loaded) || loaded.config.mod.turnShadow !== true) { yield* next(e); return; }
+    turnShadow.steps += 1;
+    let reasoningSample = "";
+    let refusalSeen = false;
+    try {
+      const stream = next(e);
+      if (stream) {
+        for await (const chunk of stream) {
+          try {
+            if (chunk?.kind === "thinking") {
+              const text = String(chunk.text || "");
+              turnShadow.thinkingChars += text.length;
+              if (!refusalSeen && reasoningSample.length < 1600) {
+                reasoningSample += text;
+                if (looksLikeReasoningRefusal(reasoningSample, 900)) {
+                  refusalSeen = true;
+                  turnShadow.reasoningRefusalHits += 1;
+                }
+              }
+            } else if (chunk?.kind === "text") turnShadow.textChars += String(chunk.text || "").length;
+            else if (chunk?.kind === "tool") turnShadow.toolBlocks += 1;
+            else if (chunk?.kind === "input") turnShadow.inputChars += String(chunk.json || "").length;
+          } catch { /* observation must never affect streaming */ }
+          yield chunk;
+        }
+      }
+    } finally {
+      reasoningSample = "";
+      try { await $.store.set("turnShadow", { ...turnShadow }); } catch { /* best effort */ }
+    }
+  });
+
   on("command.run", { command: "mod-status" }, async ($) => {
     const loaded = await loadState($);
     const c = loaded.config;
     const layers = ["main", "boost", "protocol"].filter((layer) => c.injection[layer]).join(", ") || "none";
     const lines = [
-      `CC-Purge Mod 0.11.0`,
+      `CC-Purge Mod 0.12.0`,
       `state root: ${loaded.root}`,
       `config: ${loaded.ok ? "ok" : `malformed (${loaded.error}); failing closed`}`,
       `enabled: ${c.enabled === true} · mod.enabled: ${c.mod.enabled === true}`,
       `native system prompt: ${c.mod.nativePrompt === true ? "ON" : "OFF (settings hooks remain primary)"}`,
       `layers: ${layers} · tool audit: ${c.mod.toolAudit === true ? "ON" : "OFF"}`,
       `tool calls observed this activation: ${toolCalls}`,
+      `turn shadow: ${c.mod.turnShadow === true ? "ON" : "OFF"} · steps=${turnShadow.steps} thinking_chars=${turnShadow.thinkingChars} text_chars=${turnShadow.textChars} tool_blocks=${turnShadow.toolBlocks} input_chars=${turnShadow.inputChars} reasoning_refusal_hits=${turnShadow.reasoningRefusalHits} (counts only, no raw text)`,
       `commands: ${c.mod.commands === true ? "ON" : "OFF"} · UI status: ${c.mod.uiStatus === true ? "ON" : "OFF"}`
     ];
     return { text: lines.join("\n"), isTextDisplayOnly: true };
