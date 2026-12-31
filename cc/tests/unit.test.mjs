@@ -23,6 +23,8 @@ function withRoot(fn) {
 
 test("config defaults and bounds", withRoot((root) => {
   assert.equal(DEFAULT_CONFIG.schemaVersion, 1);
+  assert.deepEqual(DEFAULT_CONFIG.mod.denyTools, []);
+  assert.deepEqual(normalizeConfig({ ...DEFAULT_CONFIG, mod: { ...DEFAULT_CONFIG.mod, denyTools: ["Bash", "mcp__x__*", 3, "Bash"] } }).config.mod.denyTools, ["Bash", "mcp__x__*"]);
   assert.deepEqual(normalizeConfig({ ...DEFAULT_CONFIG }).issues, []);
   const raw = structuredClone(DEFAULT_CONFIG);
   raw.injection.maxChunkChars = 20;
