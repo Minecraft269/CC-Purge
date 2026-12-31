@@ -165,7 +165,7 @@ docs/VERIFICATION.zh-CN.md    本次实际验证记录
 
 - Fork 来源：`kingcharleslzy-ai/dsh-purge`，MIT；Fork 起点 `v1.9.0`，当前同步基线 `master@8f31d01`（`v1.9.2` 后的 Cordis peer 维护提交）。行为清单基于实际安装的 `1.8.27`。
 - 保留 `origin`（你的 Fork）和 `upstream`。上游更新策略见 [docs/UPSTREAM-SYNC.zh-CN.md](docs/UPSTREAM-SYNC.zh-CN.md)；自动同步只搬上游 Git 历史，不自动把 DSH 宿主改动移植到 Claude 层。
-- `.github/workflows/upstream-sync.yml` 每 6 小时/手动触发上游同步：无冲突且 CC-Purge 测试通过时，自动创建并合并指向 Fork `master` 的同步 PR；冲突或缺少 workflow 文件推送权限时停止，不静默覆盖。
+- `.github/workflows/upstream-sync.yml` 每 6 小时/手动触发上游同步：始终保留 Fork 自己的 `README.md`、`README.zh-CN.md` 与 `.github/workflows`，不接收上游对这些路径的改动。剩余冲突时仍创建指向 Fork `master` 的冲突 PR 并停止自动合并，等待人工解决；只有无冲突且 CC-Purge 测试通过的同步 PR 才自动合并。
 - `.github/workflows/cc-purge-ci.yml` 在针对 `master` 的 PR、`master` push、手动触发时运行 `npm --prefix cc test`；继承自上游的 DSH 文档/发行/面板等 8 个工作流已在 Fork 的 Actions 设置中禁用，避免不适用的红叉污染信号（文件本身不删，上游仍可同步）。
 - 归属与移植说明见 [NOTICE-CC-PURGE.md](NOTICE-CC-PURGE.md)。原 `LICENSE` 保留。
 - **开发安全规则见 [CLAUDE.md](CLAUDE.md)：任何递归清理只能在经过验证的 `cc/.tmp/cc-purge-test-*` 内进行；禁止对变量拼出的用户目录执行删除。**
