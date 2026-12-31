@@ -12,6 +12,7 @@ CC-Purge 是 [kingcharleslzy-ai/dsh-purge](https://github.com/kingcharleslzy-ai/
 ## 分支与 PR 约定
 
 - `master` 是上游同步线；上游更新先合入 `master`。我们的插件与 Mod 开发放在功能分支，通过 **Fork 内部 PR**（`feat/…` → `Minecraft269/CC-Purge:master`）审阅差异，不向上游开 PR。
+- **PR 合并后必须一并删除已合并的头分支**：Fork 已开启 `delete_branch_on_merge=true`；自动同步 job 合并 PR 后还会显式删除 `automation/upstream-sync`。维护者手动合并时使用 `gh pr merge --merge --delete-branch`（或合并后删除远端/本地分支并 `git fetch origin --prune`）。只清理已合并分支；保留 16 个未合并的上游工作分支，未合并内容先评估。
 - 功能分支不直接合入 `upstream/master`；上游前进时先同步 `master`，再合入或变基功能分支，PR 只显示我们的修改。不要 force-push 共享分支。
 - 提交和推送仅在操作者明确要求时执行；推送前检查 `git diff --cached --check`、无沙箱/凭据/本机绝对路径。
 
