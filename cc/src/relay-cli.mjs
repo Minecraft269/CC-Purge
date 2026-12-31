@@ -330,7 +330,7 @@ export async function runRelayCli(args, { json = false, env = process.env, homeD
     const config = loadRelayConfig(effectiveConfig);
     if (ifUpdated) {
       const health = await relayHealth(config, 800);
-      const startup = startupFile(env);
+      const startup = process.platform === "win32" ? startupFile(env) : null;
       const wrapper = path.join(path.dirname(effectiveConfig), "relay-service.cmd");
       const expected = `"${process.execPath}" "${BIN}" relay serve --config "${effectiveConfig}"`;
       const wrapperFresh = !fs.existsSync(startup) || (fs.existsSync(wrapper) && fs.readFileSync(wrapper, "utf8").includes(expected));
