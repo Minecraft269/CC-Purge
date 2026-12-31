@@ -213,8 +213,8 @@ async function routeCommand(args, configPath, json) {
     delete config.routes[name];
     saveRelayConfig(configPath, config);
     const running = (await relayHealth(config, 500)).running;
-    const report = { ok: true, removed: name, configPath, routes: Object.keys(config.routes), restartRequired: running };
-    if (json) out(JSON.stringify(report, null, 2)); else out(`已移除 route ${name}${running ? "；relay 正在运行，执行 relay restart 生效" : ""}。`);
+    const report = { ok: true, removed: name, configPath, routes: Object.keys(config.routes), hotReload: running, restartRequired: false };
+    if (json) out(JSON.stringify(report, null, 2)); else out(`已移除 route ${name}${running ? "；运行中的 relay 将自动热重载" : ""}。`);
     return 0;
   }
   if (action === "add") {
@@ -235,8 +235,8 @@ async function routeCommand(args, configPath, json) {
     saveRelayConfig(configPath, config);
     const running = (await relayHealth(config, 500)).running;
     const providerBaseUrl = `http://${config.listen.host}:${config.listen.port}/r/${name}`;
-    const report = { ok: true, added: name, upstream: config.routes[name].upstream, format, rewrite: Boolean(rewrite), shadow: Boolean(shadow), providerBaseUrl, configPath, restartRequired: running };
-    if (json) out(JSON.stringify(report, null, 2)); else out(`已${force ? "更新" : "添加"} route ${name}\nCCSwitch Base URL: ${providerBaseUrl}${running ? "\nrelay 正在运行，执行 relay restart 生效。" : "\n启动 relay 后生效。"}`);
+    const report = { ok: true, added: name, upstream: config.routes[name].upstream, format, rewrite: Boolean(rewrite), shadow: Boolean(shadow), providerBaseUrl, configPath, hotReload: running, restartRequired: false };
+    if (json) out(JSON.stringify(report, null, 2)); else out(`已${force ? "更新" : "添加"} route ${name}\nCCSwitch Base URL: ${providerBaseUrl}${running ? "\n运行中的 relay 将自动热重载。" : "\n启动 relay 后生效。"}`);
     return 0;
   }
   throw new RelayConfigError(`unknown route action: ${action}; use list|add|remove`);
@@ -379,8 +379,18 @@ export async function runRelayCli(args, { json = false, env = process.env, homeD
     const actualPort = server.address().port;
     out(`CC-Purge relay listening on http://${config.listen.host}:${actualPort} (config ${effectiveConfig})`);
     for (const name of Object.keys(config.routes)) out(`  CCSwitch Base URL: http://${config.listen.host}:${actualPort}/r/${name}`);
+    const onConfigChange = (curr, prev) => {
+      if (curr.mtimeMs === prev.mtimeMs) return;
+      try {
+        const next = server.relayUpdateConfig(loadRelayConfig(effectiveConfig));
+        logger(`config hot-reloaded routes=${Object.keys(next.routes).join(",")}`);
+      } catch (error) {
+        logger(`config reload rejected; keeping previous routes: ${String(error?.message || error)}`);
+      }
+    };
+    fs.watchFile(effectiveConfig, { interval: 400, persistent: true }, onConfigChange);
     await new Promise((resolve) => {
-      const stop = () => { server.close(() => resolve()); setTimeout(() => process.exit(0), 1000).unref(); };
+      const stop = () => { fs.unwatchFile(effectiveConfig, onConfigChange); server.close(() => resolve()); setTimeout(() => process.exit(0), 1000).unref(); };
       process.once("SIGINT", stop);
       process.once("SIGTERM", stop);
     });

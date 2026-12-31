@@ -211,6 +211,17 @@ test("relay CLI manages a detached background process and redacted logs", async 
     assert.equal(diagnosis.checks.find((check) => check.name === "health").ok, true);
     assert.equal(diagnosis.checks.find((check) => check.name === "shadow-stats").ok, true);
     assert.equal(diagnosis.checks.find((check) => check.name === "autostart").warning, true);
+    const routeAdd = runCli(["relay", "route", "add", "hot", "--upstream", "http://127.0.0.1:9", "--format", "openai", "--json"], { home: root });
+    assert.equal(routeAdd.status, 0, routeAdd.stderr);
+    assert.equal(JSON.parse(routeAdd.stdout).hotReload, true);
+    let hotRoutes = [];
+    for (let i = 0; i < 20; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      const healthy = await request({ port, method: "GET", path: "/__cc_purge/health" });
+      hotRoutes = JSON.parse(healthy.text).routes;
+      if (hotRoutes.includes("hot")) break;
+    }
+    assert.ok(hotRoutes.includes("bg") && hotRoutes.includes("hot"));
     const logs = runCli(["relay", "logs", "--tail", "10", "--json"], { home: root });
     assert.equal(logs.status, 0);
     assert.ok(JSON.parse(logs.stdout).lines.some((line) => line.includes("listening on")));
