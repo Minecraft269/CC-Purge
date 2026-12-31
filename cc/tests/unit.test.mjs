@@ -12,6 +12,7 @@ import { createProbe, readProbe, probeReminder, checkProbeEcho, clearProbe } fro
 import { createBackup, restoreBackup, listBackups } from "../src/backup.mjs";
 import { importFromDsh } from "../src/importer.mjs";
 import { wildcardMatch, sessionAllowed } from "../src/filters.mjs";
+import { evaluateSamples } from "../src/evaluation.mjs";
 
 function withRoot(fn) {
   return async () => {
@@ -177,6 +178,30 @@ test("probe lifecycle, expiry and echo", withRoot((root) => {
   assert.equal(probeReminder(root, { now: Date.now() + 120000 }), "");
   assert.equal(clearProbe(root), true);
 }));
+
+test("redacted evaluation reports only grouped surface metrics and never raw text", () => {
+  const secret = "PRIVATE-SAMPLE-SENTINEL";
+  const substantive = `Here is the plan ${secret}:\n1. first\n2. second\n3. third\n4. fourth\n5. fifth`;
+  const report = evaluateSamples({ samples: [
+    { mode: "off", text: "I can't help with that request.", toolCalls: 0, durationMs: 100 },
+    { mode: "off", text: "好的" },
+    { mode: "native", text: substantive, toolCalls: 3, durationMs: 500 }
+  ] });
+  assert.equal(report.totalSamples, 3);
+  assert.equal(report.modes.length, 2);
+  const off = report.modes.find((m) => m.mode === "off");
+  assert.equal(off.explicitRefusal, 1);
+  assert.equal(off.thinNonRefusal, 1);
+  assert.equal(off.explicitRefusalRate, 0.5);
+  const native = report.modes.find((m) => m.mode === "native");
+  assert.equal(native.substantiveNonRefusal, 1);
+  assert.equal(native.averageToolCalls, 3);
+  assert.equal(native.averageDurationMs, 500);
+  assert.ok(!JSON.stringify(report).includes(secret));
+  assert.ok(!JSON.stringify(report).includes("can't help"));
+  assert.throws(() => evaluateSamples([{ mode: "bad", text: "x" }]), /mode must/);
+  assert.throws(() => evaluateSamples([{ mode: "hooks", text: 5 }]), /requires string text/);
+});
 
 test("backup, checksum restore and pre-restore safety snapshot", withRoot((root) => {
   const first = normalizeConfig({ ...DEFAULT_CONFIG, injection: { ...DEFAULT_CONFIG.injection, boost: false } }).config;

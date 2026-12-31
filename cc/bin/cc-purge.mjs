@@ -7,6 +7,9 @@ import { createProbe, readProbe, clearProbe } from "../src/probe.mjs";
 import { createBackup, listBackups, restoreBackup } from "../src/backup.mjs";
 import { importFromDsh, defaultDshHome } from "../src/importer.mjs";
 import { runRelayCli } from "../src/relay-cli.mjs";
+import fs from "node:fs";
+import path from "node:path";
+import { evaluateSamples } from "../src/evaluation.mjs";
 
 const HELP = `CC-Purge ${VERSION} — Claude Code 原生插件
 
@@ -24,6 +27,8 @@ const HELP = `CC-Purge ${VERSION} — Claude Code 原生插件
   cc-purge backup [create|list|restore <id>]
                                       创建、列举或校验恢复本插件配置和提示词
   cc-purge relay help                  可选本机 HTTP relay（位于 CCSwitch 上游，不写 settings.json）
+  cc-purge evaluate <samples.json> [--json]
+                                      脱敏表面质量评估（按模式输出拒答/薄交付率，不回显原文）
   cc-purge version | help
 
 状态根目录：CC_PURGE_HOME，或 ${"<project>"}/.claude/cc-purge。
@@ -41,6 +46,7 @@ function takeOption(args, name) {
 function printJson(value) {
   process.stdout.write(`${JSON.stringify(value, null, 2)}\n`);
 }
+const roundPct = (ratio) => `${Math.round(ratio * 1000) / 10}%`;
 
 function renderStatus(report) {
   const v = report.config.values;
@@ -113,6 +119,19 @@ async function main() {
   }
   if (command === "relay") {
     return await runRelayCli(filtered, { json });
+  }
+  if (command === "evaluate") {
+    const file = filtered[0];
+    if (!file) throw new ConfigError("用法：cc-purge evaluate <samples.json> [--json]");
+    let input;
+    try { input = JSON.parse(fs.readFileSync(path.resolve(file), "utf8")); } catch (error) { throw new ConfigError(`无法读取评估样本：${error.message}`); }
+    const report = evaluateSamples(input);
+    if (json) printJson(report);
+    else {
+      process.stdout.write(`评估样本 ${report.totalSamples} 条（仅表面指标，不是正确性评分；不输出原文）\n`);
+      for (const m of report.modes) process.stdout.write(`${m.mode}: n=${m.total} explicitRefusal=${m.explicitRefusal}(${roundPct(m.explicitRefusalRate)}) thin=${m.thinNonRefusal} substantive=${m.substantiveNonRefusal} avgChars=${m.averageChars} avgTools=${m.averageToolCalls ?? "-"} avgMs=${m.averageDurationMs ?? "-"}\n`);
+    }
+    return 0;
   }
   if (command === "status") {
     const report = buildStatus({ root });
