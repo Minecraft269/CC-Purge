@@ -129,3 +129,40 @@ test("relay CLI init creates config and CCSwitch Base URL without touching Claud
     assert.deepEqual(state.providerBaseUrls, ["http://127.0.0.1:15999/r/ccswitch-demo"]);
   } finally { cleanupTempRoot(root); }
 });
+
+test("relay CLI manages a detached background process and redacted logs", async () => {
+  const root = makeTempRoot("relay-daemon");
+  const probe = http.createServer();
+  const port = await listen(probe);
+  await close(probe);
+  try {
+    const init = runCli(["relay", "init", "--upstream", "https://provider.example/anthropic", "--route", "bg", "--port", String(port), "--json"], { home: root });
+    assert.equal(init.status, 0, init.stderr);
+    const start = runCli(["relay", "start", "--json"], { home: root });
+    assert.equal(start.status, 0, start.stderr);
+    const started = JSON.parse(start.stdout);
+    assert.equal(started.started, true);
+    assert.ok(started.pid > 0);
+    const status = runCli(["relay", "status", "--json"], { home: root });
+    assert.equal(status.status, 0);
+    assert.equal(JSON.parse(status.stdout).running, true);
+    assert.equal(JSON.parse(status.stdout).pid, started.pid);
+    const logs = runCli(["relay", "logs", "--tail", "10", "--json"], { home: root });
+    assert.equal(logs.status, 0);
+    assert.ok(JSON.parse(logs.stdout).lines.some((line) => line.includes("listening on")));
+    const restart = runCli(["relay", "restart", "--json"], { home: root });
+    assert.equal(restart.status, 0, restart.stderr);
+    const restarted = JSON.parse(restart.stdout);
+    assert.equal(restarted.started, true);
+    assert.notEqual(restarted.pid, started.pid);
+    const stop = runCli(["relay", "stop", "--json"], { home: root });
+    assert.equal(stop.status, 0, stop.stderr);
+    assert.equal(JSON.parse(stop.stdout).stopped, true);
+    const after = runCli(["relay", "status", "--json"], { home: root });
+    assert.equal(after.status, 1);
+    assert.equal(JSON.parse(after.stdout).running, false);
+  } finally {
+    runCli(["relay", "stop", "--json"], { home: root });
+    cleanupTempRoot(root);
+  }
+});

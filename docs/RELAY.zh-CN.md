@@ -19,7 +19,12 @@ Relay 配置已写入：C:\Users\<you>\.claude\cc-purge\relay.json
 CCSwitch Base URL：http://127.0.0.1:15731/r/my-provider
 ```
 
-1. 前台启动（保留终端，Ctrl+C 停止）：
+1. 推荐后台启动（0.6.0）：
+   ```powershell
+   node cc\bin\cc-purge.mjs relay start --json
+   node cc\bin\cc-purge.mjs relay status --json
+   ```
+   或前台运行（保留终端，Ctrl+C 停止）：
    ```powershell
    node cc\bin\cc-purge.mjs relay serve
    ```
@@ -60,7 +65,9 @@ node cc\bin\cc-purge.mjs relay init --force `
 | Anthropic 请求 system 追加 | 支持 opt-in |
 | 修改 response/SSE、流中识别拒答并中止重发 | **未实现**；需要后续 SSE 状态机、重试与计费边界设计，不能宣称已生效 |
 | 修改 messages/tools、多 vendor 格式转换 | 未实现 |
-| Windows 服务/托盘、自动守护进程 | 未实现；当前用终端 `relay serve` 或自行用任务计划守护 |
+| 后台 `start/stop/restart/status/logs`（独立 Node 子进程、PID 文件、健康检查、5MiB 日志轮转） | 0.6.0 已支持 |
+| Windows 当前用户登录自启 `relay autostart on/off/status`（LIMITED 任务计划，ONLOGON，包装 .cmd） | 0.6.0 已支持；不自动立即启动，请另跑 `relay start` |
+| Windows 服务/系统托盘 | 未支持（仅当前用户登录任务，不需管理员） |
 
 ## 安全边界
 
@@ -69,3 +76,4 @@ node cc\bin\cc-purge.mjs relay init --force `
 - 上游 TLS 证书按 Node 默认校验；不提供关闭校验开关。
 - 只有设置 `CC_PURGE_RELAY_LOG=1` 才写一行无敏感信息的访问日志（method、route 名、status、耗时），永不记录 header/body/token。
 - 不做自动重试，避免代理层与 CCSwitch/Claude 的重试相乘重复计费。
+- 后台模式自动写 `CC_PURGE_RELAY_LOG=1` 的无敏感访问摘要到 `<relay.json>.log`；`relay logs --tail N` 查看，严禁日志出现 header/body/token。`autostart` 只创建当前用户 `CC-Purge Relay` 登录任务，不修改 CCSwitch、Claude 或系统全局代理。

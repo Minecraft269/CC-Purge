@@ -1,6 +1,6 @@
 # CC-Purge
 
-**Purge for Claude Code** — 基于 MIT 许可的 [dsh-purge](https://github.com/kingcharleslzy-ai/dsh-purge) 移植的 Claude Code 原生插件。当前版本 **0.5.0**，不是 DSH 1.8.27 的等价复制，也不修改 Claude Code 安装目录或全局 `~/.claude/settings.json`。
+**Purge for Claude Code** — 基于 MIT 许可的 [dsh-purge](https://github.com/kingcharleslzy-ai/dsh-purge) 移植的 Claude Code 原生插件。当前版本 **0.6.0**，不是 DSH 1.8.27 的等价复制，也不修改 Claude Code 安装目录或全局 `~/.claude/settings.json`。
 
 它把 Purge 中能通过 Claude Code 官方扩展接口实现的部分重新实现为：分层上下文注入、有界拒答续写、项目级配置、探针、诊断、备份/恢复、DSH 设置只读导入，以及 23 个 Claude Skills 格式的红队知识技能。
 
@@ -21,7 +21,7 @@
 | DSH 导入 | 只读 `tuning.json` 和 `prompt-inject.md`；不可移植项逐项报告，不改 DSH |
 | 红队知识 | 上游 23 个技能改写为 `cc-purge-redteam-*` Claude Skills；**不捆绑**工具包、Web 控制台或 SQLite 后端 |
 | 进程内 Mod | `hooks.json` 的 `modules` 加载 `cc/hooks/mod/register.js`：原生系统提示词 `prompt.compose`（opt-in）、`tool.call` 观察与计数、本地 `/mod-status` 命令、交互状态行 |
-| 可选本机 Relay CLI（0.5.0） | `cc-purge relay init/status/serve`：位于 CCSwitch 后的 loopback 转发，可选 Anthropic system 追加，保留真实 provider/auth 由 CCSwitch 管理；不写 settings.json/CCSwitch DB。尚无 SSE 响应改写/早停重试，详见 [docs/RELAY.zh-CN.md](docs/RELAY.zh-CN.md) |
+| 可选本机 Relay CLI（0.6.0） | `relay init/status/serve/start/stop/restart/logs/autostart`：位于 CCSwitch 后的 loopback 转发，支持后台守护、Windows 当前用户登录自启、无敏感日志，可选 Anthropic system 追加；不写 settings.json/CCSwitch DB。尚无 SSE 响应改写/早停重试，详见 [docs/RELAY.zh-CN.md](docs/RELAY.zh-CN.md) |
 
 ## 混合 Mod（0.2.0 起）
 
