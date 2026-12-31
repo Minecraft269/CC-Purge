@@ -19,7 +19,6 @@ jobs:
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ secrets.UPSTREAM_SYNC_TOKEN || github.token }}
-      HAS_SYNC_PAT: ${{ secrets.UPSTREAM_SYNC_TOKEN != '' }}
       GH_PROMPT_DISABLED: "1"
       UPSTREAM_REPOSITORY: ${{ vars.UPSTREAM_REPOSITORY || 'kingcharleslzy-ai/dsh-purge' }}
       UPSTREAM_BRANCH: ${{ vars.UPSTREAM_BRANCH || 'master' }}
@@ -68,10 +67,6 @@ jobs:
             echo "changed=false" >> "${GITHUB_OUTPUT}"
             echo "Already contains upstream ${UPSTREAM_SHA}; nothing to sync."
             exit 0
-          fi
-          if [[ "${HAS_SYNC_PAT}" != "true" ]] && ! git diff --quiet "${BASE_SHA}" "${UPSTREAM_SHA}" -- .github/workflows; then
-            echo "::error title=Upstream changed workflow files::The built-in GITHUB_TOKEN cannot push upstream commits that changed .github/workflows. Add a fine-grained UPSTREAM_SYNC_TOKEN secret with Contents/Pull requests/Workflows write on this fork and rerun; fork workflow definitions will still be preserved. No branch or PR was created."
-            exit 1
           fi
           git switch --create "${SYNC_BRANCH}" "origin/${BASE_BRANCH}"
           FORK_OWNED=(README.md README.zh-CN.md .github/workflows)
