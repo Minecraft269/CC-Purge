@@ -5,7 +5,9 @@ import https from "node:https";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { Transform } from "node:stream";
 import { writeJsonAtomic } from "./fs-utils.mjs";
+import { createSseShadow } from "./sse-shadow.mjs";
 
 export class RelayConfigError extends Error {
   constructor(message) { super(message); this.name = "RelayConfigError"; }
@@ -50,7 +52,16 @@ export function normalizeRelayConfig(raw) {
       if (format !== "anthropic") throw new RelayConfigError(`relay route ${name} appendSystemText requires format anthropic`);
       rewrite = { appendSystemText: text };
     }
-    routes[name] = { upstream: upstream.toString().replace(/\/+$/, ""), format, ...(rewrite ? { rewrite } : {}) };
+    let shadow;
+    if (route.shadow !== undefined) {
+      if (typeof route.shadow !== "boolean" && (!route.shadow || typeof route.shadow !== "object")) throw new RelayConfigError(`relay route ${name} shadow must be boolean or object`);
+      const enabled = typeof route.shadow === "boolean" ? route.shadow : route.shadow.enabled !== false;
+      const reasoningPrefixChars = typeof route.shadow === "object" ? route.shadow.reasoningPrefixChars ?? 900 : 900;
+      if (!Number.isInteger(reasoningPrefixChars) || reasoningPrefixChars < 128 || reasoningPrefixChars > 8000) throw new RelayConfigError(`relay route ${name} shadow.reasoningPrefixChars must be 128..8000`);
+      if (enabled && format !== "anthropic") throw new RelayConfigError(`relay route ${name} shadow observation requires format anthropic`);
+      shadow = { enabled, reasoningPrefixChars };
+    }
+    routes[name] = { upstream: upstream.toString().replace(/\/+$/, ""), format, ...(rewrite ? { rewrite } : {}), ...(shadow ? { shadow } : {}) };
   }
   if (!Object.keys(routes).length) throw new RelayConfigError("relay config requires at least one route");
   return { schemaVersion: 1, listen: { host, port }, timeoutMs, routes };
@@ -108,6 +119,7 @@ function outgoingHeaders(req, { rewritten = false, bodyLength = 0 } = {}) {
 
 export function createRelayServer(rawConfig, { logger = () => {} } = {}) {
   const config = normalizeRelayConfig(rawConfig);
+  const stats = { observedStreams: 0, completedStreams: 0, reasoningRefusalMatches: 0, textRefusalMatches: 0, toolUseStreams: 0, lastShadow: null };
   const server = http.createServer(async (req, res) => {
     const started = Date.now();
     let routeName = "";
@@ -115,7 +127,7 @@ export function createRelayServer(rawConfig, { logger = () => {} } = {}) {
     try {
       const incoming = new URL(req.url || "/", "http://127.0.0.1");
       if (req.method === "GET" && incoming.pathname === "/__cc_purge/health") {
-        const body = JSON.stringify({ ok: true, service: "cc-purge-relay", version: 1, routes: Object.keys(config.routes) });
+        const body = JSON.stringify({ ok: true, service: "cc-purge-relay", version: 1, routes: Object.keys(config.routes), stats });
         res.writeHead(200, { "content-type": "application/json; charset=utf-8", "content-length": Buffer.byteLength(body) });
         res.end(body);
         return;
@@ -161,7 +173,34 @@ export function createRelayServer(rawConfig, { logger = () => {} } = {}) {
           if (!HOP_BY_HOP.has(key.toLowerCase())) responseHeaders[key] = value;
         }
         res.writeHead(upstreamRes.statusCode || 502, responseHeaders);
-        upstreamRes.pipe(res);
+        const contentType = String(upstreamRes.headers["content-type"] || "").toLowerCase();
+        const encoding = String(upstreamRes.headers["content-encoding"] || "identity").toLowerCase();
+        if (route.shadow?.enabled && contentType.includes("text/event-stream") && encoding === "identity") {
+          const observer = createSseShadow({ reasoningPrefixChars: route.shadow.reasoningPrefixChars });
+          const tap = new Transform({
+            transform(chunk, _encoding, callback) {
+              try { observer.push(chunk); } catch { /* observation never affects traffic */ }
+              this.push(chunk);
+              callback();
+            },
+            flush(callback) {
+              try {
+                const result = observer.end();
+                stats.completedStreams += 1;
+                if (result.reasoningRefusalMatched) stats.reasoningRefusalMatches += 1;
+                if (result.textRefusalMatched) stats.textRefusalMatches += 1;
+                if (result.toolUseStarted) stats.toolUseStreams += 1;
+                stats.lastShadow = result;
+                logger(`shadow ${routeName} events=${result.events} thinking=${result.thinkingChars} text=${result.textChars} tool=${result.toolUseStarted} reasoning_refusal=${result.reasoningRule} text_refusal=${result.textRule}`);
+              } catch { /* observation never affects traffic */ }
+              callback();
+            }
+          });
+          stats.observedStreams += 1;
+          upstreamRes.pipe(tap).pipe(res);
+        } else {
+          upstreamRes.pipe(res);
+        }
         upstreamRes.on("end", () => logger(`${req.method} ${routeName} ${upstreamRes.statusCode} ${Date.now() - started}ms`));
       });
       upstreamReq.setTimeout(config.timeoutMs, () => { timedOut = true; upstreamReq.destroy(new Error("upstream timeout")); });
@@ -180,6 +219,7 @@ export function createRelayServer(rawConfig, { logger = () => {} } = {}) {
     }
   });
   server.requestTimeout = 0;
+  server.relayStats = stats;
   return server;
 }
 

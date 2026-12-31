@@ -63,6 +63,7 @@ node cc\bin\cc-purge.mjs relay init --force `
 | 流式响应透明转发、保序、取消/超时传播、上游错误 502/504 | 支持 |
 | Anthropic/OpenAI 格式不透明透传（format 仅标注，不改协议） | 支持 |
 | Anthropic 请求 system 追加 | 支持 opt-in |
+| SSE 影子观测 `--shadow [--reasoning-prefix-chars N]` | 0.7.0 支持：只读统计 thinking/text/tool、reasoning/text 拒答规则命中；不保存原文、不改写或延迟字节、不阻断；`/health.stats` 可读 |
 | 修改 response/SSE、流中识别拒答并中止重发 | **未实现**；需要后续 SSE 状态机、重试与计费边界设计，不能宣称已生效 |
 | 修改 messages/tools、多 vendor 格式转换 | 未实现 |
 | 后台 `start/stop/restart/status/logs`（独立 Node 子进程、PID 文件、健康检查、5MiB 日志轮转） | 0.6.0 已支持 |
@@ -76,4 +77,5 @@ node cc\bin\cc-purge.mjs relay init --force `
 - 上游 TLS 证书按 Node 默认校验；不提供关闭校验开关。
 - 只有设置 `CC_PURGE_RELAY_LOG=1` 才写一行无敏感信息的访问日志（method、route 名、status、耗时），永不记录 header/body/token。
 - 不做自动重试，避免代理层与 CCSwitch/Claude 的重试相乘重复计费。
+- 影子观测永远旁路，只统计长度/布尔/规则编号，内存样本只用于判定并在流结束清空；不会把 reasoning/text/tool 参数写入日志或 health。`--shadow` 仅 Anthropic SSE 且未压缩时生效。
 - 后台模式自动写 `CC_PURGE_RELAY_LOG=1` 的无敏感访问摘要到 `<relay.json>.log`；`relay logs --tail N` 查看，严禁日志出现 header/body/token。`autostart` 只在当前用户 Startup 文件夹创建 `CC-Purge Relay.vbs` 和状态目录内的 `relay-service.cmd`，不修改 CCSwitch、Claude 或系统全局代理；登录时若 relay 已运行，新的实例会因端口占用退出，不影响已运行实例。
