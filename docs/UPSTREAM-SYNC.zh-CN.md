@@ -76,7 +76,7 @@ CC-Purge 是 [kingcharleslzy-ai/dsh-purge](https://github.com/kingcharleslzy-ai/
 ### Token 与保护边界
 
 - 默认用 `GITHUB_TOKEN`，workflow 只申请 `contents: write`、`pull-requests: write`。Fork 已启用 “Allow GitHub Actions to create and approve pull requests”。验证直接在同一 job 合并前运行，不依赖独立 PR 检查状态。实测 `GITHUB_TOKEN` 创建的自动同步 PR 仍可能排队触发 `CC-Purge checks`，但同步 job 会立即合并并删除临时分支，导致独立检查无 job 可跑而假失败；`cc-purge-ci.yml` 因此显式跳过 `automation/upstream-sync` 的重复 PR 运行，只保留同步 job 内的同套测试作为无冲突合并门禁。普通功能分支 PR、push `master`、手动触发仍跑 `plugin-tests`。
-- `GITHUB_TOKEN` 不能推送“上游新提交中修改过 `.github/workflows`”的历史。普通代码/文档/README 更新不需要额外 token，且最终始终保留 Fork 自有 workflow。若上游新提交确实改了 workflow 文件，未配置 `UPSTREAM_SYNC_TOKEN` 时仍会提前明确失败、不会创建分支/PR；此时请在 Fork Actions secrets 配置仅授权本 Fork 的细粒度 PAT（Contents、Pull requests、Workflows 写，Metadata 只读），再重跑。workflow 仍不会把上游 workflow 改动落入 Fork 最终树。
+- `GITHUB_TOKEN` 对 workflow 的限制以最终推送内容为准：只要合并最终树已恢复为 Fork 自有 `.github/workflows`，即使上游新历史本身改过 workflow，内置 token 仍能推送。已用上游 `v1.9.12` 线（包含多个上游 workflow 修改）实测成功，无需配置 `UPSTREAM_SYNC_TOKEN`/PAT。若未来 GitHub 更改该策略，workflow 仍支持可选细粒度 `UPSTREAM_SYNC_TOKEN` secret（仅授权本 Fork；Contents、Pull requests、Workflows 写，Metadata 只读）作为回退，但当前不是必需前提。
 - 被忽略的 Fork 自有路径是 `README.md`、`README.zh-CN.md`、`.github/workflows`；`.gitignore`、`package.json`、`docs/` 等其他上游改动仍参与正常三方合并和冲突检测。
 - 可用的仓库 Variables：`UPSTREAM_REPOSITORY`（默认 `kingcharleslzy-ai/dsh-purge`）、`UPSTREAM_BRANCH`（默认 `master`）；路径均为仓库相对路径，不依赖本机目录。
 - 自动同步只搬 Git 历史并确认插件回归测试；它不会自动改 `cc/` 的提示词、拒答规则、技能或基线，上游行为适配仍需人工审阅后经 PR 完成。本 CI 的通过不等于 DSH 上游全量验收。
