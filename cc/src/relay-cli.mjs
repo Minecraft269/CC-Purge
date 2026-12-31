@@ -8,7 +8,8 @@ import { createRelayServer, defaultRelayConfigPath, loadRelayConfig, normalizeRe
 const HELP = `cc-purge relay ${VERSION} — opt-in local loopback relay for provider switchers
 
   cc-purge relay init --upstream <URL> [--route <name>] [--port 15731]
-                      [--append-system-file <file>] [--config <file>] [--force]
+                      [--append-system-file <file>] [--shadow [--reasoning-prefix-chars N]]
+                      [--config <file>] [--force]
       生成 relay 配置，并输出要填进 CCSwitch 等供应商管理器的 Base URL。
       不修改 settings.json、CCSwitch 数据库或任何真实 provider 密钥。
   cc-purge relay status [--config <file>]
@@ -150,6 +151,10 @@ export async function runRelayCli(args, { json = false, env = process.env, homeD
     const portText = take(args, "--port") || "15731";
     const format = take(args, "--format") || "anthropic";
     const appendFile = take(args, "--append-system-file");
+    const shadowEnabled = args.includes("--shadow");
+    if (shadowEnabled) args.splice(args.indexOf("--shadow"), 1);
+    const prefixText = take(args, "--reasoning-prefix-chars");
+    const shadow = shadowEnabled ? { enabled: true, ...(prefixText !== undefined ? { reasoningPrefixChars: Number(prefixText) } : {}) } : undefined;
     const explicitConfig = take(args, "--config");
     const force = args.includes("--force");
     if (force) args.splice(args.indexOf("--force"), 1);
@@ -164,10 +169,10 @@ export async function runRelayCli(args, { json = false, env = process.env, homeD
       const text = fs.readFileSync(path.resolve(appendFile), "utf8");
       rewrite = { appendSystemText: text };
     }
-    const config = normalizeRelayConfig({ schemaVersion: 1, listen: { host: "127.0.0.1", port }, routes: { [routeName]: { upstream, format, ...(rewrite ? { rewrite } : {}) } } });
+    const config = normalizeRelayConfig({ schemaVersion: 1, listen: { host: "127.0.0.1", port }, routes: { [routeName]: { upstream, format, ...(rewrite ? { rewrite } : {}), ...(shadow ? { shadow } : {}) } } });
     saveRelayConfig(configPath, config);
     const providerBaseUrl = `http://${config.listen.host}:${port}/r/${routeName}`;
-    const report = { ok: true, configPath, providerBaseUrl, port, route: routeName, upstream: config.routes[routeName].upstream, rewrite: Boolean(rewrite), note: "Do not edit settings.json or CCSwitch DB. Enter providerBaseUrl as this provider's Base URL in CCSwitch UI; keep the real token there." };
+    const report = { ok: true, configPath, providerBaseUrl, port, route: routeName, upstream: config.routes[routeName].upstream, rewrite: Boolean(rewrite), shadow: Boolean(shadow), note: "Do not edit settings.json or CCSwitch DB. Enter providerBaseUrl as this provider's Base URL in CCSwitch UI; keep the real token there." };
     if (json) out(JSON.stringify(report, null, 2));
     else {
       out(`Relay 配置已写入：${configPath}`);
@@ -176,6 +181,7 @@ export async function runRelayCli(args, { json = false, env = process.env, homeD
       out(`   API 格式：${format}；真实 Token 保持在 CCSwitch 中，relay 不读取或写 CCSwitch DB/settings.json。`);
       if (rewrite) out("   已启用请求改写：向 Anthropic system 末尾追加指定文件文本。");
       else out("   当前为透明转发（可后续 --force --append-system-file 启用请求追加）。");
+      if (shadow) out("   已启用 SSE 影子观测：只读统计 thinking/text/tool 与拒答规则命中，不保存原文、不改写响应、不重试。");
     }
     return 0;
   }

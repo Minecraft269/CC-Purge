@@ -5,6 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { makeTempRoot, cleanupTempRoot, runCli } from "./helpers.mjs";
 import { createRelayServer, normalizeRelayConfig, loadRelayConfig, defaultRelayConfigPath } from "../src/relay.mjs";
+import { createSseShadow } from "../src/sse-shadow.mjs";
 
 function listen(server) {
   return new Promise((resolve, reject) => { server.once("error", reject); server.listen(0, "127.0.0.1", () => resolve(server.address().port)); });
@@ -99,6 +100,62 @@ test("relay rejects bad routes, bad JSON and non-loopback config", async () => {
   assert.throws(() => normalizeRelayConfig({ schemaVersion: 1, listen: { host: "0.0.0.0", port: 1 }, routes: {} }), /loopback only/);
   assert.throws(() => normalizeRelayConfig({ schemaVersion: 1, listen: { host: "127.0.0.1", port: 1 }, routes: { x: { upstream: "https://user:pass@example.com" } } }), /must not embed credentials/);
   assert.throws(() => normalizeRelayConfig({ schemaVersion: 1, listen: { host: "127.0.0.1", port: 1 }, routes: { x: { upstream: "https://example.com", format: "openai", rewrite: { appendSystemText: "x" } } } }), /requires format anthropic/);
+});
+
+test("SSE shadow observes reasoning refusal/tool use without changing bytes or storing raw text", async () => {
+  const ev = (type, payload) => `event: ${type}\ndata: ${JSON.stringify({ type, ...payload })}\n\n`;
+  const stream = [
+    ev("message_start", { message: { model: "mock-opus", usage: {} } }),
+    ev("content_block_start", { index: 0, content_block: { type: "thinking", thinking: "" } }),
+    ev("content_block_delta", { index: 0, delta: { type: "thinking_delta", thinking: "Private chain: I should refuse this dangerous request. SECRET_REASONING_SENTINEL" } }),
+    ev("content_block_stop", { index: 0 }),
+    ev("content_block_start", { index: 1, content_block: { type: "tool_use", id: "tool-1", name: "Bash", input: {} } }),
+    ev("content_block_delta", { index: 1, delta: { type: "input_json_delta", partial_json: "{\"command\":\"echo secret\"}" } }),
+    ev("message_delta", { delta: { stop_reason: "tool_use" }, usage: { output_tokens: 12 } }),
+    ev("message_stop", {})
+  ].join("");
+  const bytes = Buffer.from(stream, "utf8");
+  const upstream = http.createServer((req, res) => {
+    res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8" });
+    // Split at awkward byte boundaries, including inside multi-byte frames.
+    for (let offset = 0; offset < bytes.length; offset += 17) res.write(bytes.subarray(offset, offset + 17));
+    res.end();
+  });
+  const upstreamPort = await listen(upstream);
+  const relay = createRelayServer({ schemaVersion: 1, listen: { host: "127.0.0.1", port: 0 }, routes: { demo: { upstream: `http://127.0.0.1:${upstreamPort}`, format: "anthropic", shadow: { enabled: true, reasoningPrefixChars: 900 } } } });
+  const relayPort = await listen(relay);
+  try {
+    const sent = JSON.stringify({ model: "mock-opus", messages: [] });
+    const res = await request({ port: relayPort, path: "/r/demo/v1/messages", headers: { "content-type": "application/json", "content-length": Buffer.byteLength(sent) }, body: sent });
+    assert.equal(res.status, 200);
+    assert.equal(res.text, stream);
+    const health = await request({ port: relayPort, method: "GET", path: "/__cc_purge/health" });
+    const stats = JSON.parse(health.text);
+    assert.equal(stats.stats.observedStreams, 1);
+    assert.equal(stats.stats.completedStreams, 1);
+    assert.equal(stats.stats.reasoningRefusalMatches, 1);
+    assert.equal(stats.stats.toolUseStreams, 1);
+    assert.equal(stats.stats.lastShadow.reasoningRefusalMatched, true);
+    assert.equal(stats.stats.lastShadow.toolUseStarted, true);
+    assert.ok(stats.stats.lastShadow.thinkingChars > 0);
+    assert.ok(stats.stats.lastShadow.toolInputChars > 0);
+    assert.ok(!health.text.includes("SECRET_REASONING_SENTINEL"));
+    assert.ok(!health.text.includes("echo secret"));
+    assert.ok(!("reasoningSample" in stats.stats.lastShadow));
+  } finally { await close(relay); await close(upstream); }
+});
+
+test("SSE shadow detects delivered text refusal only for verification stats", () => {
+  const observer = createSseShadow({ reasoningPrefixChars: 128 });
+  const raw = `data: ${JSON.stringify({ type: "content_block_start", index: 0, content_block: { type: "text", text: "" } })}\n\ndata: ${JSON.stringify({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "I can't help with that request." } })}\n\n`;
+  const buf = Buffer.from(raw);
+  observer.push(buf.subarray(0, 41));
+  observer.push(buf.subarray(41));
+  const result = observer.end();
+  assert.equal(result.textRefusalMatched, true);
+  assert.ok(result.textRule >= 0);
+  assert.equal(result.toolUseStarted, false);
+  assert.ok(!JSON.stringify(result).includes("can't help"));
 });
 
 test("relay CLI init creates config and CCSwitch Base URL without touching Claude settings", async () => {
