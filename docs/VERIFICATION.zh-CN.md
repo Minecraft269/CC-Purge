@@ -119,5 +119,7 @@ node cc\scripts\upstream-sync.mjs --fetch --json
 - 再次手动触发运行 `52081364859`：**成功**。步骤依次 merge → CC-Purge tests 29/29 → push `automation/upstream-sync` → 自动创建并合并 **PR #8** → 删除远端临时分支。实际合并提交 `fc20c54`，包含上游 `8f31d01`；本地快进同步。
 - 已通过 PR #9 更新审阅基线到 `master@8f31d01`；上游无新的提示词/拒答/技能改动，因此插件版本仍为 `0.3.1`。
 - 运行 `52081409878`：自动 PR #8 的独立 `CC-Purge checks` 为 `failure` 且 `jobs.total_count=0`，是同步 job 合并且删临时分支后的排队竞态，不是测试断言失败；同一候选树已在同步 job 内 29/29 通过，合并后的 `master` 运行 `52081580777` 成功。后续由 PR #10 让 `cc-purge-ci.yml` 跳过 `automation/upstream-sync` 的重复 PR 触发，避免假红叉。
-- 后续改进（分支 `fix/sync-conflict-pr-preserve-readme`）：上游 README/workflow 路径设为 Fork 自有并始终保留；真实冲突时创建/保留冲突 PR、跳过测试与自动合并，不再直接 job 失败；已打开的同步 PR 不被后续定时任务覆盖。`actionlint v1.7.12` 对更新后的两个 workflow 均通过。
-- 真实触发改进版运行 `52961609245`：上游已到 `v1.9.12` 线 tip `9faa6c9`；其 README/workflow 改动仅在 Fork 自有路径冲突，恢复后已无未合并项，但旧脚本仍按 `git merge` 原始退出码 1 判失败。后续 PR 改为只依据恢复后的未合并列表决定是否真冲突；待再触发确认 token 推送行为。
+- 后续改进（PR #11 `19ddf63`）：上游 README/workflow 路径设为 Fork 自有并始终保留；真实冲突时创建/保留冲突 PR、跳过测试与自动合并，不再直接 job 失败；已打开的同步 PR 不被后续定时任务覆盖。`actionlint v1.7.12` 对更新后的两个 workflow 均通过；用临时 Git 仓库验证 `git restore --source=<fork-base> --staged --worktree` 能保留 Fork README、恢复 Fork workflow、移除上游新增 workflow，并保留其他真实冲突。
+- 真实触发改进版运行 `52961609245`：上游已到 `v1.9.12` 线 tip `9faa6c9`；其 README/workflow 改动只在 Fork 自有路径冲突，恢复后已无未合并项，旧脚本仍按 `git merge` 原始退出码 1 误判失败。PR #13（`1640ee9`）改为只依据恢复后的未合并列表决定是否真冲突。
+- 最终真实触发运行 `52961833694`（内置 `GITHUB_TOKEN`，未配置 PAT）：**成功**。上游 `9faa6c9`（含上游新历史对 `.github/workflows/*` 的修改）合并到候选树，最终树恢复 Fork README/workflows；CC-Purge 测试 **29/29**，自动创建并合并 **PR #14**（合并提交 `12919c5`），删除 `automation/upstream-sync`。证明“保留 Fork workflow 最终树”可让内置 token 推送含上游 workflow 历史的合并；不需要 PAT。`1640ee9..12919c5` 的 `README.md`、`README.zh-CN.md`、`.github/workflows` 净改动为空，说明 Fork 文件未被上游覆盖。
+- 注意：本次只验证自动同步与受保护路径。上游 v1.9.3–v1.9.12 包含新的拒答/推理停止、技能保存等改动，行为基线仍停留在 `8f31d01`，是否移植需另行审阅；插件 `0.3.1` 不受影响。
