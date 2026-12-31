@@ -69,13 +69,13 @@ CC-Purge 是 [kingcharleslzy-ai/dsh-purge](https://github.com/kingcharleslzy-ai/
 2. fetch 上游默认分支；如果上游 tip 已是 `master` 的祖先，直接成功退出，不建分支、不开 PR。
 3. 若已存在打开的 `automation/upstream-sync` PR，直接成功退出并保持该分支/PR 不变，避免覆盖正在人工解决的冲突或已推送的解决方案。
 4. 否则从 `origin/master` 建专用临时分支，`git merge --no-commit --no-ff` 尝试合入上游；无论是否冲突，都把 **Fork 自有的 `README.md`、`README.zh-CN.md`、`.github/workflows`** 恢复为 `master` 版本。上游对上游 README（含协作头像等）和上游 CI workflow 的改动不进入我们的主线，这是有意的路径级忽略，其他文件正常同步。
-5. 若恢复后没有剩余冲突：提交合并，在候选树上运行 `npm --prefix cc test`。测试通过后推送专用分支，向 **Fork 的 `master`** 创建 PR，并以 `--match-head-commit` 自动合并，随后删除临时分支。
-6. 若仍有其他文件冲突：**job 不报错退出，也不自动合并**。workflow 以 `upstream/master` tip 为起点、仅叠加紧回 Fork 自有 README/workflow 的提交后推送同一专用分支，创建指向 Fork `master` 的普通 PR。GitHub 会把它标为冲突；PR 正文列出冲突文件，测试跳过。等待维护者在该分支合并 `master` 并解决冲突、推送后，再人工审查合并（也可后续扩展为自动验证已解决的 PR）。workflow 不写入冲突标记假合并。
+5. 若恢复后没有剩余冲突：提交合并，在候选树上先运行一次 `npm --prefix cc test`；推送专用分支并创建普通 PR 后，再等待该 PR 的独立 `CC-Purge checks/plugin-tests` 完成并通过，才以 `--match-head-commit` 自动合并并删除临时分支。检查失败或未注册时 PR 保持打开、不合并。
+6. 若仍有其他文件冲突：**job 不报错退出，也不自动合并**。workflow 以 `upstream/master` tip 为起点、仅叠加紧回 Fork 自有 README/workflow 的提交后推送同一专用分支，创建指向 Fork `master` 的 **Draft PR**。GitHub 会把它标为冲突；PR 正文列出冲突文件。Draft 状态使 `plugin-tests` 自动跳过（此时分支没有可用的合并树）。维护者在该分支合并 `master` 并解决冲突、推送，然后标记 Ready for review，触发真实 `plugin-tests`；随后人工审查合并。workflow 不写入冲突标记假合并，也不覆盖已有打开的同步 PR。
 7. 只有在冲突未发生或只存在于被忽略路径时才会自动合并；任何真实的代码/配置冲突都保持打开，等待人工处理。
 
 ### Token 与保护边界
 
-- 默认用 `GITHUB_TOKEN`，workflow 只申请 `contents: write`、`pull-requests: write`。Fork 已启用 “Allow GitHub Actions to create and approve pull requests”。验证直接在同一 job 合并前运行，不依赖独立 PR 检查状态。实测 `GITHUB_TOKEN` 创建的自动同步 PR 仍可能排队触发 `CC-Purge checks`，但同步 job 会立即合并并删除临时分支，导致独立检查无 job 可跑而假失败；`cc-purge-ci.yml` 因此显式跳过 `automation/upstream-sync` 的重复 PR 运行，只保留同步 job 内的同套测试作为无冲突合并门禁。普通功能分支 PR、push `master`、手动触发仍跑 `plugin-tests`。
+- 默认用 `GITHUB_TOKEN`，workflow 只申请 `contents: write`、`pull-requests: write`。Fork 已启用 “Allow GitHub Actions to create and approve pull requests”。无冲突 PR 创建后会等待独立 `CC-Purge checks/plugin-tests` 跑完并通过，再自动合并，避免以前“立即合并删分支导致检查 0 job 假失败”的竞态；同步 job 内已先跑一次 29 项测试，独立检查是第二道门。冲突 Draft PR 则跳过测试直至解决并标记 Ready。普通功能分支 PR、push `master`、手动触发仍跑 `plugin-tests`。
 - `GITHUB_TOKEN` 对 workflow 的限制以最终推送内容为准：只要合并最终树已恢复为 Fork 自有 `.github/workflows`，即使上游新历史本身改过 workflow，内置 token 仍能推送。已用上游 `v1.9.12` 线（包含多个上游 workflow 修改）实测成功，无需配置 `UPSTREAM_SYNC_TOKEN`/PAT。若未来 GitHub 更改该策略，workflow 仍支持可选细粒度 `UPSTREAM_SYNC_TOKEN` secret（仅授权本 Fork；Contents、Pull requests、Workflows 写，Metadata 只读）作为回退，但当前不是必需前提。
 - 被忽略的 Fork 自有路径是 `README.md`、`README.zh-CN.md`、`.github/workflows`；`.gitignore`、`package.json`、`docs/` 等其他上游改动仍参与正常三方合并和冲突检测。
 - 可用的仓库 Variables：`UPSTREAM_REPOSITORY`（默认 `kingcharleslzy-ai/dsh-purge`）、`UPSTREAM_BRANCH`（默认 `master`）；路径均为仓库相对路径，不依赖本机目录。

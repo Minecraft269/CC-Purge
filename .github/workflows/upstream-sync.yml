@@ -140,7 +140,11 @@ jobs:
             "If conflicts are reported: check out this PR branch, merge the current fork master, resolve the listed files, and push the resolution. This workflow never overwrites an open sync PR.")"
           PR_NUMBER="$(gh pr list --repo "${GITHUB_REPOSITORY}" --head "${SYNC_BRANCH}" --base "${BASE_BRANCH}" --state open --json number --jq '.[0].number // empty')"
           if [[ -z "${PR_NUMBER}" ]]; then
-            gh pr create --repo "${GITHUB_REPOSITORY}" --base "${BASE_BRANCH}" --head "${SYNC_BRANCH}" --title "${TITLE}" --body "${BODY}"
+            CREATE_ARGS=(--repo "${GITHUB_REPOSITORY}" --base "${BASE_BRANCH}" --head "${SYNC_BRANCH}" --title "${TITLE}" --body "${BODY}")
+            if [[ "${HAS_CONFLICTS}" == "true" ]]; then
+              CREATE_ARGS+=(--draft)
+            fi
+            gh pr create "${CREATE_ARGS[@]}"
             PR_NUMBER="$(gh pr list --repo "${GITHUB_REPOSITORY}" --head "${SYNC_BRANCH}" --base "${BASE_BRANCH}" --state open --json number --jq '.[0].number // empty')"
           else
             gh pr edit "${PR_NUMBER}" --repo "${GITHUB_REPOSITORY}" --title "${TITLE}" --body "${BODY}"
@@ -159,6 +163,25 @@ jobs:
           set -euo pipefail
           PR_NUMBER="${{ steps.pr.outputs.pr_number }}"
           SYNC_SHA="${{ steps.sync.outputs.sync_sha }}"
+          # The PR event can lag behind creation. Wait for plugin-tests to
+          # appear and finish before merging so branch deletion cannot race it.
+          check_seen="false"
+          for attempt in $(seq 1 30); do
+            if gh pr checks "${PR_NUMBER}" --repo "${GITHUB_REPOSITORY}" --json name >/dev/null 2>&1; then
+              check_seen="true"
+              break
+            fi
+            echo "Waiting for PR checks to register (attempt ${attempt})."
+            sleep 2
+          done
+          if [[ "${check_seen}" != "true" ]]; then
+            echo "::error title=Upstream sync checks missing::PR #${PR_NUMBER} was created but plugin-tests did not register. Leaving the PR open for manual review."
+            exit 1
+          fi
+          if ! timeout 300 gh pr checks "${PR_NUMBER}" --repo "${GITHUB_REPOSITORY}" --watch --interval 5 --fail-fast; then
+            echo "::error title=Upstream sync checks failed::plugin-tests did not pass for PR #${PR_NUMBER}. Leaving the PR open; it will not be auto-merged."
+            exit 1
+          fi
           merged="false"
           for attempt in 1 2 3 4 5; do
             if gh pr merge "${PR_NUMBER}" --repo "${GITHUB_REPOSITORY}" --merge --match-head-commit "${SYNC_SHA}"; then

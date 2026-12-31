@@ -5,6 +5,7 @@ on:
     branches: [master]
   pull_request:
     branches: [master]
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
 
 permissions:
@@ -17,10 +18,9 @@ concurrency:
 jobs:
   plugin-tests:
     name: plugin-tests
-    # The Sync upstream workflow runs the same tests inline before it creates,
-    # merges, and deletes its temporary automation branch. A second queued PR
-    # run would race that deletion and produce a failed check with zero jobs.
-    if: github.event_name != 'pull_request' || github.head_ref != 'automation/upstream-sync'
+    # Conflict-preparation sync PRs are drafts without a usable merged tree.
+    # Normal sync PRs and resolved PRs marked ready run the real test job.
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
