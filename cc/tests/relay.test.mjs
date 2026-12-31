@@ -204,6 +204,13 @@ test("relay CLI manages a detached background process and redacted logs", async 
     assert.equal(status.status, 0);
     assert.equal(JSON.parse(status.stdout).running, true);
     assert.equal(JSON.parse(status.stdout).pid, started.pid);
+    const doctor = runCli(["relay", "doctor", "--json"], { home: root, env: { APPDATA: path.join(root, "appdata") } });
+    assert.equal(doctor.status, 0, doctor.stderr);
+    const diagnosis = JSON.parse(doctor.stdout);
+    assert.equal(diagnosis.ok, true);
+    assert.equal(diagnosis.checks.find((check) => check.name === "health").ok, true);
+    assert.equal(diagnosis.checks.find((check) => check.name === "shadow-stats").ok, true);
+    assert.equal(diagnosis.checks.find((check) => check.name === "autostart").warning, true);
     const logs = runCli(["relay", "logs", "--tail", "10", "--json"], { home: root });
     assert.equal(logs.status, 0);
     assert.ok(JSON.parse(logs.stdout).lines.some((line) => line.includes("listening on")));

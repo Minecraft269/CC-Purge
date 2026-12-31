@@ -64,6 +64,7 @@ node cc\bin\cc-purge.mjs relay init --force `
 | Anthropic/OpenAI 格式不透明透传（format 仅标注，不改协议） | 支持 |
 | Anthropic 请求 system 追加 | 支持 opt-in |
 | SSE 影子观测 `--shadow [--reasoning-prefix-chars N]` | 0.7.0 支持：只读统计 thinking/text/tool、reasoning/text 拒答规则命中；不保存原文、不改写或延迟字节、不阻断；`/health.stats` 可读 |
+| `relay doctor [--json]` | 0.8.0 支持：配置、health、PID、日志、shadow stats、loopback upstream、Startup 包装版本自检；包装过期会提示用当前版本重新 `autostart on` |
 | 修改 response/SSE、流中识别拒答并中止重发 | **未实现**；需要后续 SSE 状态机、重试与计费边界设计，不能宣称已生效 |
 | 修改 messages/tools、多 vendor 格式转换 | 未实现 |
 | 后台 `start/stop/restart/status/logs`（独立 Node 子进程、PID 文件、健康检查、5MiB 日志轮转） | 0.6.0 已支持 |

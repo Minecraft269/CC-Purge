@@ -229,7 +229,10 @@ export function relayHealth(config, timeoutMs = 1200) {
       const chunks = [];
       res.on("data", (chunk) => chunks.push(chunk));
       res.on("end", () => {
-        try { resolve({ running: res.statusCode === 200 && Boolean(JSON.parse(Buffer.concat(chunks).toString("utf8")).ok) }); }
+        try {
+          const payload = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+          resolve({ running: res.statusCode === 200 && Boolean(payload.ok), payload });
+        }
         catch { resolve({ running: false }); }
       });
     });
