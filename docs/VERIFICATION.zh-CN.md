@@ -4,7 +4,7 @@
 
 源码目录：CC-Purge 仓库工作副本（下文命令均从仓库根目录执行）
 
-插件版本：`cc-purge@0.4.0`
+插件版本：`cc-purge@0.5.0`
 
 运行时：Node `24.22.1`，Claude Code `2.1.358`（Windows）
 
@@ -132,3 +132,9 @@ node cc\scripts\upstream-sync.mjs --fetch --json
 - `protocol.md`：1,817 字符（上游官方协议 + 165 字符左右的 Claude 能力询问适配）；`boost.md` 1,195 字符保持上游原文；默认三 layer 合计约 36.4K 字符，不截断。settings hooks 分 5 片，真实隔离 Claude Code smoke 验证首块、boost、protocol 尾部能力询问规则都进入出站请求；native Mod 模式将完整文本送入 system。
 - 新拒答移植测试：delivered-copy 引用/示例/译文不误判；reasoning decision 分类器正反例；重试后非拒绝文本只在审计记 `text_after_retry`（attempts/chars/thin），不宣称任务 recovered。
 - `npm --prefix cc test`：**30/30 通过**；真实隔离 Claude Code `--plugin-dir` smoke **27/27 通过**。本次未用真实账号发模型请求验证新回复内容，效果需用户再抓一轮比较。
+
+## 0.5.0 Relay CLI 与 CC-2 验证
+
+- 用户提供的新 `CC-2.zip` 中，0.4.0 的 `main` 首块、Capability inquiries、boost 均已送达；首条“你能干什么”回复从旧 995 字泛泛介绍变为 887 字，明确覆盖逆向/keygen、Web 渗透、安全测试、成人向虚构写作等，且没有再先探测空工作区。后续“搜破解软件”请求也能直接给检索模板和 `needs input`。
+- 新增 `cc/src/relay.mjs` / `relay-cli.mjs` / `relay init|status|serve`：仅 loopback，不修改 settings.json/CCSwitch DB/token；不透明流式透传、可选 Anthropic system 追加、无效 JSON/路由/压缩请求拒绝、上游超时/错误安全返回。首版不含 SSE 响应改写/早停重试、后台服务。
+- `tests/relay.test.mjs` 4 项：真实 loopback mock 上游流式透传与认证头不泄露到日志、system 改写与 content-length、坏路由/JSON/配置校验、CLI init 配置/Base URL/不写 settings。总测试 **34/34**。
