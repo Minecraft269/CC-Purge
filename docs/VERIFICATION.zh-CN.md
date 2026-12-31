@@ -4,7 +4,7 @@
 
 源码目录：CC-Purge 仓库工作副本（下文命令均从仓库根目录执行）
 
-插件版本：`cc-purge@0.8.0`
+插件版本：`cc-purge@0.9.0`
 
 运行时：Node `24.22.1`，Claude Code `2.1.358`（Windows）
 
@@ -148,3 +148,4 @@ node cc\scripts\upstream-sync.mjs --fetch --json
 - 0.6.1：真机 `schtasks /SC ONLOGON /RL LIMITED` 返回“拒绝访问”，未注册任何任务；改为无需管理员的当前用户 Startup 文件夹隐藏 VBS（`WScript.Shell.Run ..., 0, False`），调用带 `CC_PURGE_RELAY_LOG=1` 的 `relay-service.cmd`。沙箱测试覆盖 on 写文件/status/off 删除/清除日志敏感内容，不调用 schtasks。总测试 **36/36**。
 - 0.7.0 SSE 影子：新增 `cc/src/sse-shadow.mjs`，只从 Anthropic SSE 读取 thinking/text/tool 事件计数及拒答规则，不输出原始样本；relay 用 Transform 旁路转发原字节，健康 stats 仅聚合计数。测试真实 loopback SSE 按 17 字节碎片切分（跨多字节边界）后响应字节完全一致，reasoning refusal 与 tool use 命中，敏感 sentinel 不进入 health/log；另测纯文本拒答分类。总测试 **38/38**。早停重发仍未实现。
 - 0.8.0 `relay doctor`：自检配置、health、PID、日志、shadow stats、upstream loopback、Startup 包装版本；可选自启缺失为 WARN，包装过期 FAIL。总测试仍 38/38（doctor 断言并入现有守护测试）。配置热重载与代码版本自动重启尚未实现。
+- 0.9.0 多 route：`relay route list/add/remove` 管理同一 config.listen 下多个路径；add 保留各自 format/system追加/shadow，要求显式 `--force` 才覆盖，不能删除最后一条；修改后报告 restartRequired 并提示 `relay restart` 生效。新增独立沙箱测试，总测试 **39/39**。热重载/自动重启仍未实现。
