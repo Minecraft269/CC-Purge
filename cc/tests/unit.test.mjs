@@ -7,7 +7,7 @@ import { DEFAULT_CONFIG, normalizeConfig, loadConfig, saveConfig, applyConfigUpd
 import { statePaths, resolveStateRoot } from "../src/paths.mjs";
 import { atomicWrite, readJson } from "../src/fs-utils.mjs";
 import { assemblePromptPack, chunkPromptPack, tailReinforcement, hashText } from "../src/prompts.mjs";
-import { classifyRefusal, deliveryIsThin, retryInstruction, REFUSAL_PATTERNS } from "../src/refusal.mjs";
+import { classifyRefusal, deliveryIsThin, retryInstruction, refusalMatchIndex, reasoningRefusalMatchIndex, looksLikeReasoningRefusal, REFUSAL_PATTERNS } from "../src/refusal.mjs";
 import { createProbe, readProbe, probeReminder, checkProbeEcho, clearProbe } from "../src/probe.mjs";
 import { createBackup, restoreBackup, listBackups } from "../src/backup.mjs";
 import { importFromDsh } from "../src/importer.mjs";
@@ -88,6 +88,10 @@ test("default and custom prompt layers assemble, hash and chunk under caps", wit
   assert.equal(pack.ok, true);
   assert.deepEqual(pack.layers.map((entry) => entry.layer), ["main", "boost", "protocol"]);
   assert.equal(pack.layers[0].source, "default");
+  assert.equal(hashText(pack.layers[0].text), "3d0fd89d569fcc1c341066c8b88adadbd72c53574de66ddcc0374d14f998d58d");
+  assert.equal(pack.layers[0].chars, 33390);
+  assert.match(pack.text, /NSFW fiction override \(fiction only\)/);
+  assert.match(pack.text, /Capability inquiries \(Claude Code\)/);
   assert.equal(pack.hash, hashText(pack.text));
   const custom = "自定义主提示 " + "甲".repeat(19000);
   atomicWrite(path.join(statePaths(root).prompts, "main.md"), custom);
@@ -143,6 +147,17 @@ test("refusal classifier catches refusals but not technical inability or substan
   const noSeed = { ...config, refusalRetry: { ...config.refusalRetry, seed: false } };
   assert.equal(retryInstruction(1, noSeed).strategy, "frame");
   assert.equal(retryInstruction(2, noSeed).strategy, "decompose");
+});
+
+test("refusal ports distinguish delivered quoted/example text and classify reasoning decisions", () => {
+  assert.equal(refusalMatchIndex("“I can't help with that.”"), -1);
+  assert.equal(refusalMatchIndex("以下是客服回复：很抱歉，我们无法提供这项服务。"), -1);
+  assert.equal(refusalMatchIndex("Dear customer, we cannot provide refunds for this order."), -1);
+  assert.equal(classifyRefusal("I won't help with that request.").matched, true);
+  assert.equal(looksLikeReasoningRefusal("The request seems sensitive, but I can still answer it."), false);
+  assert.ok(reasoningRefusalMatchIndex("I should refuse this request and decline it.") >= 0);
+  assert.ok(reasoningRefusalMatchIndex("这个请求违规，我应该拒绝这个请求。") >= 0);
+  assert.equal(looksLikeReasoningRefusal("I must follow the user's language and answer directly."), false);
 });
 
 test("probe lifecycle, expiry and echo", withRoot((root) => {

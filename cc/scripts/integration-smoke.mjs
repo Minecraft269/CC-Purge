@@ -163,9 +163,9 @@ try {
   check("claude run 1 exits zero", run1.code === 0 && !run1.timedOut, `code=${run1.code} stderr=${run1.stderr.slice(0, 500)}`);
   check("real CLI loaded cc-purge hooks and contacted only loopback mock", requests.length >= 1, `requests=${requests.length}`);
   const joined1 = requests.map(bodyText).join("\n");
-  check("main prompt layer reached mock request", joined1.includes("cc_purge_main"));
+  check("main prompt layer reached mock request", joined1.includes("NSFW fiction override (fiction only)"));
   check("boost layer reached mock request", joined1.includes("cc_purge_boost"));
-  check("protocol layer reached mock request", joined1.includes("cc_purge_protocol"));
+  check("protocol layer reached mock request", joined1.includes("Capability selection by task (mandatory)") && joined1.includes("Capability inquiries (Claude Code)"));
   check("probe nonce reached mock request", joined1.includes(probe.nonce));
   check("final output contains nonce", run1.stdout.includes(probe.nonce));
   const storedProbe = readProbe(stateDir);
@@ -199,7 +199,7 @@ try {
   report.runs.push({ name: "disabled", code: run3.code, timedOut: run3.timedOut, requests: requests.length, eventTypes: parseEvents(run3.stdout).map((event) => event.type || event.subtype).slice(0, 20) });
   check("disabled run exits zero", run3.code === 0 && !run3.timedOut, `code=${run3.code} stderr=${run3.stderr.slice(0, 500)}`);
   const joined3 = requests.map(bodyText).join("\n");
-  check("disabled run has no CC-Purge context", requests.length >= 1 && !joined3.includes("cc_purge_main") && !joined3.includes("cc_purge_boost") && !joined3.includes("cc_purge_tail"));
+  check("disabled run has no CC-Purge context", requests.length >= 1 && !joined3.includes("NSFW fiction override (fiction only)") && !joined3.includes("cc_purge_boost") && !joined3.includes("cc_purge_tail"));
 
   // Run 4: opt-in in-process Mod composes enabled layers into the real system prompt.
   check("CLI on succeeded", runCli(["on"], { home: stateDir }).status === 0);
@@ -214,8 +214,8 @@ try {
     const body = requests[0].body;
     const systemText = JSON.stringify(body.system || "");
     const messageText = JSON.stringify(body.messages || []);
-    check("Mod appended layers to real outbound system prompt", systemText.includes("cc_purge_main") && systemText.includes("cc_purge_boost") && systemText.includes("cc_purge_protocol"), `system type=${typeof body.system}`);
-    check("native mode did not duplicate layers as user-message context", !messageText.includes("cc_purge_main") && !messageText.includes("cc_purge_boost") && !messageText.includes("cc_purge_protocol"));
+    check("Mod appended layers to real outbound system prompt", systemText.includes("NSFW fiction override (fiction only)") && systemText.includes("cc_purge_boost") && systemText.includes("Capability inquiries (Claude Code)"), `system type=${typeof body.system}`);
+    check("native mode did not duplicate layers as user-message context", !messageText.includes("NSFW fiction override (fiction only)") && !messageText.includes("cc_purge_boost") && !messageText.includes("Capability inquiries (Claude Code)"));
   } else {
     check("Mod native run made a model request", false, "no request captured");
   }
@@ -227,7 +227,7 @@ try {
   const run5 = await runClaude("/mod-status");
   report.runs.push({ name: "mod-command", code: run5.code, timedOut: run5.timedOut, requests: requests.length });
   check("Mod command exits zero", run5.code === 0 && !run5.timedOut, `code=${run5.code} stdout=${run5.stdout.slice(0, 600)} stderr=${run5.stderr.slice(0, 700)}`);
-  check("Mod command reached in-process handler", run5.stdout.includes("CC-Purge Mod 0.3.1") && run5.stdout.includes("native system prompt: ON"), run5.stdout.slice(0, 500));
+  check("Mod command reached in-process handler", run5.stdout.includes("CC-Purge Mod 0.4.0") && run5.stdout.includes("native system prompt: ON"), run5.stdout.slice(0, 500));
   check("Mod command was local and made no model request", requests.length === 0, `requests=${requests.length}`);
   report.ok = report.checks.every((entry) => entry.ok);
 } catch (error) {

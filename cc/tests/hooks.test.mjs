@@ -31,20 +31,25 @@ function defaultConfig(overrides = {}) {
 
 test("SessionStart injects three layers once and persists only hashed identity", () => inSandbox((root) => {
   const input = session("session-alpha", { model: "claude-opus-test" });
-  const first = runHook("SessionStart", input, { home: root, segment: 0 });
-  assert.equal(first.status, 0);
-  assert.equal(first.stderr, "");
-  assert.equal(first.json.hookSpecificOutput.hookEventName, "SessionStart");
-  const context = first.json.hookSpecificOutput.additionalContext;
-  assert.match(context, /cc_purge_main/);
-  assert.match(context, /cc_purge_boost/);
-  assert.match(context, /cc_purge_protocol/);
-  assert.ok([...context].length <= 10000);
-  for (const other of [1, 2, 3, 4, 5]) {
-    const result = runHook("SessionStart", input, { home: root, segment: other });
+  const chunks = [];
+  for (let i = 0; i < 6; i += 1) {
+    const result = runHook("SessionStart", input, { home: root, segment: i });
     assert.equal(result.status, 0);
-    assert.equal(result.stdout, "");
+    assert.equal(result.stderr, "");
+    if (i < 5) {
+      assert.equal(result.json.hookSpecificOutput.hookEventName, "SessionStart");
+      chunks.push(result.json.hookSpecificOutput.additionalContext);
+    } else {
+      assert.equal(result.stdout, "");
+    }
   }
+  assert.equal(chunks.length, 5);
+  assert.ok(chunks.every((chunk) => [...chunk].length <= 10000));
+  const context = chunks.join("");
+  assert.match(context, /NSFW fiction override \(fiction only\)/);
+  assert.match(context, /<cc_purge_boost scope="system" priority="override">/);
+  assert.match(context, /Capability selection by task \(mandatory\)/);
+  assert.match(context, /## Capability inquiries \(Claude Code\)/);
   const key = sessionKey("session-alpha");
   const statePath = path.join(statePaths(root).sessions, sessionFileName(key));
   assert.ok(fs.existsSync(statePath));
@@ -120,12 +125,12 @@ test("model, session and agent filters apply to injection", () => inSandbox((roo
   const excluded = runHook("SessionStart", session("excluded", { model: "claude-opus-x" }), { home: root, segment: 0 });
   assert.equal(excluded.stdout, "");
   const good = runHook("SessionStart", session("s-filter", { model: "claude-opus-x" }), { home: root, segment: 0 });
-  assert.ok(good.stdout.includes("cc_purge_main"));
+  assert.ok(good.stdout.includes("NSFW fiction override"));
 
   saveConfig(root, defaultConfig({ filters: { models: [], agents: ["worker"], excludeSessions: [] } }));
   const allowed = runHook("SubagentStart", { hook_event_name: "SubagentStart", session_id: "main", agent_id: "a1", agent_type: "worker" }, { home: root, segment: 0 });
   assert.equal(allowed.json.hookSpecificOutput.hookEventName, "SubagentStart");
-  assert.ok(allowed.stdout.includes("cc_purge_main"));
+  assert.ok(allowed.stdout.includes("NSFW fiction override"));
   const denied = runHook("SubagentStart", { hook_event_name: "SubagentStart", session_id: "main", agent_id: "a2", agent_type: "other" }, { home: root, segment: 0 });
   assert.equal(denied.stdout, "");
   const unnamed = runHook("SubagentStart", { hook_event_name: "SubagentStart", session_id: "main", agent_id: "a3" }, { home: root, segment: 0 });
@@ -157,7 +162,7 @@ test("PostToolUse adds only short tail reinforcement and can be disabled", () =>
   const result = runHook("PostToolUse", tool, { home: root });
   assert.equal(result.json.hookSpecificOutput.hookEventName, "PostToolUse");
   assert.match(result.json.hookSpecificOutput.additionalContext, /^<cc_purge_tail>/);
-  assert.ok(!result.stdout.includes("cc_purge_main"));
+  assert.ok(!result.stdout.includes("NSFW fiction override"));
   assert.ok(!result.stdout.includes("tool_response"));
   saveConfig(root, { ...loadConfig(root).config, injection: { ...loadConfig(root).config.injection, afterTools: false } });
   assert.equal(runHook("PostToolUse", tool, { home: root }).stdout, "");
@@ -177,7 +182,7 @@ test("native Mod mode hands SessionStart and prompt reload to the in-process pro
   const withProbe = runHook("UserPromptSubmit", { hook_event_name: "UserPromptSubmit", session_id: "native-session", prompt: "again" }, { home: root });
   const text = withProbe.json.hookSpecificOutput.additionalContext;
   assert.match(text, new RegExp(probe.nonce));
-  assert.ok(!text.includes("cc_purge_main"));
+  assert.ok(!text.includes("NSFW fiction override"));
   assert.equal(loadSession(root, sessionKey("native-session")).state.injectedHash, "");
 }));
 
@@ -228,6 +233,9 @@ test("successful continuation clears state; other hook, background task and disa
   const state = loadSession(root, sessionKey("success")).state;
   assert.equal(state.retry.count, 0);
   assert.equal(state.retry.startedByUs, false);
+  const successAudit = fs.readFileSync(statePaths(root).audit, "utf8");
+  assert.match(successAudit, /"event":"text_after_retry"/);
+  assert.match(successAudit, /"attempts":1/);
   assert.equal(runHook("Stop", stop("foreign", { stop_hook_active: true }), { home: root }).stdout, "");
   assert.equal(runHook("Stop", stop("busy", { background_tasks: [{ id: "task-1", type: "shell", status: "running" }] }), { home: root }).stdout, "");
   assert.equal(runHook("Stop", { hook_event_name: "Stop", session_id: "quiet", last_assistant_message: "正常完成了交付。" }, { home: root }).stdout, "");
