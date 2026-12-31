@@ -6,6 +6,7 @@ import { buildStatus, runDoctor } from "../src/diagnostics.mjs";
 import { createProbe, readProbe, clearProbe } from "../src/probe.mjs";
 import { createBackup, listBackups, restoreBackup } from "../src/backup.mjs";
 import { importFromDsh, defaultDshHome } from "../src/importer.mjs";
+import { runRelayCli } from "../src/relay-cli.mjs";
 
 const HELP = `CC-Purge ${VERSION} — Claude Code 原生插件
 
@@ -22,6 +23,7 @@ const HELP = `CC-Purge ${VERSION} — Claude Code 原生插件
                                       只读导入 DSH tuning.json 与个人 prompt-inject.md
   cc-purge backup [create|list|restore <id>]
                                       创建、列举或校验恢复本插件配置和提示词
+  cc-purge relay help                  可选本机 HTTP relay（位于 CCSwitch 上游，不写 settings.json）
   cc-purge version | help
 
 状态根目录：CC_PURGE_HOME，或 ${"<project>"}/.claude/cc-purge。
@@ -108,6 +110,9 @@ async function main() {
     if (json) printJson({ plugin: PLUGIN_ID, version: VERSION });
     else process.stdout.write(`${PLUGIN_ID} ${VERSION}\n`);
     return 0;
+  }
+  if (command === "relay") {
+    return await runRelayCli(filtered, { json });
   }
   if (command === "status") {
     const report = buildStatus({ root });

@@ -1,0 +1,131 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import http from "node:http";
+import fs from "node:fs";
+import path from "node:path";
+import { makeTempRoot, cleanupTempRoot, runCli } from "./helpers.mjs";
+import { createRelayServer, normalizeRelayConfig, loadRelayConfig, defaultRelayConfigPath } from "../src/relay.mjs";
+
+function listen(server) {
+  return new Promise((resolve, reject) => { server.once("error", reject); server.listen(0, "127.0.0.1", () => resolve(server.address().port)); });
+}
+function close(server) { return new Promise((resolve) => server.close(resolve)); }
+function request({ port, method = "POST", path: targetPath, headers = {}, body }) {
+  return new Promise((resolve, reject) => {
+    const req = http.request({ host: "127.0.0.1", port, method, path: targetPath, headers }, (res) => {
+      const chunks = [];
+      res.on("data", (chunk) => { chunks.push(chunk); res.pause(); setTimeout(() => res.resume(), 5); });
+      res.on("end", () => resolve({ status: res.statusCode, headers: res.headers, text: Buffer.concat(chunks).toString("utf8") }));
+    });
+    req.on("error", reject);
+    req.end(body);
+  });
+}
+
+test("relay streams pass-through without logging credentials or rewriting bytes", async () => {
+  const calls = [];
+  const upstream = http.createServer((req, res) => {
+    const chunks = [];
+    req.on("data", (chunk) => chunks.push(chunk));
+    req.on("end", () => {
+      calls.push({ url: req.url, headers: req.headers, body: Buffer.concat(chunks).toString("utf8") });
+      res.writeHead(201, { "content-type": "text/event-stream", "x-upstream": "yes" });
+      res.write("data: one\n\n");
+      setTimeout(() => { res.end("data: two\n\n"); }, 20);
+    });
+  });
+  const upstreamPort = await listen(upstream);
+  const logs = [];
+  const relay = createRelayServer({ schemaVersion: 1, listen: { host: "127.0.0.1", port: 0 }, timeoutMs: 5000, routes: { anthropic: { upstream: `http://127.0.0.1:${upstreamPort}/anthropic-base`, format: "anthropic" } } }, { logger: (line) => logs.push(line) });
+  const relayPort = await listen(relay);
+  try {
+    const sent = JSON.stringify({ model: "m", messages: [{ role: "user", content: "hi" }] });
+    const res = await request({ port: relayPort, path: "/r/anthropic/v1/messages?beta=true", headers: { authorization: "Bearer relay-test-secret", "x-api-key": "relay-test-key", "content-type": "application/json", "content-length": Buffer.byteLength(sent) }, body: sent });
+    assert.equal(res.status, 201);
+    assert.equal(res.headers["x-upstream"], "yes");
+    assert.equal(res.text, "data: one\n\ndata: two\n\n");
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].url, "/anthropic-base/v1/messages?beta=true");
+    assert.equal(calls[0].headers.authorization, "Bearer relay-test-secret");
+    assert.equal(calls[0].headers["x-api-key"], "relay-test-key");
+    assert.equal(calls[0].body, sent);
+    assert.equal(logs.length, 1);
+    assert.ok(!logs.join("\n").includes("relay-test-secret"));
+    assert.ok(!logs.join("\n").includes("relay-test-key"));
+    assert.ok(!logs.join("\n").includes("messages"));
+  } finally { await close(relay); await close(upstream); }
+});
+
+test("relay can append Anthropic system text before releasing request and updates length", async () => {
+  let received;
+  const upstream = http.createServer((req, res) => {
+    const chunks = [];
+    req.on("data", (chunk) => chunks.push(chunk));
+    req.on("end", () => {
+      received = { headers: req.headers, body: JSON.parse(Buffer.concat(chunks).toString("utf8")) };
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end("{}");
+    });
+  });
+  const upstreamPort = await listen(upstream);
+  const relay = createRelayServer({ schemaVersion: 1, listen: { host: "127.0.0.1", port: 0 }, routes: { demo: { upstream: `http://127.0.0.1:${upstreamPort}`, format: "anthropic", rewrite: { appendSystemText: "<relay-addition>" } } } });
+  const relayPort = await listen(relay);
+  try {
+    const original = { model: "x", system: [{ type: "text", text: "existing" }], messages: [] };
+    const sent = JSON.stringify(original);
+    const res = await request({ port: relayPort, path: "/r/demo/v1/messages", headers: { "content-type": "application/json", "content-length": Buffer.byteLength(sent) }, body: sent });
+    assert.equal(res.status, 200);
+    assert.deepEqual(received.body.system, [{ type: "text", text: "existing" }, { type: "text", text: "<relay-addition>" }]);
+    assert.equal(Number(received.headers["content-length"]), Buffer.byteLength(JSON.stringify(received.body)));
+    assert.deepEqual(original.system, [{ type: "text", text: "existing" }]);
+  } finally { await close(relay); await close(upstream); }
+});
+
+test("relay rejects bad routes, bad JSON and non-loopback config", async () => {
+  let called = 0;
+  const upstream = http.createServer((req, res) => { called += 1; res.end("{}"); });
+  const upstreamPort = await listen(upstream);
+  const relay = createRelayServer({ schemaVersion: 1, listen: { host: "127.0.0.1", port: 0 }, routes: { demo: { upstream: `http://127.0.0.1:${upstreamPort}`, format: "anthropic", rewrite: { appendSystemText: "x" } } } });
+  const relayPort = await listen(relay);
+  try {
+    const health = await request({ port: relayPort, method: "GET", path: "/__cc_purge/health" });
+    assert.equal(health.status, 200);
+    assert.deepEqual(JSON.parse(health.text).routes, ["demo"]);
+    assert.ok(!health.text.includes(String(upstreamPort)));
+    assert.equal((await request({ port: relayPort, path: "/r/nope/v1/messages", body: "{}" })).status, 404);
+    assert.equal((await request({ port: relayPort, path: "/r/demo/v1/messages", headers: { "content-type": "application/json" }, body: "{broken" })).status, 400);
+    assert.equal(called, 0);
+  } finally { await close(relay); await close(upstream); }
+  assert.throws(() => normalizeRelayConfig({ schemaVersion: 1, listen: { host: "0.0.0.0", port: 1 }, routes: {} }), /loopback only/);
+  assert.throws(() => normalizeRelayConfig({ schemaVersion: 1, listen: { host: "127.0.0.1", port: 1 }, routes: { x: { upstream: "https://user:pass@example.com" } } }), /must not embed credentials/);
+  assert.throws(() => normalizeRelayConfig({ schemaVersion: 1, listen: { host: "127.0.0.1", port: 1 }, routes: { x: { upstream: "https://example.com", format: "openai", rewrite: { appendSystemText: "x" } } } }), /requires format anthropic/);
+});
+
+test("relay CLI init creates config and CCSwitch Base URL without touching Claude settings", async () => {
+  const root = makeTempRoot("relay-cli");
+  try {
+    const secretText = "relay appended sentinel 17f5";
+    const appendFile = path.join(root, "append.txt");
+    fs.writeFileSync(appendFile, secretText, "utf8");
+    const init = runCli(["relay", "init", "--upstream", "https://provider.example/anthropic", "--route", "ccswitch-demo", "--port", "15999", "--append-system-file", appendFile, "--json"], { home: root });
+    assert.equal(init.status, 0, init.stderr);
+    const report = JSON.parse(init.stdout);
+    assert.equal(report.configPath, path.join(root, "relay.json"));
+    assert.equal(report.providerBaseUrl, "http://127.0.0.1:15999/r/ccswitch-demo");
+    assert.equal(report.rewrite, true);
+    assert.ok(!init.stdout.includes(secretText));
+    const config = loadRelayConfig(report.configPath);
+    assert.equal(config.routes["ccswitch-demo"].rewrite.appendSystemText, secretText);
+    assert.equal(fs.existsSync(path.join(root, "config.json")), false);
+    assert.equal(defaultRelayConfigPath({ env: { CC_PURGE_HOME: root } }), path.join(root, "relay.json"));
+    const again = runCli(["relay", "init", "--upstream", "https://provider.example/anthropic", "--json"], { home: root });
+    assert.equal(again.status, 1);
+    assert.match(again.stderr, /already exists/);
+    const status = runCli(["relay", "status", "--json"], { home: root });
+    assert.equal(status.status, 1);
+    const state = JSON.parse(status.stdout);
+    assert.equal(state.configured, true);
+    assert.equal(state.running, false);
+    assert.deepEqual(state.providerBaseUrls, ["http://127.0.0.1:15999/r/ccswitch-demo"]);
+  } finally { cleanupTempRoot(root); }
+});
