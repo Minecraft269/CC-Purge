@@ -118,7 +118,7 @@ function outgoingHeaders(req, { rewritten = false, bodyLength = 0 } = {}) {
 }
 
 export function createRelayServer(rawConfig, { logger = () => {} } = {}) {
-  const config = normalizeRelayConfig(rawConfig);
+  let config = normalizeRelayConfig(rawConfig);
   const stats = { observedStreams: 0, completedStreams: 0, reasoningRefusalMatches: 0, textRefusalMatches: 0, toolUseStreams: 0, lastShadow: null };
   const server = http.createServer(async (req, res) => {
     const started = Date.now();
@@ -220,6 +220,14 @@ export function createRelayServer(rawConfig, { logger = () => {} } = {}) {
   });
   server.requestTimeout = 0;
   server.relayStats = stats;
+  // Validate and atomically swap routes/settings for future requests. Listen
+  // address/port cannot change without a real process restart.
+  server.relayUpdateConfig = (rawNext) => {
+    const next = normalizeRelayConfig(rawNext);
+    if (next.listen.host !== config.listen.host || next.listen.port !== config.listen.port) throw new RelayConfigError("hot reload cannot change listen.host/listen.port; use relay restart");
+    config = next;
+    return config;
+  };
   return server;
 }
 
