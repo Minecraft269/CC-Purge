@@ -166,3 +166,30 @@ test("relay CLI manages a detached background process and redacted logs", async 
     cleanupTempRoot(root);
   }
 });
+
+test("relay autostart uses current-user Startup folder without schtasks or admin", { skip: process.platform !== "win32" }, () => {
+  const root = makeTempRoot("relay-autostart");
+  try {
+    runCli(["relay", "init", "--upstream", "https://provider.example/anthropic", "--json"], { home: root });
+    const appData = path.join(root, "appdata");
+    const options = { home: root, env: { APPDATA: appData } };
+    const on = runCli(["relay", "autostart", "on", "--json"], options);
+    assert.equal(on.status, 0, on.stderr);
+    const report = JSON.parse(on.stdout);
+    assert.equal(report.method, "startup-folder-vbs");
+    assert.equal(report.registered, true);
+    assert.ok(report.startup.startsWith(appData));
+    assert.equal(fs.existsSync(report.startup), true);
+    const vbs = fs.readFileSync(report.startup, "utf8");
+    assert.match(vbs, /WScript\.Shell/);
+    assert.match(vbs, /, 0, False/);
+    assert.equal(fs.existsSync(report.wrapper), true);
+    assert.match(fs.readFileSync(report.wrapper, "utf8"), /set CC_PURGE_RELAY_LOG=1/);
+    const status = JSON.parse(runCli(["relay", "autostart", "status", "--json"], options).stdout);
+    assert.equal(status.registered, true);
+    const off = runCli(["relay", "autostart", "off", "--json"], options);
+    assert.equal(JSON.parse(off.stdout).removed, true);
+    assert.equal(fs.existsSync(report.startup), false);
+    assert.equal(JSON.parse(runCli(["relay", "autostart", "status", "--json"], options).stdout).registered, false);
+  } finally { cleanupTempRoot(root); }
+});

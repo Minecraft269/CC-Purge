@@ -4,7 +4,7 @@
 
 源码目录：CC-Purge 仓库工作副本（下文命令均从仓库根目录执行）
 
-插件版本：`cc-purge@0.6.0`
+插件版本：`cc-purge@0.6.1`
 
 运行时：Node `24.22.1`，Claude Code `2.1.358`（Windows）
 
@@ -145,3 +145,4 @@ node cc\scripts\upstream-sync.mjs --fetch --json
 - 新增 `relay autostart on/off/status`：Windows 当前用户 `schtasks /SC ONLOGON /RL LIMITED`，包装 `<state>/relay-service.cmd`；不请求管理员权限，不改 CCSwitch/settings。没有在开发验证中擅自注册真机任务。
 - 新增第 5 项 relay 集成测试：真实 detached 子进程 init→start→status（running/pid）→logs（listening）→restart（新 PID）→stop→status（not running）；清理仅针对测试 sandbox PID。总测试 **35/35**。
 - 增量路线仍未完成：SSE 影子观测/早停重试、多 route+doctor、native prompt 自动回退、turn.step 影子、可选工具规则、原生面板与质量评估工具；tracked in active goal。
+- 0.6.1：真机 `schtasks /SC ONLOGON /RL LIMITED` 返回“拒绝访问”，未注册任何任务；改为无需管理员的当前用户 Startup 文件夹隐藏 VBS（`WScript.Shell.Run ..., 0, False`），调用带 `CC_PURGE_RELAY_LOG=1` 的 `relay-service.cmd`。沙箱测试覆盖 on 写文件/status/off 删除/清除日志敏感内容，不调用 schtasks。总测试 **36/36**。
