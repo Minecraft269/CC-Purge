@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { VERSION } from "./constants.mjs";
 import { createRelayServer, defaultRelayConfigPath, loadRelayConfig, normalizeRelayConfig, relayHealth, saveRelayConfig, RelayConfigError } from "./relay.mjs";
@@ -20,7 +20,7 @@ const HELP = `cc-purge relay ${VERSION} — opt-in local loopback relay for prov
   cc-purge relay logs [--tail N] [--config <file>]
       查看后台日志最后 N 行（默认40；仅访问摘要，不记 header/body/token）。
   cc-purge relay autostart on|off|status
-      Windows 当前用户登录自启（LIMITED 任务计划，不改系统全局设置）。
+      Windows 当前用户 Startup 文件夹隐藏 VBS（无需管理员，不改系统全局设置）。
   cc-purge relay help
 
 URL 拓扑：Claude -> CCSwitch -> 本 relay -> 真实 provider。
@@ -38,7 +38,7 @@ function take(args, name) {
 
 const out = (text) => process.stdout.write(`${text}\n`);
 const BIN = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "bin", "cc-purge.mjs");
-const TASK_NAME = "CC-Purge Relay";
+const STARTUP_NAME = "CC-Purge Relay.vbs";
 
 const pidPath = (configPath) => `${configPath}.pid.json`;
 const logPath = (configPath) => `${configPath}.log`;
@@ -117,12 +117,22 @@ async function stopBackground(configPath, config, json, emit = true) {
   return 0;
 }
 
-function taskAction(configPath) {
+function startupFile(env) {
+  const appData = env.APPDATA || (env.USERPROFILE ? path.join(env.USERPROFILE, "AppData", "Roaming") : "");
+  if (!appData) throw new RelayConfigError("cannot locate Windows current-user Startup folder: APPDATA/USERPROFILE is unset");
+  return path.join(appData, "Microsoft", "Windows", "Start Menu", "Programs", "Startup", STARTUP_NAME);
+}
+function startupAction(configPath, env) {
   const dir = path.dirname(configPath);
   fs.mkdirSync(dir, { recursive: true });
+  const startup = startupFile(env);
+  // Keep wrapper and generated startup script beside the user's CC-Purge state.
   const wrapper = path.join(dir, "relay-service.cmd");
-  fs.writeFileSync(wrapper, `@echo off\r\ncd /d "${dir}"\r\n"${process.execPath}" "${BIN}" relay serve --config "${configPath}"\r\n`, "utf8");
-  return wrapper;
+  fs.mkdirSync(path.dirname(startup), { recursive: true });
+  fs.writeFileSync(wrapper, `@echo off\r\nset CC_PURGE_RELAY_LOG=1\r\ncd /d "${dir}"\r\n"${process.execPath}" "${BIN}" relay serve --config "${configPath}"\r\n`, "utf8");
+  const runLine = `"${wrapper}"`.replaceAll('"', '""');
+  fs.writeFileSync(startup, `Set sh = CreateObject("WScript.Shell")\r\nsh.Run "${runLine}", 0, False\r\n`, "utf8");
+  return { wrapper, startup, startupDir: path.dirname(startup) };
 }
 
 export async function runRelayCli(args, { json = false, env = process.env, homeDir } = {}) {
@@ -206,25 +216,24 @@ export async function runRelayCli(args, { json = false, env = process.env, homeD
   if (sub === "autostart") {
     const action = autostartAction;
     if (action !== "on" && action !== "off" && action !== "status") throw new RelayConfigError("usage: relay autostart on|off|status");
-    if (process.platform !== "win32") throw new RelayConfigError("relay autostart is currently implemented for Windows Task Scheduler only");
-    const schtasks = path.join(process.env.SystemRoot || "C:\\Windows", "System32", "schtasks.exe");
+    if (process.platform !== "win32") throw new RelayConfigError("relay autostart is currently implemented for Windows only");
+    const startup = startupFile(env);
     if (action === "status") {
-      const result = spawnSync(schtasks, ["/Query", "/TN", TASK_NAME], { encoding: "utf8", windowsHide: true });
-      const report = { ok: result.status === 0, task: TASK_NAME, registered: result.status === 0 };
-      if (json) out(JSON.stringify(report, null, 2)); else out(result.status === 0 ? `自启任务已注册：${TASK_NAME}` : "未注册自启任务。");
-      return result.status === 0 ? 0 : 1;
+      const registered = fs.existsSync(startup);
+      const report = { ok: true, method: "startup-folder-vbs", registered, startup };
+      if (json) out(JSON.stringify(report, null, 2)); else out(registered ? `当前用户登录自启已启用：${startup}` : "未启用当前用户登录自启。");
+      return 0;
     }
     if (action === "off") {
-      const result = spawnSync(schtasks, ["/Delete", "/TN", TASK_NAME, "/F"], { encoding: "utf8", windowsHide: true });
-      const report = { ok: result.status === 0, task: TASK_NAME, removed: result.status === 0 };
-      if (json) out(JSON.stringify(report, null, 2)); else out(result.status === 0 ? `已移除自启任务：${TASK_NAME}` : "没有可移除的自启任务（或删除失败）。");
-      return result.status === 0 ? 0 : 1;
+      const existed = fs.existsSync(startup);
+      if (existed) fs.unlinkSync(startup);
+      const report = { ok: true, method: "startup-folder-vbs", removed: existed, startup };
+      if (json) out(JSON.stringify(report, null, 2)); else out(existed ? `已移除当前用户登录自启：${startup}` : "没有已启用的当前用户登录自启。");
+      return 0;
     }
-    const wrapper = taskAction(effectiveConfig);
-    const result = spawnSync(schtasks, ["/Create", "/TN", TASK_NAME, "/SC", "ONLOGON", "/RL", "LIMITED", "/TR", `"${wrapper}"`, "/F"], { encoding: "utf8", windowsHide: true });
-    if (result.status !== 0) throw new RelayConfigError(`schtasks create failed: ${(result.stderr || result.stdout || "").trim().slice(-500)}`);
-    const report = { ok: true, task: TASK_NAME, action: "ONLOGON", limited: true, wrapper, configPath: effectiveConfig, note: "Enable this in addition to relay start; it starts at future user logon, not immediately." };
-    if (json) out(JSON.stringify(report, null, 2)); else { out(`已注册当前用户登录自启：${TASK_NAME}`); out(`启动包装：${wrapper}`); out("立即生效请另外运行 relay start。"); }
+    const created = startupAction(effectiveConfig, env);
+    const report = { ok: true, method: "startup-folder-vbs", registered: true, ...created, configPath: effectiveConfig, note: "Current-user Startup folder only; runs hidden at future logon. Does not start immediately; run relay start for that." };
+    if (json) out(JSON.stringify(report, null, 2)); else { out(`已注册当前用户登录自启（无需管理员）：${created.startup}`); out("立即生效请另外运行 relay start。"); }
     return 0;
   }
   if (sub === "status") {
