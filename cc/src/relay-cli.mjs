@@ -14,6 +14,8 @@ const HELP = `cc-purge relay ${VERSION} — opt-in local loopback relay for prov
       不修改 settings.json、CCSwitch 数据库或任何真实 provider 密钥。
   cc-purge relay status [--config <file>]
       校验配置并探测本机 relay /__cc_purge/health。
+  cc-purge relay doctor [--config <file>] [--json]
+      自检配置/健康/PID/日志/上游 loopback/自启包装是否指向当前安装版本。
   cc-purge relay serve [--config <file>]
       前台运行，仅监听 127.0.0.1；Ctrl+C 停止。透明转发流式响应，不记录请求体/认证头。
   cc-purge relay start | stop | restart [--config <file>]
@@ -139,6 +141,57 @@ function startupAction(configPath, env) {
   return { wrapper, startup, startupDir: path.dirname(startup) };
 }
 
+async function relayDoctor(configPath, env) {
+  const checks = [];
+  const warnings = [];
+  const add = (name, ok, detail, level = "fail") => {
+    const warning = !ok && level === "warn";
+    checks.push({ name, ok: Boolean(ok) || warning, detail, ...(warning ? { warning: true } : {}) });
+    if (warning) warnings.push(detail);
+  };
+  let config;
+  try {
+    config = loadRelayConfig(configPath);
+    add("config", true, `${Object.keys(config.routes).length} route(s), ${config.listen.host}:${config.listen.port}`);
+  } catch (error) {
+    add("config", false, error.message);
+    return { ok: false, checks, warnings, configPath };
+  }
+  const health = await relayHealth(config, 1000);
+  const pinfo = readPid(configPath);
+  add("health", health.running, health.running ? "GET /__cc_purge/health ok" : "relay not responding on configured loopback port");
+  if (pinfo?.pid) add("pid-record", alive(pinfo.pid), `pid file points to process ${pinfo.pid}`);
+  else add("pid-record", !health.running, health.running ? "foreground relay (no PID file) or started outside CLI" : "no background process (will start at logon or via relay start)", "warn");
+  if (health.running) {
+    add("health-version", health.payload?.version === 1, `health version=${health.payload?.version ?? "missing"} routes=${(health.payload?.routes || []).join(",")}`);
+    add("shadow-stats", Boolean(health.payload?.stats), `observed=${health.payload?.stats?.observedStreams ?? 0} completed=${health.payload?.stats?.completedStreams ?? 0} reasoning_refusal=${health.payload?.stats?.reasoningRefusalMatches ?? 0} text_refusal=${health.payload?.stats?.textRefusalMatches ?? 0} tool=${health.payload?.stats?.toolUseStreams ?? 0}`);
+  }
+  const log = logPath(configPath);
+  try {
+    fs.mkdirSync(path.dirname(configPath), { recursive: true });
+    fs.appendFileSync(log, "");
+    add("log-writable", true, log);
+  } catch (error) { add("log-writable", false, `cannot write ${log}: ${error.code || error.message}`); }
+  for (const [name, route] of Object.entries(config.routes)) {
+    const up = new URL(route.upstream);
+    if (up.hostname === config.listen.host && Number(up.port || (up.protocol === "https:" ? 443 : 80)) === config.listen.port) add(`upstream-loop:${name}`, false, "upstream points directly at this relay");
+    else if (["127.0.0.1", "localhost", "::1"].includes(up.hostname)) add(`upstream-loop:${name}`, true, `upstream is loopback ${up.host}; ensure it is not CCSwitch (usually 15721)`, "warn");
+    else add(`upstream:${name}`, true, `${up.origin}${up.pathname}`);
+  }
+  const startup = startupFile(env);
+  const wrapper = path.join(path.dirname(configPath), "relay-service.cmd");
+  const startupExists = fs.existsSync(startup);
+  const wrapperExists = fs.existsSync(wrapper);
+  if (startupExists) {
+    const content = wrapperExists ? fs.readFileSync(wrapper, "utf8") : "";
+    const expected = `"${process.execPath}" "${BIN}" relay serve --config "${configPath}"`;
+    add("autostart-wrapper", wrapperExists && content.includes(expected), wrapperExists && content.includes(expected) ? `Startup -> ${wrapper} -> current ${VERSION} CLI` : `Startup file exists but wrapper is stale/missing; run relay autostart on with ${VERSION}`);
+  } else {
+    add("autostart", false, "not enabled (optional; relay autostart on)", "warn");
+  }
+  return { ok: checks.every((check) => check.ok), version: VERSION, configPath, checks, warnings, health: health.payload ?? null };
+}
+
 export async function runRelayCli(args, { json = false, env = process.env, homeDir } = {}) {
   const sub = args.shift() || "help";
   if (sub === "help" || sub === "--help" || sub === "-h") {
@@ -204,6 +257,15 @@ export async function runRelayCli(args, { json = false, env = process.env, homeD
   if (args.length) throw new RelayConfigError(`unknown relay options: ${args.join(" ")}`);
   if (sub === "start") {
     return await startBackground(effectiveConfig, loadRelayConfig(effectiveConfig), json);
+  }
+  if (sub === "doctor") {
+    const report = await relayDoctor(effectiveConfig, env);
+    if (json) out(JSON.stringify(report, null, 2));
+    else {
+      out(`CC-Purge relay doctor ${VERSION} · ${report.ok ? "通过" : "需要处理"}`);
+      for (const check of report.checks) out(`  [${check.ok ? (check.warning ? "WARN" : "OK") : "FAIL"}] ${check.name}: ${check.detail}`);
+    }
+    return report.ok ? 0 : 1;
   }
   if (sub === "stop") {
     return await stopBackground(effectiveConfig, loadRelayConfig(effectiveConfig), json);
