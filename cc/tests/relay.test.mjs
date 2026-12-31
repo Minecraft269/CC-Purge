@@ -167,7 +167,7 @@ test("relay CLI manages a detached background process and redacted logs", async 
   }
 });
 
-test("relay autostart uses current-user Startup folder without schtasks or admin", () => {
+test("relay autostart uses current-user Startup folder without schtasks or admin", { skip: process.platform !== "win32" }, () => {
   const root = makeTempRoot("relay-autostart");
   try {
     runCli(["relay", "init", "--upstream", "https://provider.example/anthropic", "--json"], { home: root });
