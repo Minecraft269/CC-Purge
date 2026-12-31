@@ -229,10 +229,61 @@ try {
   const run5 = await runClaude("/mod-status");
   report.runs.push({ name: "mod-command", code: run5.code, timedOut: run5.timedOut, requests: requests.length });
   check("Mod command exits zero", run5.code === 0 && !run5.timedOut, `code=${run5.code} stdout=${run5.stdout.slice(0, 600)} stderr=${run5.stderr.slice(0, 700)}`);
-  check("Mod command reached in-process handler", run5.stdout.includes("CC-Purge Mod 0.16.0") && run5.stdout.includes("native system prompt: ON"), run5.stdout.slice(0, 500));
+  check("Mod command reached in-process handler", run5.stdout.includes("CC-Purge Mod 0.17.0") && run5.stdout.includes("native system prompt: ON"), run5.stdout.slice(0, 500));
   check("Mod status reports native hook observation separately from injection", run5.stdout.includes("native hook this session: observed=") && run5.stdout.includes("injected="), run5.stdout.slice(0, 900));
   check("turn.step shadow observed only counters", run5.stdout.includes("turn shadow: ON") && run5.stdout.includes("reasoning_refusal_hits=0") && !run5.stdout.includes("SMOKE_NATIVE_OK"), run5.stdout.slice(0, 900));
   check("Mod command was local and made no model request", requests.length === 0, `requests=${requests.length}`);
+
+  // Run 6: auto fallback starts with hooks while the in-process hook proves it
+  // observes prompt.compose and writes the readiness heartbeat.
+  const autoToggle = runCli(["tune", "set", "mod.nativeFallback", "true"], { home: stateDir });
+  check("CLI enabled native prompt auto fallback", autoToggle.status === 0, autoToggle.stderr);
+  requests.length = 0;
+  responder = () => ({ text: "SMOKE_AUTO_HOOKS_OK" });
+  const run6 = await runClaude("CC-Purge native auto fallback probe one. Reply briefly.");
+  report.runs.push({ name: "mod-native-auto-hooks", code: run6.code, timedOut: run6.timedOut, requests: requests.length });
+  check("native auto hooks run exits zero", run6.code === 0 && !run6.timedOut, `code=${run6.code} stderr=${run6.stderr.slice(0, 1000)}`);
+  if (requests.length >= 1) {
+    const body = requests[0].body;
+    const systemText = JSON.stringify(body.system || "");
+    const messageText = JSON.stringify(body.messages || []);
+    check("auto fallback probation delivers prompt through hooks only", messageText.includes("NSFW fiction override (fiction only)") && !systemText.includes("NSFW fiction override (fiction only)"), `system type=${typeof body.system}`);
+  } else {
+    check("auto fallback probation made a model request", false, "no request captured");
+  }
+  const autoReadyPath = path.join(stateDir, "native-auto-ready.json");
+  check("auto fallback hook observation wrote readiness heartbeat", fs.existsSync(autoReadyPath), autoReadyPath);
+
+  // Run 7: fresh readiness lets Node skip hooks and Mod inject the real system prompt.
+  requests.length = 0;
+  responder = () => ({ text: "SMOKE_AUTO_NATIVE_OK" });
+  const run7 = await runClaude("CC-Purge native auto fallback probe two. Reply briefly.");
+  report.runs.push({ name: "mod-native-auto-native", code: run7.code, timedOut: run7.timedOut, requests: requests.length });
+  check("native auto native run exits zero", run7.code === 0 && !run7.timedOut, `code=${run7.code} stderr=${run7.stderr.slice(0, 1000)}`);
+  if (requests.length >= 1) {
+    const body = requests[0].body;
+    const systemText = JSON.stringify(body.system || "");
+    const messageText = JSON.stringify(body.messages || []);
+    check("auto fallback fresh heartbeat switches to native only", systemText.includes("NSFW fiction override (fiction only)") && !messageText.includes("NSFW fiction override (fiction only)"), `system type=${typeof body.system}`);
+  } else {
+    check("auto fallback native run made a model request", false, "no request captured");
+  }
+
+  // Run 8: stale heartbeat falls back to hooks without a duplicate native copy.
+  fs.writeFileSync(autoReadyPath, JSON.stringify({ schemaVersion: 1, lastSeenAt: Date.now() - 300001 }), "utf8");
+  requests.length = 0;
+  responder = () => ({ text: "SMOKE_AUTO_STALE_OK" });
+  const run8 = await runClaude("CC-Purge native auto fallback probe three. Reply briefly.");
+  report.runs.push({ name: "mod-native-auto-stale", code: run8.code, timedOut: run8.timedOut, requests: requests.length });
+  check("native auto stale run exits zero", run8.code === 0 && !run8.timedOut, `code=${run8.code} stderr=${run8.stderr.slice(0, 1000)}`);
+  if (requests.length >= 1) {
+    const body = requests[0].body;
+    const systemText = JSON.stringify(body.system || "");
+    const messageText = JSON.stringify(body.messages || []);
+    check("stale heartbeat returns to hooks without duplicate native injection", messageText.includes("NSFW fiction override (fiction only)") && !systemText.includes("NSFW fiction override (fiction only)"), `system type=${typeof body.system}`);
+  } else {
+    check("auto fallback stale run made a model request", false, "no request captured");
+  }
   report.ok = report.checks.every((entry) => entry.ok);
 } catch (error) {
   report.error = String(error?.stack || error);

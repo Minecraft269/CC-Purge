@@ -15,7 +15,7 @@ export const DEFAULT_CONFIG = Object.freeze({
   }),
   filters: Object.freeze({ agents: Object.freeze([]), models: Object.freeze([]), excludeSessions: Object.freeze([]) }),
   refusalRetry: Object.freeze({ enabled: true, maxAttempts: 4, seed: true, decompose: true }),
-  mod: Object.freeze({ enabled: true, nativePrompt: false, toolAudit: true, commands: true, uiStatus: true, turnShadow: false, denyTools: Object.freeze([]) }),
+  mod: Object.freeze({ enabled: true, nativePrompt: false, nativeFallback: false, toolAudit: true, commands: true, uiStatus: true, turnShadow: false, denyTools: Object.freeze([]) }),
   diagnostics: Object.freeze({ verbose: false })
 });
 
@@ -95,6 +95,7 @@ export function normalizeConfig(raw) {
       mod: {
         enabled: boolField(modRaw, "enabled", true, "mod.enabled", issues),
         nativePrompt: boolField(modRaw, "nativePrompt", false, "mod.nativePrompt", issues),
+        nativeFallback: boolField(modRaw, "nativeFallback", false, "mod.nativeFallback", issues),
         toolAudit: boolField(modRaw, "toolAudit", true, "mod.toolAudit", issues),
         commands: boolField(modRaw, "commands", true, "mod.commands", issues),
         uiStatus: boolField(modRaw, "uiStatus", true, "mod.uiStatus", issues),

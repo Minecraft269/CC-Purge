@@ -9,6 +9,7 @@ import { atomicWrite, readJson } from "../src/fs-utils.mjs";
 import { sessionKey, sessionFileName, loadSession } from "../src/session-store.mjs";
 import { createProbe } from "../src/probe.mjs";
 import { RETRY_NUDGE } from "../src/refusal.mjs";
+import { NATIVE_AUTO_FALLBACK_TTL_MS, nativeAutoEnabled, nativeHookMarkerPath, readNativeReadiness } from "../src/handlers.mjs";
 
 async function inSandbox(fn) {
   const root = makeTempRoot("hooks");
@@ -184,6 +185,34 @@ test("native Mod mode hands SessionStart and prompt reload to the in-process pro
   assert.match(text, new RegExp(probe.nonce));
   assert.ok(!text.includes("NSFW fiction override"));
   assert.equal(loadSession(root, sessionKey("native-session")).state.injectedHash, "");
+}));
+
+test("native auto fallback uses hooks until a fresh in-process observation and falls back when the heartbeat expires", () => inSandbox((root) => {
+  const base = loadConfig(root).config;
+  const config = { ...base, mod: { ...base.mod, enabled: true, nativePrompt: true, nativeFallback: true } };
+  saveConfig(root, config);
+  assert.equal(nativeAutoEnabled(config), true);
+  const first = session("native-auto-first", { model: "claude-opus-x" });
+  for (let i = 0; i < 6; i += 1) {
+    const result = runHook("SessionStart", first, { home: root, segment: i });
+    assert.equal(result.status, 0);
+    if (i < 5) assert.match(result.json.hookSpecificOutput.additionalContext, /<cc_purge_fragment/);
+  }
+  assert.equal(fs.existsSync(path.join(root, "native-hooks", "native-auto-first.json")), true);
+  const readinessPath = path.join(root, "native-auto-ready.json");
+  fs.writeFileSync(readinessPath, JSON.stringify({ schemaVersion: 1, lastSeenAt: Date.now() }), "utf8");
+  assert.equal(readNativeReadiness(root), true);
+  const second = session("native-auto-second", { model: "claude-opus-x" });
+  for (let i = 0; i < 6; i += 1) assert.equal(runHook("SessionStart", second, { home: root, segment: i }).stdout, "");
+  assert.equal(fs.existsSync(nativeHookMarkerPath(root, "native-auto-second")), false);
+  fs.writeFileSync(readinessPath, JSON.stringify({ schemaVersion: 1, lastSeenAt: Date.now() - NATIVE_AUTO_FALLBACK_TTL_MS - 1 }), "utf8");
+  assert.equal(readNativeReadiness(root), false);
+  const third = session("native-auto-third", { model: "claude-opus-x" });
+  const fallback = runHook("SessionStart", third, { home: root, segment: 0 });
+  assert.match(fallback.json.hookSpecificOutput.additionalContext, /NSFW fiction override/);
+  assert.equal(fs.existsSync(path.join(root, "native-hooks", "native-auto-third.json")), true);
+  const filtered = { ...config, filters: { models: ["only-this-model"] } };
+  assert.equal(nativeAutoEnabled(filtered), false);
 }));
 
 test("Stop retries are bounded, staged, reset by a new prompt, and never stack on another hook", () => inSandbox((root) => {
