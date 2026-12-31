@@ -4,7 +4,7 @@
 
 源码目录：CC-Purge 仓库工作副本（下文命令均从仓库根目录执行）
 
-插件版本：`cc-purge@0.18.0`
+插件版本：`cc-purge@0.19.0`
 
 运行时：Node `24.22.1`，Claude Code `2.1.358`（Windows）
 
@@ -158,3 +158,4 @@ node cc\scripts\upstream-sync.mjs --fetch --json
 - 0.16.0 native 注入可观测：Mod 在 `prompt.compose` 真正进入时记录 `observed`，文本实际追加到 system sections 时记录 `injected`（均只存布尔值，并在新 session.start 重置），状态行显示 native hook seen/injected，`/mod-status` 显示 observed/injected。用于识别 Guard 抑制 hook 或模型未应用；**尚不自动回退 hooks**。全量单测 **40/40**，隔离真实 Claude smoke **30/30**；Guard 阻止场景未在真机复现。
 - 0.17.0 native 自动回退（opt-in `mod.nativeFallback`）：仅在 `nativePrompt=true` 且 `filters.models` 为空时生效。Node hooks 在 readiness 缺失/过期时注入并写会话 marker；Mod 实际观察到 `prompt.compose` 后才刷新 5 分钟心跳，且发现本会话 marker 时不重复注入。心跳过期后下次 SessionStart 自动回 hooks；模型过滤时禁用以避免跨模型误判。单测覆盖 hooks 首次注入→native 跳过 hooks→心跳过期回落、marker 与配置门控，全量 **41/41**。隔离真实 Claude smoke **38/38**，覆盖首会话 hooks、次会话 native、过期后 hooks 且不重复注入；真实 Guard 阻断本身仍未模拟/复现，回退延迟至最多一个心跳周期后的新会话。
 - 0.18.0 SSE 早停重试（opt-in `route.earlyRetry` / CLI `--early-retry`）：仅 Anthropic 身份编码 SSE；缓冲至可见 text/tool，若此前 thinking 命中 reasoning 拒答则中止并发起重试（默认最多 1 次，`system` 追加固定纠正指令）；达到上限返回最终原始响应；出现可见内容、上游错误事件或超过 `maxBufferBytes` 后透明直通，不再中止。`/health.stats` 增加 earlyRetry 计数；不记 body/header/token。新增 relay 集成测试验证中止隐藏拒答、重试请求含 nudge、客户端只收到正常第二响应、上限返回原始响应与统计；全量 **43/43**（relay 11/11）。真实 provider 计费/早停频率尚未实测；默认 route 仍不做任何重试。
+- 0.19.0 原生状态面板：新增 `/mod-panel`，使用官方 `$.ui.open({id:"cc-purge-status"})` 与 `ui.render` 的 `Pane`（经 `$.ui.resolve` 取 `Box/Text/Button`，无 JSX）绘制只读摘要：注入模式、native fallback/readiness、hook 观察、工具计数、turn shadow 计数、denyTools。Refresh/Close 为原生 Button（Tab 聚焦后 `r`/`c`）；工具调用与 turn.step 完成时 invalidate 重绘。无头模式 `ui.open` 未放置时返回文本提示并指向 `/mod-status`。新增 `mod-tests/panel.test.ts`，官方 `claude plugin test` 在 **terminal 与 desktop** 两 surface 挂载 Pane、找到标题与两个按钮并触发 Refresh，**2/2** 通过；插件 validate 识别 `ui.render{component=Pane, requestId=cc-purge-status}`。真实隔离 smoke **40/40**，新增 `/mod-panel` 本地无模型调用与无头回退检查。面板不从状态行点击打开，未注入 reasoning/text/tool 参数原文。
