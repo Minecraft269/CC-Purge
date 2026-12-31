@@ -95,7 +95,9 @@ function paintStatus($, loaded) {
   if (!loaded.config.mod.uiStatus) return;
   try {
     const mode = loaded.config.mod.nativePrompt ? "native system prompt" : "settings hooks";
-    $.ui.status(`CC-Purge Mod active · ${mode} · tools observed: ${toolCalls}`);
+    const shadow = loaded.config.mod.turnShadow === true ? ` · step shadow ${turnShadow.steps}/${turnShadow.reasoningRefusalHits} hits` : "";
+    const deny = Array.isArray(loaded.config.mod.denyTools) && loaded.config.mod.denyTools.length ? ` · deny ${loaded.config.mod.denyTools.length}` : "";
+    $.ui.status(`CC-Purge Mod active · ${mode} · tools ${toolCalls}${shadow}${deny}`);
   } catch { /* UI is optional on headless surfaces. */ }
 }
 
@@ -196,6 +198,7 @@ export function register(on) {
     } finally {
       reasoningSample = "";
       try { await $.store.set("turnShadow", { ...turnShadow }); } catch { /* best effort */ }
+      try { if (loaded.config.mod.uiStatus) paintStatus($, loaded); } catch { /* optional UI */ }
     }
   });
 
@@ -204,7 +207,7 @@ export function register(on) {
     const c = loaded.config;
     const layers = ["main", "boost", "protocol"].filter((layer) => c.injection[layer]).join(", ") || "none";
     const lines = [
-      `CC-Purge Mod 0.14.0`,
+      `CC-Purge Mod 0.15.0`,
       `state root: ${loaded.root}`,
       `config: ${loaded.ok ? "ok" : `malformed (${loaded.error}); failing closed`}`,
       `enabled: ${c.enabled === true} · mod.enabled: ${c.mod.enabled === true}`,
