@@ -14,7 +14,7 @@ async function inSandbox(fn) {
 test("version, status and doctor work without touching global settings", () => inSandbox((root) => {
   const version = jsonCli(["version"], { home: root });
   assert.equal(version.status, 0);
-  assert.deepEqual(version.json, { plugin: "cc-purge", version: "0.3.1" });
+  assert.deepEqual(version.json, { plugin: "cc-purge", version: "0.4.0" });
   const status = jsonCli(["status"], { home: root });
   assert.equal(status.status, 0);
   assert.equal(status.json.plugin.id, "cc-purge");
@@ -22,7 +22,7 @@ test("version, status and doctor work without touching global settings", () => i
   assert.equal(status.json.config.ok, true);
   assert.equal(status.json.config.exists, false);
   assert.equal(status.json.prompts.layers.length, 3);
-  assert.equal(status.json.prompts.fragments, 1);
+  assert.equal(status.json.prompts.fragments, 5);
   assert.equal(status.json.parity.unsupported.length >= 5, true);
   assert.equal(fs.existsSync(statePaths(root).config), false);
 

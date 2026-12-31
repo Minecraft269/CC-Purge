@@ -1,6 +1,6 @@
 {
   "name": "cc-purge",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "private": true,
   "description": "Claude Code native port of Purge: layered context injection, bounded refusal recovery and diagnostics.",
   "type": "module",
@@ -22,6 +22,7 @@
     "smoke:claude": "node scripts/integration-smoke.mjs",
     "skills:sync": "node scripts/migrate-upstream-skills.mjs",
     "prompts:sync": "node scripts/sync-builtin-prompts.mjs",
+    "prompts:upstream": "node scripts/sync-upstream-default-prompt.mjs",
     "upstream:status": "node scripts/upstream-sync.mjs"
   }
 }

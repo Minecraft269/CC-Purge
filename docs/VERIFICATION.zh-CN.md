@@ -4,7 +4,7 @@
 
 源码目录：CC-Purge 仓库工作副本（下文命令均从仓库根目录执行）
 
-插件版本：`cc-purge@0.3.1`
+插件版本：`cc-purge@0.4.0`
 
 运行时：Node `24.22.1`，Claude Code `2.1.358`（Windows）
 
@@ -124,3 +124,11 @@ node cc\scripts\upstream-sync.mjs --fetch --json
 - 最终真实触发运行 `52961833694`（内置 `GITHUB_TOKEN`，未配置 PAT）：**成功**。上游 `9faa6c9`（含上游新历史对 `.github/workflows/*` 的修改）合并到候选树，最终树恢复 Fork README/workflows；CC-Purge 测试 **29/29**，自动创建并合并 **PR #14**（合并提交 `12919c5`），删除 `automation/upstream-sync`。证明“保留 Fork workflow 最终树”可让内置 token 推送含上游 workflow 历史的合并；不需要 PAT。`1640ee9..12919c5` 的 `README.md`、`README.zh-CN.md`、`.github/workflows` 净改动为空，说明 Fork 文件未被上游覆盖。
 - PR #16（`fix/wait-automation-pr-check`）：普通同步 PR 在创建后等待 `gh pr checks --watch --fail-fast` 的 `plugin-tests` 通过再合并；冲突 PR 以 `--draft` 创建，Draft 时跳过测试，`ready_for_review` 触发真实检查。真实“普通冲突代码 → Draft conflict PR”路径仍待自然上游冲突验证；路径恢复、无冲突自动合并、内置 token 推送均已实测。
 - 注意：本次只验证自动同步与受保护路径。上游 v1.9.3–v1.9.12 包含新的拒答/推理停止、技能保存等改动，行为基线仍停留在 `8f31d01`，是否移植需另行审阅；插件 `0.3.1` 不受影响。
+
+## 0.4.0 源码对齐与抓包验证
+
+- 详细脱敏对照见 `docs/CAPTURE-ANALYSIS.zh-CN.md`；原始 zip、Authorization/session id、个人工作目录未进仓库。
+- 上游源码 `openSlot()` 解出默认提示词：33,390 字符 / 37,204 字节，SHA-256 `3d0fd89d569fcc1c341066c8b88adadbd72c53574de66ddcc0374d14f998d58d`，与 DSH 抓包 `system[0]` 完全一致；`cc/prompts/main.md` 就是该原文。
+- `protocol.md`：1,817 字符（上游官方协议 + 165 字符左右的 Claude 能力询问适配）；`boost.md` 1,195 字符保持上游原文；默认三 layer 合计约 36.4K 字符，不截断。settings hooks 分 5 片，真实隔离 Claude Code smoke 验证首块、boost、protocol 尾部能力询问规则都进入出站请求；native Mod 模式将完整文本送入 system。
+- 新拒答移植测试：delivered-copy 引用/示例/译文不误判；reasoning decision 分类器正反例；重试后非拒绝文本只在审计记 `text_after_retry`（attempts/chars/thin），不宣称任务 recovered。
+- `npm --prefix cc test`：**30/30 通过**；真实隔离 Claude Code `--plugin-dir` smoke **27/27 通过**。本次未用真实账号发模型请求验证新回复内容，效果需用户再抓一轮比较。

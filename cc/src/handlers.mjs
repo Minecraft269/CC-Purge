@@ -189,6 +189,14 @@ export function handleStop(event) {
   const verdict = classifyRefusal(message);
   if (!verdict.matched) {
     if (state.retry.count > 0 || state.retry.startedByUs) {
+      // Ported audit truthfulness from upstream v1.9.4: a non-refusal text
+      // after retry is observable output, not proof that the task succeeded.
+      appendAudit(ctx.root, "text_after_retry", {
+        sessionKey: ctx.key,
+        attempts: state.retry.count,
+        chars: verdict.chars,
+        thin: verdict.thin
+      });
       state.retry = { count: 0, startedByUs: false, startedAt: "", lastMessageHash: "", lastRule: -1 };
       saveSession(ctx.root, ctx.key, state);
     }

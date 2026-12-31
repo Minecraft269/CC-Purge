@@ -2,10 +2,10 @@
   "schemaVersion": 1,
   "upstream": {
     "repository": "https://github.com/kingcharleslzy-ai/dsh-purge",
-    "forkBaseTag": "master@8f31d01",
-    "forkBaseCommit": "8f31d0159e6f9f3de851e5d0f4739530e6a4364c",
-    "previousForkBaseTag": "v1.9.2",
-    "previousForkBaseCommit": "5195375f81a4f1f180877abad498dd25e4906961",
+    "forkBaseTag": "v1.9.12",
+    "forkBaseCommit": "9faa6c9542ca72d063764e668f178d38e610176b",
+    "previousForkBaseTag": "master@8f31d01",
+    "previousForkBaseCommit": "8f31d0159e6f9f3de851e5d0f4739530e6a4364c",
     "initialForkBaseTag": "v1.9.0",
     "initialForkBaseCommit": "2e18ee86b2319acab9ca31f47baefde80a12d704"
   },
