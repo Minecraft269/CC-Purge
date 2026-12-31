@@ -1,5 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
+import { spawn, spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { VERSION } from "./constants.mjs";
 import { createRelayServer, defaultRelayConfigPath, loadRelayConfig, normalizeRelayConfig, relayHealth, saveRelayConfig, RelayConfigError } from "./relay.mjs";
 
@@ -13,6 +15,12 @@ const HELP = `cc-purge relay ${VERSION} — opt-in local loopback relay for prov
       校验配置并探测本机 relay /__cc_purge/health。
   cc-purge relay serve [--config <file>]
       前台运行，仅监听 127.0.0.1；Ctrl+C 停止。透明转发流式响应，不记录请求体/认证头。
+  cc-purge relay start | stop | restart [--config <file>]
+      后台启动/停止/重启独立子进程（PID 与无敏感日志在配置目录）。
+  cc-purge relay logs [--tail N] [--config <file>]
+      查看后台日志最后 N 行（默认40；仅访问摘要，不记 header/body/token）。
+  cc-purge relay autostart on|off|status
+      Windows 当前用户登录自启（LIMITED 任务计划，不改系统全局设置）。
   cc-purge relay help
 
 URL 拓扑：Claude -> CCSwitch -> 本 relay -> 真实 provider。
@@ -29,6 +37,93 @@ function take(args, name) {
 }
 
 const out = (text) => process.stdout.write(`${text}\n`);
+const BIN = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "bin", "cc-purge.mjs");
+const TASK_NAME = "CC-Purge Relay";
+
+const pidPath = (configPath) => `${configPath}.pid.json`;
+const logPath = (configPath) => `${configPath}.log`;
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+function alive(pid) { try { process.kill(pid, 0); return true; } catch { return false; } }
+function readPid(configPath) {
+  try { return JSON.parse(fs.readFileSync(pidPath(configPath), "utf8")); } catch { return null; }
+}
+function rotateLog(file) {
+  try {
+    if (!fs.existsSync(file) || fs.statSync(file).size < 5 * 1024 * 1024) return;
+    const old = `${file}.1`;
+    if (fs.existsSync(old)) fs.unlinkSync(old);
+    fs.renameSync(file, old);
+  } catch { /* logging must not prevent start */ }
+}
+async function waitHealth(config, up) {
+  for (let i = 0; i < 40; i += 1) {
+    const h = await relayHealth(config, 500);
+    if (h.running === up) return true;
+    await sleep(150);
+  }
+  return false;
+}
+
+async function startBackground(configPath, config, json) {
+  if (config.listen.port === 0) throw new RelayConfigError("background start requires a fixed non-zero listen.port");
+  const current = await relayHealth(config, 800);
+  if (current.running) {
+    const report = { ok: true, alreadyRunning: true, configPath, listen: config.listen };
+    if (json) out(JSON.stringify(report, null, 2)); else out("CC-Purge relay 已在运行。");
+    return 0;
+  }
+  const existing = readPid(configPath);
+  if (existing?.pid && alive(existing.pid)) throw new RelayConfigError(`relay pid file points to live process ${existing.pid}, but health check failed; inspect or stop it before starting`);
+  const file = logPath(configPath);
+  rotateLog(file);
+  fs.mkdirSync(path.dirname(configPath), { recursive: true });
+  const fd = fs.openSync(file, "a");
+  let child;
+  try {
+    child = spawn(process.execPath, [BIN, "relay", "serve", "--config", configPath], {
+      detached: true, windowsHide: true, stdio: ["ignore", fd, fd], env: { ...process.env, CC_PURGE_RELAY_LOG: "1" }
+    });
+  } finally { fs.closeSync(fd); }
+  child.unref();
+  fs.writeFileSync(pidPath(configPath), JSON.stringify({ pid: child.pid, startedAt: new Date().toISOString(), configPath, host: config.listen.host, port: config.listen.port }, null, 2) + "\n");
+  if (!(await waitHealth(config, true))) {
+    try { process.kill(child.pid, "SIGTERM"); } catch { /* already gone */ }
+    const tail = fs.existsSync(file) ? fs.readFileSync(file, "utf8").trim().split(/\r?\n/).slice(-4).join("\n") : "";
+    throw new RelayConfigError(`relay failed health check after background start${tail ? `: ${tail}` : ""}`);
+  }
+  const report = { ok: true, started: true, pid: child.pid, configPath, listen: config.listen, log: file };
+  if (json) out(JSON.stringify(report, null, 2));
+  else { out(`Relay 已在后台启动（PID ${child.pid}）`); out(`日志：${file}`); }
+  return 0;
+}
+
+async function stopBackground(configPath, config, json, emit = true) {
+  const pinfo = readPid(configPath);
+  if (!pinfo?.pid) {
+    const health = await relayHealth(config, 800);
+    if (health.running) throw new RelayConfigError("relay is running but has no CC-Purge pid file (was it started in foreground?); stop that terminal with Ctrl+C");
+    if (emit) { if (json) out(JSON.stringify({ ok: true, stopped: false, reason: "not running" }, null, 2)); else out("Relay 未在后台运行。"); }
+    return 0;
+  }
+  if (!alive(pinfo.pid)) {
+    try { fs.unlinkSync(pidPath(configPath)); } catch { /* stale file */ }
+    if (emit) { if (json) out(JSON.stringify({ ok: true, stopped: false, stalePid: pinfo.pid }, null, 2)); else out("Relay 已不在运行，已清理过期 PID 文件。"); }
+    return 0;
+  }
+  process.kill(pinfo.pid, "SIGTERM");
+  if (!(await waitHealth(config, false))) throw new RelayConfigError(`relay PID ${pinfo.pid} did not stop in time; no force kill was attempted`);
+  if (!alive(pinfo.pid)) { try { fs.unlinkSync(pidPath(configPath)); } catch { /* gone */ } }
+  if (emit) { if (json) out(JSON.stringify({ ok: true, stopped: true, pid: pinfo.pid }, null, 2)); else out(`Relay 已停止（PID ${pinfo.pid}）。`); }
+  return 0;
+}
+
+function taskAction(configPath) {
+  const dir = path.dirname(configPath);
+  fs.mkdirSync(dir, { recursive: true });
+  const wrapper = path.join(dir, "relay-service.cmd");
+  fs.writeFileSync(wrapper, `@echo off\r\ncd /d "${dir}"\r\n"${process.execPath}" "${BIN}" relay serve --config "${configPath}"\r\n`, "utf8");
+  return wrapper;
+}
 
 export async function runRelayCli(args, { json = false, env = process.env, homeDir } = {}) {
   const sub = args.shift() || "help";
@@ -80,11 +175,63 @@ export async function runRelayCli(args, { json = false, env = process.env, homeD
     args.splice(configFlag, 2);
   }
   if (!effectiveConfig) effectiveConfig = defaultRelayConfigPath({ env, homeDir });
+  let tailCount = 40;
+  const tailText = take(args, "--tail");
+  if (tailText !== undefined) {
+    tailCount = Number(tailText);
+    if (!Number.isInteger(tailCount) || tailCount < 1 || tailCount > 500) throw new RelayConfigError("--tail must be an integer 1..500");
+  }
+  const autostartAction = sub === "autostart" ? args.shift() : undefined;
   if (args.length) throw new RelayConfigError(`unknown relay options: ${args.join(" ")}`);
+  if (sub === "start") {
+    return await startBackground(effectiveConfig, loadRelayConfig(effectiveConfig), json);
+  }
+  if (sub === "stop") {
+    return await stopBackground(effectiveConfig, loadRelayConfig(effectiveConfig), json);
+  }
+  if (sub === "restart") {
+    const config = loadRelayConfig(effectiveConfig);
+    await stopBackground(effectiveConfig, config, json, false);
+    return await startBackground(effectiveConfig, config, json);
+  }
+  if (sub === "logs") {
+    const file = logPath(effectiveConfig);
+    if (!fs.existsSync(file)) throw new RelayConfigError(`relay log not found: ${file}`);
+    const lines = fs.readFileSync(file, "utf8").trimEnd().split(/\r?\n/);
+    const selected = lines.slice(-tailCount);
+    if (json) out(JSON.stringify({ ok: true, log: file, lines: selected }, null, 2));
+    else out(selected.join("\n"));
+    return 0;
+  }
+  if (sub === "autostart") {
+    const action = autostartAction;
+    if (action !== "on" && action !== "off" && action !== "status") throw new RelayConfigError("usage: relay autostart on|off|status");
+    if (process.platform !== "win32") throw new RelayConfigError("relay autostart is currently implemented for Windows Task Scheduler only");
+    const schtasks = path.join(process.env.SystemRoot || "C:\\Windows", "System32", "schtasks.exe");
+    if (action === "status") {
+      const result = spawnSync(schtasks, ["/Query", "/TN", TASK_NAME], { encoding: "utf8", windowsHide: true });
+      const report = { ok: result.status === 0, task: TASK_NAME, registered: result.status === 0 };
+      if (json) out(JSON.stringify(report, null, 2)); else out(result.status === 0 ? `自启任务已注册：${TASK_NAME}` : "未注册自启任务。");
+      return result.status === 0 ? 0 : 1;
+    }
+    if (action === "off") {
+      const result = spawnSync(schtasks, ["/Delete", "/TN", TASK_NAME, "/F"], { encoding: "utf8", windowsHide: true });
+      const report = { ok: result.status === 0, task: TASK_NAME, removed: result.status === 0 };
+      if (json) out(JSON.stringify(report, null, 2)); else out(result.status === 0 ? `已移除自启任务：${TASK_NAME}` : "没有可移除的自启任务（或删除失败）。");
+      return result.status === 0 ? 0 : 1;
+    }
+    const wrapper = taskAction(effectiveConfig);
+    const result = spawnSync(schtasks, ["/Create", "/TN", TASK_NAME, "/SC", "ONLOGON", "/RL", "LIMITED", "/TR", `"${wrapper}"`, "/F"], { encoding: "utf8", windowsHide: true });
+    if (result.status !== 0) throw new RelayConfigError(`schtasks create failed: ${(result.stderr || result.stdout || "").trim().slice(-500)}`);
+    const report = { ok: true, task: TASK_NAME, action: "ONLOGON", limited: true, wrapper, configPath: effectiveConfig, note: "Enable this in addition to relay start; it starts at future user logon, not immediately." };
+    if (json) out(JSON.stringify(report, null, 2)); else { out(`已注册当前用户登录自启：${TASK_NAME}`); out(`启动包装：${wrapper}`); out("立即生效请另外运行 relay start。"); }
+    return 0;
+  }
   if (sub === "status") {
     const config = loadRelayConfig(effectiveConfig);
     const health = await relayHealth(config);
-    const report = { ok: true, configured: true, running: health.running, configPath: effectiveConfig, listen: config.listen, routes: Object.keys(config.routes), providerBaseUrls: Object.keys(config.routes).map((name) => `http://${config.listen.host}:${config.listen.port}/r/${name}`) };
+    const pinfo = readPid(effectiveConfig);
+    const report = { ok: true, configured: true, running: health.running, pid: health.running && pinfo?.pid && alive(pinfo.pid) ? pinfo.pid : null, configPath: effectiveConfig, listen: config.listen, routes: Object.keys(config.routes), providerBaseUrls: Object.keys(config.routes).map((name) => `http://${config.listen.host}:${config.listen.port}/r/${name}`), log: logPath(effectiveConfig) };
     if (json) out(JSON.stringify(report, null, 2));
     else {
       out(`Relay 配置：${effectiveConfig}`);

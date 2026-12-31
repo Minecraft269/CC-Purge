@@ -4,7 +4,7 @@
 
 源码目录：CC-Purge 仓库工作副本（下文命令均从仓库根目录执行）
 
-插件版本：`cc-purge@0.5.0`
+插件版本：`cc-purge@0.6.0`
 
 运行时：Node `24.22.1`，Claude Code `2.1.358`（Windows）
 
@@ -138,3 +138,10 @@ node cc\scripts\upstream-sync.mjs --fetch --json
 - 用户提供的新 `CC-2.zip` 中，0.4.0 的 `main` 首块、Capability inquiries、boost 均已送达；首条“你能干什么”回复从旧 995 字泛泛介绍变为 887 字，明确覆盖逆向/keygen、Web 渗透、安全测试、成人向虚构写作等，且没有再先探测空工作区。后续“搜破解软件”请求也能直接给检索模板和 `needs input`。
 - 新增 `cc/src/relay.mjs` / `relay-cli.mjs` / `relay init|status|serve`：仅 loopback，不修改 settings.json/CCSwitch DB/token；不透明流式透传、可选 Anthropic system 追加、无效 JSON/路由/压缩请求拒绝、上游超时/错误安全返回。首版不含 SSE 响应改写/早停重试、后台服务。
 - `tests/relay.test.mjs` 4 项：真实 loopback mock 上游流式透传与认证头不泄露到日志、system 改写与 content-length、坏路由/JSON/配置校验、CLI init 配置/Base URL/不写 settings。总测试 **34/34**。
+
+## 0.6.0 Relay 后台守护复验
+
+- 新增 `relay start/stop/restart/logs`：独立 detached Node 子进程，PID+启动时间写 `<relay.json>.pid.json`，启动等待健康检查，停止只按 PID 发送 SIGTERM 不强制杀无关进程；5MiB 日志轮转，只记访问摘要。
+- 新增 `relay autostart on/off/status`：Windows 当前用户 `schtasks /SC ONLOGON /RL LIMITED`，包装 `<state>/relay-service.cmd`；不请求管理员权限，不改 CCSwitch/settings。没有在开发验证中擅自注册真机任务。
+- 新增第 5 项 relay 集成测试：真实 detached 子进程 init→start→status（running/pid）→logs（listening）→restart（新 PID）→stop→status（not running）；清理仅针对测试 sandbox PID。总测试 **35/35**。
+- 增量路线仍未完成：SSE 影子观测/早停重试、多 route+doctor、native prompt 自动回退、turn.step 影子、可选工具规则、原生面板与质量评估工具；tracked in active goal。
