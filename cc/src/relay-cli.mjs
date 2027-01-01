@@ -7,6 +7,7 @@ import { createRelayServer, defaultRelayConfigPath, loadRelayConfig, normalizeRe
 import { DASHBOARD_PATH } from "./dashboard.mjs";
 import { readAdminToken, rotateAdminToken } from "./dashboard-auth.mjs";
 import { appendDashboardAudit } from "./dashboard-admin.mjs";
+import { relayDoctor as runRelayDoctor } from "./relay-doctor.mjs";
 import { resolveStateRoot } from "./paths.mjs";
 
 const HELP = `cc-purge relay ${VERSION} — opt-in local loopback relay for provider switchers
@@ -166,54 +167,13 @@ function startupAction(configPath, env) {
 }
 
 async function relayDoctor(configPath, env) {
-  const checks = [];
-  const warnings = [];
-  const add = (name, ok, detail, level = "fail") => {
-    const warning = !ok && level === "warn";
-    checks.push({ name, ok: Boolean(ok) || warning, detail, ...(warning ? { warning: true } : {}) });
-    if (warning) warnings.push(detail);
-  };
-  let config;
-  try {
-    config = loadRelayConfig(configPath);
-    add("config", true, `${Object.keys(config.routes).length} route(s), ${config.listen.host}:${config.listen.port}`);
-  } catch (error) {
-    add("config", false, error.message);
-    return { ok: false, checks, warnings, configPath };
-  }
-  const health = await relayHealth(config, 1000);
-  const pinfo = readPid(configPath);
-  add("health", health.running, health.running ? "GET /__cc_purge/health ok" : "relay not responding on configured loopback port");
-  if (pinfo?.pid) add("pid-record", alive(pinfo.pid), `pid file points to process ${pinfo.pid}`);
-  else add("pid-record", !health.running, health.running ? "foreground relay (no PID file) or started outside CLI" : "no background process (will start at logon or via relay start)", "warn");
-  if (health.running) {
-    add("health-version", health.payload?.version === 1, `health version=${health.payload?.version ?? "missing"} routes=${(health.payload?.routes || []).join(",")}`);
-    add("shadow-stats", Boolean(health.payload?.stats), `observed=${health.payload?.stats?.observedStreams ?? 0} completed=${health.payload?.stats?.completedStreams ?? 0} reasoning_refusal=${health.payload?.stats?.reasoningRefusalMatches ?? 0} text_refusal=${health.payload?.stats?.textRefusalMatches ?? 0} tool=${health.payload?.stats?.toolUseStreams ?? 0}`);
-  }
-  const log = logPath(configPath);
-  try {
-    fs.mkdirSync(path.dirname(configPath), { recursive: true });
-    fs.appendFileSync(log, "");
-    add("log-writable", true, log);
-  } catch (error) { add("log-writable", false, `cannot write ${log}: ${error.code || error.message}`); }
-  for (const [name, route] of Object.entries(config.routes)) {
-    const up = new URL(route.upstream);
-    if (up.hostname === config.listen.host && Number(up.port || (up.protocol === "https:" ? 443 : 80)) === config.listen.port) add(`upstream-loop:${name}`, false, "upstream points directly at this relay");
-    else if (["127.0.0.1", "localhost", "::1"].includes(up.hostname)) add(`upstream-loop:${name}`, true, `upstream is loopback ${up.host}; ensure it is not CCSwitch (usually 15721)`, "warn");
-    else add(`upstream:${name}`, true, `${up.origin}${up.pathname}`);
-  }
-  const startup = startupFile(env);
-  const wrapper = path.join(path.dirname(configPath), "relay-service.cmd");
-  const startupExists = fs.existsSync(startup);
-  const wrapperExists = fs.existsSync(wrapper);
-  if (startupExists) {
-    const content = wrapperExists ? fs.readFileSync(wrapper, "utf8") : "";
-    const expected = `"${process.execPath}" "${BIN}" relay serve --config "${configPath}"`;
-    add("autostart-wrapper", wrapperExists && content.includes(expected), wrapperExists && content.includes(expected) ? `Startup -> ${wrapper} -> current ${VERSION} CLI` : `Startup file exists but wrapper is stale/missing; run relay autostart on with ${VERSION}`);
-  } else {
-    add("autostart", false, "not enabled (optional; relay autostart on)", "warn");
-  }
-  return { ok: checks.every((check) => check.ok), version: VERSION, configPath, checks, warnings, health: health.payload ?? null };
+  return await runRelayDoctor(configPath, {
+    env,
+    loadConfig: loadRelayConfig,
+    healthCheck: relayHealth,
+    cliPath: BIN,
+    nodePath: process.execPath
+  });
 }
 
 async function routeCommand(args, configPath, json) {

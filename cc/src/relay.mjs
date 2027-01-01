@@ -6,17 +6,20 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { Transform } from "node:stream";
+import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { writeJsonAtomic } from "./fs-utils.mjs";
 import { createSseShadow } from "./sse-shadow.mjs";
 import { VERSION } from "./constants.mjs";
 import { RETRY_NUDGE } from "./refusal.mjs";
 import {
-  DASHBOARD_AUTH_PATH, DASHBOARD_BACKUP_PATH, DASHBOARD_CONFIG_PATH, DASHBOARD_DATA_PATH, DASHBOARD_LOGOUT_PATH,
-  DASHBOARD_PATH, DASHBOARD_RELAY_PATH, DASHBOARD_RESTORE_PATH, buildDashboardSnapshot, isLoopbackDashboardHost,
+  DASHBOARD_AUTH_PATH, DASHBOARD_BACKUP_PATH, DASHBOARD_CONFIG_PATH, DASHBOARD_DATA_PATH, DASHBOARD_DOCTOR_PATH, DASHBOARD_LOGOUT_PATH,
+  DASHBOARD_PATH, DASHBOARD_RELAY_PATH, DASHBOARD_RESTORE_PATH, DASHBOARD_RESTART_PATH, buildDashboardSnapshot, isLoopbackDashboardHost,
   sendDashboardHtml, sendDashboardJson
 } from "./dashboard.mjs";
 import { createDashboardAuth } from "./dashboard-auth.mjs";
 import { appendDashboardAudit, applyDashboardConfigUpdates, createDashboardBackup, dashboardAdminConfig, dashboardBackups, recentDashboardAudit, restoreDashboardBackup } from "./dashboard-admin.mjs";
+import { relayDoctor } from "./relay-doctor.mjs";
 
 export class RelayConfigError extends Error {
   constructor(message) { super(message); this.name = "RelayConfigError"; }
@@ -25,7 +28,8 @@ export class RelayConfigError extends Error {
 const ROUTE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 const MAX_REWRITE_CHARS = 1024 * 1024;
 const HOP_BY_HOP = new Set(["connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailer", "upgrade"]);
-const DASHBOARD_API_PATHS = new Set([DASHBOARD_AUTH_PATH, DASHBOARD_LOGOUT_PATH, DASHBOARD_CONFIG_PATH, DASHBOARD_BACKUP_PATH, DASHBOARD_RESTORE_PATH, DASHBOARD_RELAY_PATH]);
+const DASHBOARD_API_PATHS = new Set([DASHBOARD_AUTH_PATH, DASHBOARD_LOGOUT_PATH, DASHBOARD_CONFIG_PATH, DASHBOARD_BACKUP_PATH, DASHBOARD_RESTORE_PATH, DASHBOARD_RELAY_PATH, DASHBOARD_DOCTOR_PATH, DASHBOARD_RESTART_PATH]);
+const RELAY_CLI_BIN = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "bin", "cc-purge.mjs");
 
 export function defaultRelayConfigPath({ env = process.env, homeDir = os.homedir() } = {}) {
   if (env.CC_PURGE_RELAY_CONFIG && env.CC_PURGE_RELAY_CONFIG.trim()) return path.resolve(env.CC_PURGE_RELAY_CONFIG.trim());
@@ -336,6 +340,7 @@ async function serveEarlyRetry({ res, target, transport, method, headers, baseBo
 export function createRelayServer(rawConfig, { logger = () => {}, stateRoot = null, relayConfigPath = null } = {}) {
   let config = normalizeRelayConfig(rawConfig);
   const serverStartedAt = Date.now();
+  let restartScheduled = false;
   const auth = createDashboardAuth({ stateRoot });
   const stats = { observedStreams: 0, completedStreams: 0, reasoningRefusalMatches: 0, textRefusalMatches: 0, toolUseStreams: 0, lastShadow: null, earlyRetryRequests: 0, earlyRetryAttempts: 0, earlyRetryAborted: 0, earlyRetryExhausted: 0, earlyRetryBufferOverflows: 0 };
   const server = http.createServer(async (req, res) => {
@@ -499,6 +504,52 @@ export function createRelayServer(rawConfig, { logger = () => {}, stateRoot = nu
             appendDashboardAudit(stateRoot, { action: "relay.update", routes: Object.keys(body.routes) });
             sendAdminJson(200, { ok: true, routes: Object.keys(saved.routes), hotReload: true, restartRequired: false });
           } catch (error) { jsonError(res, 400, "relay_config_error", String(error?.message || error)); }
+          return;
+        }
+        if (incoming.pathname === DASHBOARD_DOCTOR_PATH) {
+          if (!relayConfigPath) {
+            jsonError(res, 503, "relay_config_unavailable", "relay config path unavailable; start relay via the CLI");
+            return;
+          }
+          try {
+            const report = await relayDoctor(relayConfigPath, {
+              env: process.env,
+              loadConfig: loadRelayConfig,
+              healthCheck: relayHealth,
+              cliPath: RELAY_CLI_BIN,
+              nodePath: process.execPath
+            });
+            appendDashboardAudit(stateRoot, { action: "relay.doctor", result: report.ok ? "ok" : "issues" });
+            sendAdminJson(200, { ok: true, report });
+          } catch (error) { jsonError(res, 500, "doctor_error", String(error?.message || error)); }
+          return;
+        }
+        if (incoming.pathname === DASHBOARD_RESTART_PATH) {
+          if (!relayConfigPath) {
+            jsonError(res, 503, "relay_config_unavailable", "relay config path unavailable; start relay via the CLI");
+            return;
+          }
+          if (restartScheduled) {
+            jsonError(res, 409, "restart_pending", "a relay restart is already scheduled");
+            return;
+          }
+          let pidRecord = null;
+          try { pidRecord = JSON.parse(fs.readFileSync(`${relayConfigPath}.pid.json`, "utf8")); } catch { /* missing record */ }
+          if (!pidRecord || pidRecord.pid !== process.pid) {
+            jsonError(res, 409, "restart_not_background", "safe dashboard restart requires the background relay whose PID record points at this process");
+            return;
+          }
+          restartScheduled = true;
+          appendDashboardAudit(stateRoot, { action: "relay.restart", result: "scheduled" });
+          sendAdminJson(202, { ok: true, restarting: true, pid: process.pid, note: "administrator session will be invalidated after restart" });
+          setTimeout(() => {
+            try {
+              const child = spawn(process.execPath, [RELAY_CLI_BIN, "relay", "restart", "--config", relayConfigPath], {
+                detached: true, stdio: "ignore", windowsHide: true, env: process.env
+              });
+              child.unref();
+            } catch { logger("dashboard restart spawn failed"); }
+          }, 250);
           return;
         }
         jsonError(res, 404, "not_found_error", "unknown dashboard administration endpoint");
