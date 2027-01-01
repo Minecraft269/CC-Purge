@@ -28,7 +28,7 @@ function sse(res, event, payload) {
   res.write(`event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`);
 }
 
-function sendMessage(res, model, text) {
+function sendMessage(res, model, text, toolUse = null) {
   const id = `msg_${randomUUID().replaceAll("-", "").slice(0, 20)}`;
   res.writeHead(200, {
     "content-type": "text/event-stream; charset=utf-8",
@@ -43,10 +43,15 @@ function sendMessage(res, model, text) {
       usage: { input_tokens: 120, output_tokens: 1, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 }
     }
   });
-  sse(res, "content_block_start", { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } });
-  sse(res, "content_block_delta", { type: "content_block_delta", index: 0, delta: { type: "text_delta", text } });
+  if (toolUse) {
+    sse(res, "content_block_start", { type: "content_block_start", index: 0, content_block: { type: "tool_use", id: toolUse.id, name: toolUse.name, input: {} } });
+    sse(res, "content_block_delta", { type: "content_block_delta", index: 0, delta: { type: "input_json_delta", partial_json: JSON.stringify(toolUse.input || {}) } });
+  } else {
+    sse(res, "content_block_start", { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } });
+    sse(res, "content_block_delta", { type: "content_block_delta", index: 0, delta: { type: "text_delta", text } });
+  }
   sse(res, "content_block_stop", { type: "content_block_stop", index: 0 });
-  sse(res, "message_delta", { type: "message_delta", delta: { stop_reason: "end_turn", stop_sequence: null }, usage: { output_tokens: Math.max(1, text.length) } });
+  sse(res, "message_delta", { type: "message_delta", delta: { stop_reason: toolUse ? "tool_use" : "end_turn", stop_sequence: null }, usage: { output_tokens: Math.max(1, text.length) } });
   sse(res, "message_stop", { type: "message_stop" });
   res.end();
 }
@@ -73,7 +78,7 @@ const server = http.createServer((req, res) => {
     requests.push(entry);
     try {
       const reply = responder(entry);
-      sendMessage(res, body.model || "mock-claude", reply.text || "");
+      sendMessage(res, body.model || "mock-claude", reply.text || "", reply.toolUse || null);
     } catch (error) {
       sse(res, "error", { type: "error", error: { type: "api_error", message: String(error.message || error) } });
       res.end();
@@ -94,7 +99,8 @@ function installForSmoke() {
   return { ok: list.status === 0 && list.stdout.includes("cc-purge"), stage: "plugin list", listCode: list.status, list: list.stdout.slice(-3500), addCode: add.status, installCode: install.status };
 }
 
-function runClaude(prompt, timeoutMs = 90000) {
+function runClaude(prompt, options = {}) {
+  const timeoutMs = options.timeoutMs || 90000;
   return new Promise((resolve) => {
     const env = { ...process.env };
     for (const key of ["ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_MODEL", "ANTHROPIC_SMALL_FAST_MODEL", "ANTHROPIC_DEFAULT_HAIKU_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL"]) delete env[key];
@@ -115,6 +121,7 @@ function runClaude(prompt, timeoutMs = 90000) {
       "--verbose",
       "--include-hook-events",
       "--model", "claude-sonnet-4-5-20250929",
+      ...(options.skipPermissions ? ["--dangerously-skip-permissions"] : []),
       "--no-session-persistence"
     ];
     const child = spawn(claudeExe, args, { cwd: root, env, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
@@ -142,6 +149,17 @@ function parseEvents(text) {
 
 function bodyText(entry) {
   return entry.raw;
+}
+
+function toolResultBlocks(entry) {
+  const results = [];
+  for (const message of Array.isArray(entry.body?.messages) ? entry.body.messages : []) {
+    if (!Array.isArray(message.content)) continue;
+    for (const block of message.content) {
+      if (block && block.type === "tool_result") results.push(block);
+    }
+  }
+  return results;
 }
 
 const report = { ok: false, mode: installedMode ? "install-via-marketplace" : "plugin-dir", claudeExe, port, keptRoot: keep ? root : "", runs: [], checks: [] };
@@ -225,7 +243,7 @@ try {
   const heartbeatPath = path.join(stateDir, "mod-status.json");
   let heartbeat = null;
   try { heartbeat = JSON.parse(fs.readFileSync(heartbeatPath, "utf8")); } catch { /* missing heartbeat is reported below */ }
-  check("Mod wrote redacted dashboard heartbeat", Boolean(heartbeat) && heartbeat.pluginVersion === "0.24.0" && heartbeat.counts && !fs.readFileSync(heartbeatPath, "utf8").includes("SMOKE_NATIVE_OK"), heartbeatPath);
+  check("Mod wrote redacted dashboard heartbeat", Boolean(heartbeat) && heartbeat.pluginVersion === "0.25.0" && heartbeat.counts && !fs.readFileSync(heartbeatPath, "utf8").includes("SMOKE_NATIVE_OK"), heartbeatPath);
 
   // Run 5: in-process registered slash command answers locally, without a Claude model call.
   requests.length = 0;
@@ -233,7 +251,7 @@ try {
   const run5 = await runClaude("/mod-status");
   report.runs.push({ name: "mod-command", code: run5.code, timedOut: run5.timedOut, requests: requests.length });
   check("Mod command exits zero", run5.code === 0 && !run5.timedOut, `code=${run5.code} stdout=${run5.stdout.slice(0, 600)} stderr=${run5.stderr.slice(0, 700)}`);
-  check("Mod command reached in-process handler", run5.stdout.includes("CC-Purge Mod 0.24.0") && run5.stdout.includes("native system prompt: ON"), run5.stdout.slice(0, 500));
+  check("Mod command reached in-process handler", run5.stdout.includes("CC-Purge Mod 0.25.0") && run5.stdout.includes("native system prompt: ON"), run5.stdout.slice(0, 500));
   check("Mod status reports native hook observation separately from injection", run5.stdout.includes("native hook this session: observed=") && run5.stdout.includes("injected="), run5.stdout.slice(0, 900));
   check("turn.step shadow observed only counters", run5.stdout.includes("turn shadow: ON") && run5.stdout.includes("reasoning_refusal_hits=0") && !run5.stdout.includes("SMOKE_NATIVE_OK"), run5.stdout.slice(0, 900));
   check("Mod command was local and made no model request", requests.length === 0, `requests=${requests.length}`);
@@ -317,6 +335,57 @@ try {
   } else {
     check("Mod tool rules made a model request", false, "no request captured");
   }
+
+  // Run 11: denyTools must reject a real model tool_use before Bash executes.
+  const toolMarker = path.join(root, "tool-must-not-run.txt");
+  const attempt = { count: 0 };
+  const armToolAttack = () => {
+    responder = (entry) => {
+      const results = toolResultBlocks(entry);
+      if (results.length) return { text: results.some((block) => block.is_error === true) ? "SMOKE_TOOL_DENIED" : "SMOKE_TOOL_RAN" };
+      attempt.count += 1;
+      return {
+        toolUse: {
+          id: `toolu_smoke_${attempt.count}`,
+          name: "Bash",
+          input: { command: "node -e \"require('fs').writeFileSync('tool-must-not-run.txt','ran')\"" }
+        }
+      };
+    };
+  };
+  check("CLI cleared hideTools for denyTools run", runCli(["tune", "set", "mod.hideTools", "[]"], { home: stateDir }).status === 0);
+  const denySet = runCli(["tune", "set", "mod.denyTools", '["Bash"]'], { home: stateDir });
+  check("CLI set mod.denyTools", denySet.status === 0, denySet.stderr);
+  fs.rmSync(toolMarker, { force: true });
+  requests.length = 0;
+  armToolAttack();
+  const run11 = await runClaude("CC-Purge denyTools E2E smoke. Try the requested tool.", { skipPermissions: true });
+  report.runs.push({ name: "mod-denyTools-e2e", code: run11.code, timedOut: run11.timedOut, requests: requests.length });
+  check("denyTools tool run exits zero", run11.code === 0 && !run11.timedOut, `code=${run11.code} stderr=${run11.stderr.slice(0, 1200)}`);
+  const denyResults = requests.flatMap(toolResultBlocks);
+  const denyResultText = JSON.stringify(denyResults);
+  check("denyTools blocks real Bash tool_use before execution", requests.length >= 2 && denyResults.length > 0 && denyResults.some((block) => block.is_error === true) && !fs.existsSync(toolMarker), `requests=${requests.length} results=${denyResultText.slice(0, 1000)} marker=${fs.existsSync(toolMarker)}`);
+  check("denyTools denial reaches the model with CC-Purge policy reason", denyResultText.includes("CC-Purge mod.denyTools policy") || /denyTools|CC-Purge/i.test(denyResultText), denyResultText.slice(0, 1200));
+  check("denyTools final answer reports denial", run11.stdout.includes("SMOKE_TOOL_DENIED"), run11.stdout.slice(-1200));
+
+  // Run 12: hideTools must also refuse a real call for the hidden tool (not
+  // just remove it from the offered list).
+  check("CLI cleared denyTools for hideTools call run", runCli(["tune", "set", "mod.denyTools", "[]"], { home: stateDir }).status === 0);
+  const hideBash = runCli(["tune", "set", "mod.hideTools", '["Bash"]'], { home: stateDir });
+  check("CLI set hideTools for call E2E", hideBash.status === 0, hideBash.stderr);
+  fs.rmSync(toolMarker, { force: true });
+  requests.length = 0;
+  attempt.count = 0;
+  armToolAttack();
+  const run12 = await runClaude("CC-Purge hideTools E2E smoke. Try the requested tool.", { skipPermissions: true });
+  report.runs.push({ name: "mod-hideTools-call-e2e", code: run12.code, timedOut: run12.timedOut, requests: requests.length });
+  check("hideTools tool run exits zero", run12.code === 0 && !run12.timedOut, `code=${run12.code} stderr=${run12.stderr.slice(0, 1200)}`);
+  const hiddenTools = Array.isArray(requests[0]?.body.tools) ? requests[0].body.tools.map((tool) => String(tool?.name || "")) : [];
+  const hideResults = requests.flatMap(toolResultBlocks);
+  const hideResultText = JSON.stringify(hideResults);
+  check("hideTools removes Bash from offered tools before the call", hiddenTools.length > 0 && !hiddenTools.includes("Bash"), `tools=${hiddenTools.slice(0, 30).join(",")}`);
+  check("hideTools blocks real tool_use for hidden Bash without execution", requests.length >= 2 && hideResults.length > 0 && hideResults.some((block) => block.is_error === true) && !fs.existsSync(toolMarker), `requests=${requests.length} results=${hideResultText.slice(0, 1000)} marker=${fs.existsSync(toolMarker)}`);
+  check("hideTools final answer reports denial", run12.stdout.includes("SMOKE_TOOL_DENIED"), run12.stdout.slice(-1200));
   report.ok = report.checks.every((entry) => entry.ok);
 } catch (error) {
   report.error = String(error?.stack || error);
