@@ -52,17 +52,17 @@ node cc\bin\cc-purge.mjs relay dashboard --open
 
 - 页面每 2 秒读取同源 `/__cc_purge/dashboard.json`，展示 Relay 版本/PID/运行时间、route、SSE 与 earlyRetry 计数、插件配置开关、native/fallback/readiness、Mod 工具/shadow 计数与规则数量。
 - 未解锁时页面只读：只读快照 GET 校验 loopback Host，CSP `default-src 'none'`，不加载外部字体/CDN/脚本，不返回可编辑配置。
-- 管理员密钥由高强度随机数生成并保存在状态根目录：`dashboard-admin.key`（全权，含重启）、`dashboard-operator.key`（配置/备份/用户技能/自检，不能重启）、`dashboard-viewer.key`（只读管理员数据）；Windows 上尽量限制为当前用户，POSIX 尝试 0600。`relay dashboard --show-token [--role admin|operator|viewer]` 读取对应密钥；默认 admin。不会放在 URL、页面 JSON（管理员 API 在会话认证后返回角色/权限，不返回密钥）、localStorage 或日志里。
-- 解锁流程：`POST /__cc_purge/api/auth` 校验任一角色密钥后签发 8 小时 HttpOnly + SameSite=Strict 会话 Cookie，会话绑定角色与密钥指纹；写 POST 还必须带 `X-CC-Purge-Admin: 1` 自定义头并通过 loopback Host/Origin 校验。CORS 不开放，跨站表单/请求无法直接写入。admin 全权；operator 不能调用重启接口；viewer 只读管理员数据。
+- 管理员密钥由高强度随机数生成并保存在状态根目录：`dashboard-admin.key`（全权，含重启与真实请求捕获）、`dashboard-operator.key`（配置/备份/用户技能/自检，不能重启）、`dashboard-viewer.key`（只读管理员数据）；Windows 上尽量限制为当前用户，POSIX 尝试 0600。`relay dashboard --show-token [--role admin|operator|viewer]` 读取对应密钥；默认 admin。不会放在 URL、页面 JSON（管理员 API 在会话认证后返回角色/权限，不返回密钥）、localStorage 或日志里。
+- 解锁流程：`POST /__cc_purge/api/auth` 校验任一角色密钥后签发 8 小时 HttpOnly + SameSite=Strict 会话 Cookie，会话绑定角色与密钥指纹；写 POST 还必须带 `X-CC-Purge-Admin: 1` 自定义头并通过 loopback Host/Origin 校验。CORS 不开放，跨站表单/请求无法直接写入。admin 全权；operator 不能调用重启接口，也不能读写真实请求捕获；viewer 只读管理员数据。
 - 解锁后可编辑：注入层、nativePrompt/nativeFallback、turnShadow、denyTools/hideTools/toolNotes、maxChunkChars、拒答重试和过滤规则等白名单字段。保存使用现有 schema 校验，先创建备份，并用 mtime 冲突检测拒绝覆盖外部修改。
 - 管理员区“用户技能管理”可查看、新建、编辑、删除 `CLAUDE_CONFIG_DIR/skills`（未设置时 `~/.claude/skills`）顶层用户技能；frontmatter 的 name 必须与目录名一致，编辑/删除前备份到状态目录 `skill-backups`，符号链接技能只读。需要 `writeSkills` 权限（admin/operator）；viewer 只读。
 - 可切换 Relay route 的 shadow / earlyRetry（写入 `relay.json` 并即时热重载）；不能从页面修改 upstream、system 追加正文、token 或监听地址。可创建备份、从备份恢复（恢复前自动安全备份），下载带 SHA-256 校验的 JSON 备份包、删除指定备份、配置保留策略（`backup-policy.json` 的 keep 1..500 / autoPrune）并手动清理。策略自动清理在 Dashboard 触发的配置保存/备份创建/恢复后执行，并保护本轮备份与恢复安全备份。
 - 管理员区“Relay 维护”可运行与 CLI 相同的 `relay doctor` 自检并展示 config/health/PID/shadow/日志/upstream/autostart 检查；安全重启仅允许 PID 文件指向当前 relay 进程的后台实例，返回 202 后由当前 CLI 执行 `relay restart`。重启后内存管理员会话失效，需要重新输入密钥；前台/无 PID 实例会被拒绝。
-- 只读配置展示经过脱敏：不返回认证头、system 追加正文（只显示是否启用和字符数）、toolNotes 文本（只显示 pattern 和长度）、prompt 文件正文（只显示哪些层有自定义文件）、会话 ID/filter 值（只显示数量）。relay upstream 只显示配置中无凭据/无 query 的 Base URL。只有已认证管理员才可读取可编辑配置与备份元数据。
+- 只读配置展示经过脱敏：不返回认证头、system 追加正文（只显示是否启用和字符数）、toolNotes 文本（只显示 pattern 和长度）、prompt 文件正文（只显示哪些层有自定义文件）、会话 ID/filter 值（只显示数量）。relay upstream 只显示配置中无凭据/无 query 的 Base URL。只有已认证管理员才可读取可编辑配置与备份元数据；真实请求捕获仅 admin 可见，且需要再显式开启。
 - Mod 会把仅含版本、布尔、计数和规则数量的 `mod-status.json` 写入状态根目录；新 Claude 会话开始后页面才会出现“Mod 实时快照”。文件内容不含 reasoning、回复文本、工具输入、会话 ID 或 token。
 - 无头环境或 relay 未运行时 `relay dashboard` 会明确报错/请先启动 relay；需要桌面会话可直接加 `--open` 启动默认浏览器。
 - 密钥轮换：`relay dashboard --rotate-token [--role ROLE]` 会生成新密钥并打印一次；该角色的现有会话绑定旧密钥指纹立即失效，其他角色会话不受影响，无需重启 relay。也可停止 relay 后删除对应 `.key` 文件，重启会生成新密钥。
-- 管理员写操作会追加到状态根目录的 `dashboard-admin-audit.jsonl`，只记录时间、角色、动作、字段名、结果、数量和备份 ID，不记录配置值或密钥；认证后的 Dashboard 会显示最近记录，并可按动作/角色/字段/备份 ID 实时筛选。
+- 管理员写操作会追加到状态根目录的 `dashboard-admin-audit.jsonl`，只记录时间（UTC ISO，Dashboard 按浏览器本地时区带 UTC 偏移显示）、角色、动作、字段名、结果、数量和备份/捕获 ID，不记录配置值、正文或密钥；认证后的 Dashboard 会显示最近记录，并可按动作/角色/字段/备份 ID 实时筛选。
 
 ## 请求改写
 
@@ -109,6 +109,18 @@ Route 可配置 `transforms`，在请求层改写模型可见的 `system` / `too
 - 只读 Dashboard 只展示条件、计数、长度、remove 工具名等脱敏摘要，不展示 system/替换/note 正文；管理员会话才可读取完整 transforms。
 - `/health.stats` 新增 transformRequests/Applied/ConditionSkipped/SystemChanges/ToolsRemoved/ToolNotes，仅计数，不记录正文。
 
+## 真实请求捕获（0.32.0，仅 admin、仅内存）
+
+用于本机调试时查看 Claude Code 经 Relay 实际发出的请求，尤其是 `rewrite` / `transforms` 之后模型真正看到的内容。默认关闭，不能通过 `relay.json` 开启；只有 Dashboard 的 admin 会话可在“真实请求捕获”区显式开启。`operator` 与 `viewer` 没有 `readCapture` / `writeCapture` 权限。
+
+- 数据只保存在当前 Relay 进程内存，不写入磁盘、Relay 日志、`/health` 或只读 Dashboard 快照；关闭、TTL 到期或 Relay 重启立即清空。
+- 列表元数据包含时间、route、method、path、model、状态码、耗时、字节数、是否截断与是否改写；正文不会出现在只读快照或列表里，管理员点击“查看”时才按条返回并记录 `capture.read` 审计。
+- 认证类请求头（`authorization`、`proxy-authorization`、`x-api-key`、`cookie`、名称含 token/secret/password 等）一律替换为 `[REDACTED]`；查询串中名称含 token/key/secret/auth/signature 等参数的值替换为 `REDACTED`。请求正文原样保存，不自动脱敏，可能包含用户对话、代码或正文里手写的密钥。
+- 普通 route 捕获原始请求体；经过 `rewrite` / `transforms` / `earlyRetry` 的 route 分别记录“Claude Code 发出的正文”和“发往上游的正文”（含 `--append-system-text` 或 transforms 处理结果）。`earlyRetry` 只记录首次上游尝试的基准 body，不记录重试追加的纠正指令正文。不捕获上游响应正文。
+- 只捕获文本/JSON 类正文；压缩或二进制请求会保留元数据并标注未捕获正文的原因。GET/HEAD 无正文。
+- 默认：TTL 600 秒、最多 20 条、单条正文上限 512 KiB；可配置 TTL 60..3600 秒、条数 1..50、正文 4096..1048576 字节。内存预算硬上限 64 MiB（按 `条数 × 单条上限 × 2` 估算），超出组合会被拒绝；超过单条上限的正文截断并标注。超量按最旧条目淘汰。
+- 管理员 API：`POST /__cc_purge/api/capture`，`action` 为 `enable` / `disable` / `clear` / `read` / `delete`；`enable` 可带 `ttlSeconds`、`maxEntries`、`maxBodyBytes`。所有调用要求管理员会话、同源自定义头与 loopback Host，且仅 admin 角色通过权限检查。
+
 ## SSE opt-in 早停重试（0.18.0）
 
 仅对显式启用 `earlyRetry` 的 Anthropic route 生效；默认透明转发的 route 行为不变。
@@ -152,6 +164,7 @@ node cc\bin\cc-purge.mjs relay init --force `
 | `relay doctor [--json]` | 0.8.0 支持：配置、health、PID、日志、shadow stats、loopback upstream、Startup 包装版本自检；包装过期会提示用当前版本重新 `autostart on` |
 | SSE opt-in 早停重试 `--early-retry` / `earlyRetry` | 0.18.0 支持：仅 Anthropic、无压缩 SSE，在可见 text/tool 前的 thinking 拒答可中止并有限重发；默认关闭，默认 route 仍透明 |
 | Relay 请求变换 `--transforms-file` / `transforms` | 0.31.0 支持：Anthropic system prepend/append/replaceSections、tools remove/descriptionNotes、when.models/paths 条件；CLI 文件导入、Dashboard 管理员编辑、脱敏摘要、health 计数；opt-in |
+| 调试用真实请求捕获（仅内存） | 0.32.0 支持：仅 admin 显式开启；认证头/敏感查询参数脱敏，原文与上游改写后正文对照，条数/大小/TTL 限制，关闭/到期/重启清空；不落盘、不进日志/health/只读快照 |
 | 修改已释放的 text/tool、重试非 SSE/非 200/网络错误、流中任意位置截断 | 未实现；命中可见输出或达到上限后保持透明 |
 | 修改 messages/tools、多 vendor 格式转换 | 未实现 |
 | 后台 `start/stop/restart/status/logs`（独立 Node 子进程、PID 文件、健康检查、5MiB 日志轮转） | 0.6.0 已支持 |
@@ -166,5 +179,5 @@ node cc\bin\cc-purge.mjs relay init --force `
 - 只有设置 `CC_PURGE_RELAY_LOG=1` 才写一行无敏感信息的访问日志（method、route 名、status、耗时），永不记录 header/body/token。
 - 默认不做自动重试。只有路线显式启用 `earlyRetry` 才做前述有界重试；默认最多多 1 次上游请求，可能增加计费，且不作用于可见输出之后。
 - 影子观测永远旁路，只统计长度/布尔/规则编号，内存样本只用于判定并在流结束清空；不会把 reasoning/text/tool 参数写入日志或 health。`--shadow` 仅 Anthropic SSE 且未压缩时生效。
-- Dashboard 复用 relay 的 loopback 监听；只读快照不把 token、system 追加正文、toolNotes 文本、prompt 正文、会话 ID 或原始对话写进响应。写操作必须通过管理员密钥登录、HttpOnly SameSite=Strict 会话、同源自定义头和 Host/Origin 校验；CORS 不开放。Mod 心跳 `mod-status.json` 也只含版本/布尔/计数/规则数量。
+- Dashboard 复用 relay 的 loopback 监听；只读快照不把 token、system 追加正文、toolNotes 文本、prompt 正文、会话 ID 或原始对话写进响应。写操作必须通过管理员密钥登录、HttpOnly SameSite=Strict 会话、同源自定义头和 Host/Origin 校验；CORS 不开放。Mod 心跳 `mod-status.json` 也只含版本/布尔/计数/规则数量。真实请求捕获只对 admin 开放、默认关闭、仅存内存；认证头自动脱敏，但请求正文不脱敏，调试结束后应立即“关闭并清空”或等待过期。
 - 后台模式自动写 `CC_PURGE_RELAY_LOG=1` 的无敏感访问摘要到 `<relay.json>.log`；`relay logs --tail N` 查看，严禁日志出现 header/body/token。`autostart` 只在当前用户 Startup 文件夹创建 `CC-Purge Relay.vbs` 和状态目录内的 `relay-service.cmd`，不修改 CCSwitch、Claude 或系统全局代理；登录时若 relay 已运行，新的实例会因端口占用退出，不影响已运行实例。

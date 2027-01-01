@@ -16,7 +16,7 @@ import {
   DASHBOARD_AUTH_PATH, DASHBOARD_BACKUP_DELETE_PATH, DASHBOARD_BACKUP_DOWNLOAD_PATH, DASHBOARD_BACKUP_PATH, DASHBOARD_BACKUP_POLICY_PATH,
   DASHBOARD_BACKUP_PRUNE_PATH, DASHBOARD_CONFIG_PATH, DASHBOARD_DATA_PATH, DASHBOARD_DOCTOR_PATH, DASHBOARD_LOGOUT_PATH,
   DASHBOARD_PATH, DASHBOARD_RELAY_PATH, DASHBOARD_RESTORE_PATH, DASHBOARD_RESTART_PATH, DASHBOARD_SKILLS_DELETE_PATH,
-  DASHBOARD_SKILLS_READ_PATH, DASHBOARD_SKILLS_SAVE_PATH, buildDashboardSnapshot, isLoopbackDashboardHost,
+  DASHBOARD_SKILLS_READ_PATH, DASHBOARD_SKILLS_SAVE_PATH, DASHBOARD_CAPTURE_PATH, buildDashboardSnapshot, isLoopbackDashboardHost,
   sendDashboardHtml, sendDashboardJson
 } from "./dashboard.mjs";
 import { createDashboardAuth } from "./dashboard-auth.mjs";
@@ -24,6 +24,7 @@ import { appendDashboardAudit, applyDashboardConfigUpdates, createDashboardBacku
 import { relayDoctor } from "./relay-doctor.mjs";
 import { deleteUserSkill, listUserSkills, readUserSkill, resolveUserSkillsDir, saveUserSkill } from "./user-skills.mjs";
 import { applyRequestTransforms, normalizeRequestTransforms } from "./request-transforms.mjs";
+import { createRequestCapture } from "./request-capture.mjs";
 
 export class RelayConfigError extends Error {
   constructor(message) { super(message); this.name = "RelayConfigError"; }
@@ -36,7 +37,7 @@ const DASHBOARD_API_PATHS = new Set([
   DASHBOARD_AUTH_PATH, DASHBOARD_LOGOUT_PATH, DASHBOARD_CONFIG_PATH, DASHBOARD_BACKUP_PATH, DASHBOARD_BACKUP_DELETE_PATH,
   DASHBOARD_BACKUP_DOWNLOAD_PATH, DASHBOARD_BACKUP_POLICY_PATH, DASHBOARD_BACKUP_PRUNE_PATH, DASHBOARD_RESTORE_PATH,
   DASHBOARD_RELAY_PATH, DASHBOARD_DOCTOR_PATH, DASHBOARD_RESTART_PATH, DASHBOARD_SKILLS_READ_PATH,
-  DASHBOARD_SKILLS_SAVE_PATH, DASHBOARD_SKILLS_DELETE_PATH
+  DASHBOARD_SKILLS_SAVE_PATH, DASHBOARD_SKILLS_DELETE_PATH, DASHBOARD_CAPTURE_PATH
 ]);
 const RELAY_CLI_BIN = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "bin", "cc-purge.mjs");
 
@@ -360,6 +361,7 @@ export function createRelayServer(rawConfig, { logger = () => {}, stateRoot = nu
   let restartScheduled = false;
   const userSkillsDir = skillsDir || (stateRoot ? resolveUserSkillsDir({ stateRoot, env: process.env }) : null);
   const auth = createDashboardAuth({ stateRoot });
+  const capture = createRequestCapture();
   const stats = { observedStreams: 0, completedStreams: 0, reasoningRefusalMatches: 0, textRefusalMatches: 0, toolUseStreams: 0, lastShadow: null, earlyRetryRequests: 0, earlyRetryAttempts: 0, earlyRetryAborted: 0, earlyRetryExhausted: 0, earlyRetryBufferOverflows: 0, transformRequests: 0, transformApplied: 0, transformConditionSkipped: 0, transformSystemChanges: 0, transformToolsRemoved: 0, transformToolNotes: 0 };
   const server = http.createServer(async (req, res) => {
     const started = Date.now();
@@ -392,9 +394,10 @@ export function createRelayServer(rawConfig, { logger = () => {}, stateRoot = nu
             const view = dashboardAdminConfig(stateRoot);
             const userSkills = userSkillsDir ? listUserSkills(userSkillsDir) : { ok: false, count: 0, items: [] };
             const routeTransforms = Object.fromEntries(Object.entries(config.routes).map(([name, route]) => [name, route.transforms ?? null]));
+            const captureView = session.permissions.includes("readCapture") ? capture.status() : undefined;
             admin = view.ok
-              ? { config: view.config, mtimeMs: view.mtimeMs, backups: dashboardBackups(stateRoot), backupPolicy: dashboardBackupPolicy(stateRoot), audit: recentDashboardAudit(stateRoot), userSkills, routeTransforms }
-              : { error: view.error, mtimeMs: null, backups: dashboardBackups(stateRoot), backupPolicy: dashboardBackupPolicy(stateRoot), audit: recentDashboardAudit(stateRoot), userSkills, routeTransforms };
+              ? { config: view.config, mtimeMs: view.mtimeMs, backups: dashboardBackups(stateRoot), backupPolicy: dashboardBackupPolicy(stateRoot), audit: recentDashboardAudit(stateRoot), userSkills, routeTransforms, ...(captureView ? { capture: captureView } : {}) }
+              : { error: view.error, mtimeMs: null, backups: dashboardBackups(stateRoot), backupPolicy: dashboardBackupPolicy(stateRoot), audit: recentDashboardAudit(stateRoot), userSkills, routeTransforms, ...(captureView ? { capture: captureView } : {}) };
           }
           sendDashboardJson(res, buildDashboardSnapshot({
             config, stats, stateRoot, serverStartedAt,
@@ -676,6 +679,60 @@ export function createRelayServer(rawConfig, { logger = () => {}, stateRoot = nu
           }, 250);
           return;
         }
+        if (incoming.pathname === DASHBOARD_CAPTURE_PATH) {
+          const action = typeof body.action === "string" ? body.action : "";
+          if (!["enable", "disable", "clear", "read", "delete"].includes(action)) {
+            jsonError(res, 400, "capture_error", "action must be enable, disable, clear, read or delete");
+            return;
+          }
+          if (!allow(session, action === "read" ? "readCapture" : "writeCapture")) return;
+          try {
+            if (action === "enable") {
+              const state = capture.enable({ ttlSeconds: body.ttlSeconds, maxEntries: body.maxEntries, maxBodyBytes: body.maxBodyBytes });
+              appendDashboardAudit(stateRoot, { action: "capture.enable", role: session.role });
+              sendAdminJson(200, { ok: true, capture: state });
+              return;
+            }
+            if (action === "disable") {
+              const state = capture.disable();
+              appendDashboardAudit(stateRoot, { action: "capture.disable", role: session.role });
+              sendAdminJson(200, { ok: true, capture: state });
+              return;
+            }
+            if (action === "clear") {
+              const state = capture.clear();
+              appendDashboardAudit(stateRoot, { action: "capture.clear", role: session.role });
+              sendAdminJson(200, { ok: true, capture: state });
+              return;
+            }
+            const id = typeof body.id === "string" ? body.id : "";
+            if (!/^cap-[a-z0-9-]{1,80}$/.test(id)) {
+              jsonError(res, 400, "capture_error", "invalid capture id");
+              return;
+            }
+            if (action === "read") {
+              const record = capture.get(id);
+              if (!record) {
+                jsonError(res, 404, "capture_error", "capture not found or expired");
+                return;
+              }
+              appendDashboardAudit(stateRoot, { action: "capture.read", role: session.role, capture: id });
+              sendAdminJson(200, { ok: true, record });
+              return;
+            }
+            const removed = capture.remove(id);
+            if (!removed) {
+              jsonError(res, 404, "capture_error", "capture not found or expired");
+              return;
+            }
+            appendDashboardAudit(stateRoot, { action: "capture.delete", role: session.role, capture: id });
+            sendAdminJson(200, { ok: true, removed: id, capture: capture.status() });
+            return;
+          } catch (error) {
+            jsonError(res, 400, "capture_error", String(error?.message || error));
+            return;
+          }
+        }
         jsonError(res, 404, "not_found_error", "unknown dashboard administration endpoint");
         return;
       }
@@ -694,11 +751,14 @@ export function createRelayServer(rawConfig, { logger = () => {}, stateRoot = nu
       const headers = outgoingHeaders(req);
       let body = null;
       let parsedRequest = null;
-      if (route.rewrite || route.earlyRetry || route.transforms) {
+      let rawInbound = null;
+      const jsonPipeline = Boolean(route.rewrite || route.earlyRetry || route.transforms);
+      if (jsonPipeline) {
         if (req.method !== "POST") { jsonError(res, 405, "invalid_request_error", "cc-purge relay rewrite/earlyRetry/transforms supports POST only"); return; }
         const encoding = String(req.headers["content-encoding"] || "identity").toLowerCase();
         if (encoding !== "identity") { jsonError(res, 415, "invalid_request_error", "cc-purge relay cannot rewrite, retry or transform an encoded request body"); return; }
         const raw = await readBody(req, 32 * 1024 * 1024);
+        rawInbound = raw;
         let parsed;
         try { parsed = JSON.parse(raw.toString("utf8")); }
         catch { jsonError(res, 400, "invalid_request_error", "cc-purge relay received invalid JSON"); return; }
@@ -729,6 +789,27 @@ export function createRelayServer(rawConfig, { logger = () => {}, stateRoot = nu
         body = Buffer.from(JSON.stringify(parsedRequest), "utf8");
         headers["content-length"] = String(body.length);
         delete headers["transfer-encoding"];
+      }
+      const beginCapture = (captureBody, bodyOmittedReason, model) => {
+        const captureId = capture.start({
+          route: routeName,
+          method: req.method,
+          path: `${suffix}${incoming.search || ""}`,
+          headers,
+          model,
+          captureBody,
+          bodyOmittedReason
+        });
+        if (!captureId) return null;
+        res.once("finish", () => capture.finish(captureId, { status: res.statusCode }));
+        res.once("close", () => {
+          if (!res.writableEnded) capture.finish(captureId, { status: res.headersSent ? res.statusCode : 0, aborted: true });
+        });
+        return captureId;
+      };
+      if (jsonPipeline) {
+        const captureId = beginCapture(true, "", typeof parsedRequest?.model === "string" ? parsedRequest.model : "");
+        if (captureId) capture.setBodies(captureId, { inbound: rawInbound, upstream: body });
       }
       const transport = target.protocol === "https:" ? https : http;
       if (route.earlyRetry) {
@@ -780,6 +861,16 @@ export function createRelayServer(rawConfig, { logger = () => {}, stateRoot = nu
       });
       res.on("close", () => { if (!res.writableEnded && upstreamReq) upstreamReq.destroy(); });
       req.on("aborted", () => { if (upstreamReq) upstreamReq.destroy(); });
+      if (!jsonPipeline) {
+        const encoding = String(req.headers["content-encoding"] || "identity").toLowerCase();
+        const contentType = String(req.headers["content-type"] || "").toLowerCase();
+        const hasBodyMethod = !["GET", "HEAD"].includes(String(req.method || "").toUpperCase());
+        const supportedType = !contentType || /(json|text\/|x-www-form-urlencoded|xml|javascript)/.test(contentType);
+        const captureBody = encoding === "identity" && hasBodyMethod && supportedType;
+        const bodyOmittedReason = !hasBodyMethod ? "" : encoding !== "identity" ? `content-encoding: ${encoding}` : !supportedType ? `content-type: ${contentType}` : "";
+        const captureId = beginCapture(captureBody, bodyOmittedReason, "");
+        if (captureId) req.on("data", (chunk) => capture.appendInbound(captureId, chunk));
+      }
       if (body) upstreamReq.end(body); else req.pipe(upstreamReq);
     } catch (error) {
       if (upstreamReq) upstreamReq.destroy();
@@ -789,6 +880,7 @@ export function createRelayServer(rawConfig, { logger = () => {}, stateRoot = nu
   });
   server.requestTimeout = 0;
   server.relayStats = stats;
+  server.on("close", () => capture.disable());
   // Validate and atomically swap routes/settings for future requests. Listen
   // address/port cannot change without a real process restart.
   server.relayUpdateConfig = (rawNext) => {

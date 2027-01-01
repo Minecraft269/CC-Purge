@@ -13,6 +13,7 @@ import { createBackup, restoreBackup, listBackups } from "../src/backup.mjs";
 import { importFromDsh } from "../src/importer.mjs";
 import { wildcardMatch, sessionAllowed } from "../src/filters.mjs";
 import { normalizeRequestTransforms, applyRequestTransforms, summarizeRequestTransforms } from "../src/request-transforms.mjs";
+import { createRequestCapture, normalizeCaptureOptions, redactCaptureHeaders, sanitizeCapturePath } from "../src/request-capture.mjs";
 import { evaluateSamples } from "../src/evaluation.mjs";
 
 function withRoot(fn) {
@@ -267,6 +268,95 @@ test("request transforms apply only under matching conditions and keep summaries
   assert.throws(() => normalizeRequestTransforms({ unknown: true }), /unknown key/);
   assert.throws(() => normalizeRequestTransforms({ system: { replaceSections: [{ pattern: "[", with: "x" }] } }), /invalid regex/);
   assert.throws(() => normalizeRequestTransforms({ system: { append: "x" } }, { format: "openai" }), /requires format anthropic/);
+});
+
+test("request capture is opt-in, bounded, redacted, metadata-only by default and expires in memory", () => {
+  let clock = Date.UTC(2026, 0, 1, 0, 0, 0);
+  const capture = createRequestCapture({ now: () => clock });
+  assert.equal(capture.status().enabled, false);
+  assert.equal(capture.start({ route: "demo", method: "POST", path: "/v1/messages", headers: {}, model: "" }), null);
+  assert.throws(() => normalizeCaptureOptions({ ttlSeconds: 59 }), /ttlSeconds/);
+  assert.throws(() => normalizeCaptureOptions({ maxEntries: 0 }), /maxEntries/);
+  assert.throws(() => normalizeCaptureOptions({ maxBodyBytes: 2048 }), /maxBodyBytes/);
+  assert.throws(() => normalizeCaptureOptions({ maxEntries: 50, maxBodyBytes: 1048576 }), /memory budget/);
+  const started = capture.enable({ ttlSeconds: 60, maxEntries: 2, maxBodyBytes: 4096 });
+  assert.equal(started.enabled, true);
+  assert.equal(started.remainingMs, 60000);
+  const sentinel = "BODY_SENTINEL_7f3a";
+  const body = Buffer.from(JSON.stringify({ model: "claude-test", data: sentinel + "x".repeat(5000) }));
+  const first = capture.start({
+    route: "demo",
+    method: "POST",
+    path: "/v1/messages?token=SECRET_QUERY&beta=true",
+    headers: { authorization: "Bearer SECRET_TOKEN", "x-api-key": "SECRET_KEY", cookie: "sid=SECRET_SID", "content-type": "application/json" },
+    model: "claude-test"
+  });
+  assert.ok(first);
+  capture.appendInbound(first, body.subarray(0, 100));
+  capture.appendInbound(first, body.subarray(100));
+  capture.finish(first, { status: 200 });
+  const record = capture.get(first);
+  assert.equal(record.status, 200);
+  assert.equal(record.path, "/v1/messages?token=REDACTED&beta=true");
+  assert.equal(record.headers.authorization, "[REDACTED]");
+  assert.equal(record.headers["x-api-key"], "[REDACTED]");
+  assert.equal(record.headers.cookie, "[REDACTED]");
+  assert.equal(record.headers["content-type"], "application/json");
+  assert.equal(record.inbound.bytes, body.length);
+  assert.equal(record.inbound.truncated, true);
+  assert.ok(record.inbound.body.startsWith('{"model":"claude-test"'));
+  assert.equal(record.upstream, null);
+  const status = capture.status();
+  assert.equal(status.count, 1);
+  assert.ok(!JSON.stringify(status).includes(sentinel));
+  assert.ok(!("body" in status.entries[0]));
+  assert.ok(!("headers" in status.entries[0]));
+  assert.deepEqual(redactCaptureHeaders({ Authorization: "Bearer secret", "X-Custom-Safe": "visible" }), { authorization: "[REDACTED]", "x-custom-safe": "visible" });
+  assert.equal(sanitizeCapturePath("/v1/messages?api_key=secret&beta=true"), "/v1/messages?api_key=REDACTED&beta=true");
+  const second = capture.start({ route: "demo", method: "POST", path: "/v1/messages", headers: {}, captureBody: false, bodyOmittedReason: "content-encoding: gzip" });
+  capture.appendInbound(second, Buffer.from("compressed-bytes"));
+  capture.finish(second, { status: 200 });
+  const skipped = capture.get(second);
+  assert.equal(skipped.inbound.body, null);
+  assert.equal(skipped.inbound.omittedReason, "content-encoding: gzip");
+  assert.equal(skipped.inbound.bytes, 16);
+  const third = capture.start({ route: "demo", method: "POST", path: "/v1/messages", headers: {} });
+  assert.equal(capture.status().count, 2);
+  assert.equal(capture.get(first), null);
+  assert.ok(capture.get(second));
+  assert.ok(capture.get(third));
+  clock += 60001;
+  assert.equal(capture.status().enabled, false);
+  assert.equal(capture.get(third), null);
+  capture.enable({ ttlSeconds: 60 });
+  const fourth = capture.start({ route: "demo", method: "GET", path: "/health", headers: {} });
+  capture.finish(fourth, { status: 200 });
+  assert.ok(capture.get(fourth));
+  capture.disable();
+  assert.equal(capture.get(fourth), null);
+  assert.equal(capture.status().enabled, false);
+});
+
+test("request capture records Relay-rewritten upstream bodies separately from inbound bodies", () => {
+  let clock = Date.UTC(2026, 0, 1, 0, 0, 0);
+  const capture = createRequestCapture({ now: () => clock });
+  capture.enable({ ttlSeconds: 60, maxEntries: 2, maxBodyBytes: 4096 });
+  const inbound = Buffer.from('{"system":"old prompt"}');
+  const upstream = Buffer.from('{"system":"new prompt"}');
+  const id = capture.start({ route: "demo", method: "POST", path: "/v1/messages", headers: { "content-type": "application/json" } });
+  assert.ok(id);
+  capture.setBodies(id, { inbound, upstream });
+  capture.finish(id, { status: 200 });
+  const record = capture.get(id);
+  assert.equal(record.inbound.body, inbound.toString("utf8"));
+  assert.equal(record.upstream.body, upstream.toString("utf8"));
+  assert.equal(record.upstream.changed, true);
+  assert.equal(record.upstream.bytes, upstream.length);
+  assert.equal(record.model, "");
+  const same = capture.start({ route: "demo", method: "POST", path: "/v1/messages", headers: {} });
+  capture.setBodies(same, { inbound, upstream: Buffer.from(inbound) });
+  capture.finish(same, { status: 200 });
+  assert.equal(capture.get(same).upstream.changed, false);
 });
 
 test("backup, checksum restore and pre-restore safety snapshot", withRoot((root) => {
