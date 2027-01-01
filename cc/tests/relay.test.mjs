@@ -6,6 +6,7 @@ import path from "node:path";
 import { makeTempRoot, cleanupTempRoot, runCli } from "./helpers.mjs";
 import { createRelayServer, normalizeRelayConfig, loadRelayConfig, defaultRelayConfigPath } from "../src/relay.mjs";
 import { createSseShadow } from "../src/sse-shadow.mjs";
+import { rotateAdminToken } from "../src/dashboard-auth.mjs";
 
 function listen(server) {
   return new Promise((resolve, reject) => { server.once("error", reject); server.listen(0, "127.0.0.1", () => resolve(server.address().port)); });
@@ -417,9 +418,27 @@ test("dashboard administrator auth protects validated config, backup and relay w
     assert.equal(relayOnDisk.routes.demo.earlyRetry.maxRetries, 1);
     const afterRelay = JSON.parse((await request({ port, method: "GET", path: "/__cc_purge/dashboard.json", headers: { cookie } })).text);
     assert.equal(afterRelay.relay.config.routes[0].earlyRetry.maxRetries, 1);
-    const logout = await post("/__cc_purge/api/logout", {}, { cookie });
+    const actions = afterRelay.admin.audit.map((entry) => entry.action);
+    assert.ok(actions.includes("auth.login"));
+    assert.ok(actions.includes("config.save"));
+    assert.ok(actions.includes("backup.create"));
+    assert.ok(actions.includes("backup.restore"));
+    assert.ok(actions.includes("relay.update"));
+    assert.ok(afterRelay.admin.audit.some((entry) => entry.action === "config.save" && Array.isArray(entry.fields) && entry.fields.includes("mod.hideTools")));
+    const newToken = rotateAdminToken(stateRoot);
+    assert.notEqual(newToken, token);
+    const revoked = JSON.parse((await request({ port, method: "GET", path: "/__cc_purge/dashboard.json", headers: { cookie } })).text);
+    assert.equal(revoked.auth.authenticated, false);
+    assert.equal((await post("/__cc_purge/api/config", { updates: {}, expectedMtimeMs: null }, { cookie })).status, 401);
+    const relogin = await post("/__cc_purge/api/auth", { token: newToken });
+    assert.equal(relogin.status, 200, relogin.text);
+    const rawReloginCookie = relogin.headers["set-cookie"];
+    const reloginCookie = (Array.isArray(rawReloginCookie) ? rawReloginCookie[0] : String(rawReloginCookie || "")).split(";")[0];
+    const afterRotate = JSON.parse((await request({ port, method: "GET", path: "/__cc_purge/dashboard.json", headers: { cookie: reloginCookie } })).text);
+    assert.equal(afterRotate.auth.authenticated, true);
+    const logout = await post("/__cc_purge/api/logout", {}, { cookie: reloginCookie });
     assert.equal(logout.status, 200, logout.text);
-    const afterLogout = JSON.parse((await request({ port, method: "GET", path: "/__cc_purge/dashboard.json", headers: { cookie } })).text);
+    const afterLogout = JSON.parse((await request({ port, method: "GET", path: "/__cc_purge/dashboard.json", headers: { cookie: reloginCookie } })).text);
     assert.equal(afterLogout.auth.authenticated, false);
   } finally { await close(relay); cleanupTempRoot(root); }
 });
@@ -485,6 +504,12 @@ test("relay CLI manages a detached background process and redacted logs", async 
     const tokenData = JSON.parse(tokenReport.stdout);
     assert.match(tokenData.adminToken, /^[A-Za-z0-9_-]{32,}$/);
     assert.equal(fs.existsSync(path.join(root, "dashboard-admin.key")), true);
+    const rotateReport = runCli(["relay", "dashboard", "--rotate-token", "--json"], { home: root });
+    assert.equal(rotateReport.status, 0, rotateReport.stderr);
+    const rotated = JSON.parse(rotateReport.stdout);
+    assert.equal(rotated.tokenRotated, true);
+    assert.notEqual(rotated.adminToken, tokenData.adminToken);
+    assert.equal(fs.readFileSync(path.join(root, "dashboard-admin.key"), "utf8").trim(), rotated.adminToken);
     const upToDate = runCli(["relay", "restart", "--if-updated", "--json"], { home: root });
     assert.equal(upToDate.status, 0, upToDate.stderr);
     assert.equal(JSON.parse(upToDate.stdout).restarted, false);

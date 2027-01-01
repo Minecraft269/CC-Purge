@@ -4,7 +4,7 @@
 
 源码目录：CC-Purge 仓库工作副本（下文命令均从仓库根目录执行）
 
-插件版本：`cc-purge@0.22.0`
+插件版本：`cc-purge@0.23.0`
 
 运行时：Node `24.22.1`，Claude Code `2.1.358`（Windows）
 
@@ -162,3 +162,4 @@ node cc\scripts\upstream-sync.mjs --fetch --json
 - 0.20.0 可选的 `tool.offer` / `tool.describe` 规则：默认 `mod.hideTools=[]`、`mod.toolNotes={}`。`tool.offer` 对匹配工具返回 `isOffered:false`（只把 true 改为 false，绝不授予工具）；`tool.describe` 在原名/原 description 后追加匹配 note，保留 `isDeferred` 且不设置 `breakPromptCache`。配置规范化覆盖去重/忽略非字符串/限制条目与文本长度。真实隔离 Claude smoke **45/45** 增加端到端断言：新会话设置 `hideTools=["Bash"]` 后出站 `tools` 不再包含 Bash；设置 `toolNotes={"*": sentinel}` 后工具 description 含该 sentinel，且模型回合正常。全量 **43/43**、官方 Pane 测试 **2/2** 继续通过；未在真机启用这些规则。
 - 0.21.0 只读浏览器 Dashboard：relay 新增 `/__cc_purge/dashboard`（现代卡片式 HTML，深/浅色适配）与 `/__cc_purge/dashboard.json`（脱敏快照）；仅 GET、loopback Host 校验、CSP 禁止外部资源、`cache-control:no-store`。CLI 新增 `relay dashboard [--open]`，需 relay 正在运行。插件展示配置开关、注入层、filter 数量、规则名/note 长度、customPromptLayers 名称、native readiness 和 Mod 心跳；不返回 system 追加正文、toolNotes 文本、会话 ID、prompt 文件正文、token、reasoning/回复/tool 参数。Mod 新增计数型 `mod-status.json` 原子心跳（只含版本/布尔/计数/规则数量）。Relay 集成测试断言 HTML/JS 语法、Host 403、POST 405、敏感 sentinel 全不泄露、配置/状态/ready/heartbeat 字段正确；CLI 测试 `relay dashboard --json`。全量 **44/44**、官方 Pane 测试 **2/2**、真实隔离 smoke **46/46**（新增心跳文件存在、版本匹配且不含原始回复断言）。
 - 0.22.0 Dashboard 管理员安全写入与阶段二/三界面：新增 `dashboard-admin.key`（32字节随机、0600尝试）、`relay dashboard --show-token`、8 小时 HttpOnly+SameSite=Strict 会话 Cookie、`X-CC-Purge-Admin: 1` 自定义头、loopback Host/Origin 校验。写接口包括插件配置更新（白名单+mtime 冲突检测+自动备份+现有 schema 校验）、备份创建/恢复、Relay route 的 shadow/earlyRetry 开关（写 relay.json 并即时热重载）。解锁后页面显示 23 个结构化配置字段、route 开关、备份列表与恢复；只读快照不泄露管理员配置，认证后才返回可编辑配置和备份元数据。Relay 集成测试覆盖未解锁 401、无同源头 403、错误密钥 401、跨源 403、配置保存/校验/冲突、备份恢复、relay 开关与登出；CLI 测试 `--show-token`。Headless Edge CDP 真实浏览器自动化验证：只读→输入临时密钥解锁→23 字段/2 route 开关可见→修改并保存配置成功→自动备份出现且配置文件持久化。全量 **45/45**、官方 Pane 测试 **2/2**、真实隔离 smoke **46/46**。
+- 0.23.0 稳定启动器 + 凭据轮换 + 管理员审计：`cc-purge launcher install` 创建固定路径启动器（`cc-purge-runner.mjs`、`plugin-locator.mjs`、`.cmd/.ps1/sh`），读取 `~/.claude/plugins/installed_plugins.json` 当前 `cc-purge@*` 安装路径，缺失时回退按 semver 扫描插件 cache；若已有用户 PATH 目录可写（Windows `%LOCALAPPDATA%\Microsoft\WindowsApps`），安装 `cc-purge.cmd`，不改 PATH/注册表。升级测试模拟 metadata 从 0.22.0 改为 0.23.0，同一 runner 自动切换到新版本。`relay dashboard --rotate-token` 轮换密钥并使现有会话立即失效（会话绑定 token 指纹），`--show-token` 输出密钥；管理员写操作追加 `dashboard-admin-audit.jsonl`（仅动作/字段名/结果/备份ID），认证快照和 Dashboard 显示审计。测试覆盖跨版本 runner、PATH shim、`launcher status/remove`、密钥轮换旧 Cookie 拒绝与新密钥登录、审计动作。全量 **46/46**、Relay **13/13**、官方 Pane **2/2**、真实 smoke **46/46**。

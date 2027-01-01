@@ -2,7 +2,7 @@
 // state file; browsers receive only a random HttpOnly SameSite=Strict session.
 import fs from "node:fs";
 import path from "node:path";
-import { randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 
 export const ADMIN_COOKIE = "cc_purge_admin";
 export const ADMIN_TOKEN_FILE = "dashboard-admin.key";
@@ -20,21 +20,33 @@ export function readAdminToken(stateRoot) {
   } catch { return ""; }
 }
 
-export function ensureAdminToken(stateRoot) {
-  if (!stateRoot) return "";
-  const existing = readAdminToken(stateRoot);
-  if (existing) return existing;
-  const token = randomBytes(32).toString("base64url");
+function writeAdminToken(stateRoot, token) {
   fs.mkdirSync(stateRoot, { recursive: true, mode: 0o700 });
   fs.writeFileSync(adminTokenPath(stateRoot), `${token}\n`, { mode: 0o600 });
   try { fs.chmodSync(adminTokenPath(stateRoot), 0o600); } catch { /* best effort on Windows */ }
   return token;
 }
 
+export function ensureAdminToken(stateRoot) {
+  if (!stateRoot) return "";
+  const existing = readAdminToken(stateRoot);
+  if (existing) return existing;
+  return writeAdminToken(stateRoot, randomBytes(32).toString("base64url"));
+}
+
+export function rotateAdminToken(stateRoot) {
+  if (!stateRoot) throw new Error("state root is required to rotate the administrator key");
+  return writeAdminToken(stateRoot, randomBytes(32).toString("base64url"));
+}
+
 function safeEqual(left, right) {
   const a = Buffer.from(String(left || ""), "utf8");
   const b = Buffer.from(String(right || ""), "utf8");
   return a.length === b.length && a.length > 0 && timingSafeEqual(a, b);
+}
+
+function tokenFingerprint(token) {
+  return createHash("sha256").update(String(token || ""), "utf8").digest("hex").slice(0, 24);
 }
 
 export function parseCookies(header) {
@@ -56,7 +68,7 @@ export function createDashboardAuth({ stateRoot = null, ttlMs = SESSION_TTL_MS, 
   const sessions = new Map();
   const purge = () => {
     const current = now();
-    for (const [id, expiry] of sessions) if (expiry <= current) sessions.delete(id);
+    for (const [id, session] of sessions) if (!session || session.expiry <= current) sessions.delete(id);
   };
   return {
     available: Boolean(stateRoot) && Boolean(readAdminToken(stateRoot)),
@@ -66,14 +78,16 @@ export function createDashboardAuth({ stateRoot = null, ttlMs = SESSION_TTL_MS, 
       if (!expected || !safeEqual(candidate, expected)) return null;
       purge();
       const sid = randomBytes(32).toString("base64url");
-      sessions.set(sid, now() + ttlMs);
+      sessions.set(sid, { expiry: now() + ttlMs, fingerprint: tokenFingerprint(expected) });
       return sid;
     },
     verify(req) {
-      if (!this.available) return false;
+      if (!stateRoot) return false;
       purge();
       const sid = parseCookies(req?.headers?.cookie)?.[ADMIN_COOKIE];
-      return Boolean(sid && sessions.has(sid) && sessions.get(sid) > now());
+      const session = sid ? sessions.get(sid) : null;
+      const expected = readAdminToken(stateRoot);
+      return Boolean(session && expected && session.expiry > now() && session.fingerprint === tokenFingerprint(expected));
     },
     logout(req) {
       const sid = parseCookies(req?.headers?.cookie)?.[ADMIN_COOKIE];

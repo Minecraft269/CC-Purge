@@ -10,6 +10,7 @@ import { runRelayCli } from "../src/relay-cli.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { evaluateSamples } from "../src/evaluation.mjs";
+import { installLauncher, launcherStatus, removeLauncher } from "../src/launcher.mjs";
 
 const HELP = `CC-Purge ${VERSION} — Claude Code 原生插件
 
@@ -27,6 +28,8 @@ const HELP = `CC-Purge ${VERSION} — Claude Code 原生插件
   cc-purge backup [create|list|restore <id>]
                                       创建、列举或校验恢复本插件配置和提示词
   cc-purge relay help                  可选本机 HTTP relay（位于 CCSwitch 上游，不写 settings.json）
+  cc-purge launcher install|status|remove [--no-path] [--force]
+                                      安装不随版本变化的用户级 cc-purge 启动器（不改 PATH 环境变量）
   cc-purge evaluate <samples.json> [--json]
                                       脱敏表面质量评估（按模式输出拒答/薄交付率，不回显原文）
   cc-purge version | help
@@ -119,6 +122,32 @@ async function main() {
   }
   if (command === "relay") {
     return await runRelayCli(filtered, { json });
+  }
+  if (command === "launcher") {
+    const action = filtered.shift() || "status";
+    const noPath = filtered.includes("--no-path");
+    if (noPath) filtered.splice(filtered.indexOf("--no-path"), 1);
+    const force = filtered.includes("--force");
+    if (force) filtered.splice(filtered.indexOf("--force"), 1);
+    if (filtered.length) throw new ConfigError(`未知 launcher 选项：${filtered.join(" ")}`);
+    const homeDir = process.env.USERPROFILE || process.env.HOME;
+    let report;
+    if (action === "install") report = installLauncher({ stateRoot: root, env: process.env, homeDir, force, noPathShim: noPath });
+    else if (action === "status") report = launcherStatus({ stateRoot: root, env: process.env, homeDir });
+    else if (action === "remove") report = removeLauncher({ stateRoot: root, env: process.env, homeDir });
+    else throw new ConfigError("用法：cc-purge launcher install|status|remove [--no-path] [--force]");
+    if (json) printJson(report);
+    else if (action === "install") {
+      process.stdout.write(`已安装稳定启动器：${report.launchers.cmd}\n`);
+      process.stdout.write(`当前解析插件：${report.resolved ? `${report.resolved.version} · ${report.resolved.installPath}` : "未找到已安装插件"}\n`);
+      if (report.pathShim?.installed) process.stdout.write(`已无需改 PATH 的命令入口：${report.pathShim.path}（直接在终端输入 cc-purge）\n`);
+      else process.stdout.write(`PATH 命令入口未安装：${report.pathShim?.reason || "未找到可写 PATH 目录"}。可使用固定路径：${report.launchers.cmd}\n`);
+    } else if (action === "status") {
+      process.stdout.write(`稳定启动器：${report.ok ? "已安装" : "未安装"} · ${report.stableDir}\n`);
+      process.stdout.write(`PATH 命令入口：${report.pathShims.join(", ") || "未安装"}\n`);
+      process.stdout.write(`当前解析插件：${report.resolved ? `${report.resolved.version} · ${report.resolved.installPath}` : "未找到已安装插件"}\n`);
+    } else process.stdout.write(`已移除稳定启动器目录内容：${report.removedStableDir}\nPATH 入口已移除：${report.removedShims.join(", ") || "无"}\n`);
+    return 0;
   }
   if (command === "evaluate") {
     const file = filtered[0];

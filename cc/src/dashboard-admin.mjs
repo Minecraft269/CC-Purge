@@ -34,6 +34,7 @@ export const EDITABLE_CONFIG_KEYS = Object.freeze([
 ]);
 const EDITABLE = new Set(EDITABLE_CONFIG_KEYS);
 const isObject = (value) => Boolean(value) && typeof value === "object" && !Array.isArray(value);
+const AUDIT_FILE = "dashboard-admin-audit.jsonl";
 
 function editableView(config) {
   return {
@@ -104,4 +105,33 @@ export function createDashboardBackup(stateRoot) {
 export function restoreDashboardBackup(stateRoot, id) {
   const result = restoreBackup(stateRoot, id);
   return { restored: result.restored, safety: result.safety, files: result.files };
+}
+
+function auditRecord(entry) {
+  const record = {
+    at: new Date().toISOString(),
+    action: String(entry?.action || "").slice(0, 64),
+    result: String(entry?.result || "ok").slice(0, 32)
+  };
+  if (Array.isArray(entry?.fields)) record.fields = entry.fields.filter((item) => typeof item === "string").slice(0, 64).map((item) => item.slice(0, 120));
+  if (typeof entry?.backup === "string") record.backup = entry.backup.slice(0, 80);
+  if (typeof entry?.safety === "string") record.safety = entry.safety.slice(0, 80);
+  if (Array.isArray(entry?.routes)) record.routes = entry.routes.filter((item) => typeof item === "string").slice(0, 32).map((item) => item.slice(0, 64));
+  return record;
+}
+
+export function appendDashboardAudit(stateRoot, entry) {
+  try {
+    fs.mkdirSync(stateRoot, { recursive: true });
+    fs.appendFileSync(`${stateRoot}/${AUDIT_FILE}`, `${JSON.stringify(auditRecord(entry))}\n`, { mode: 0o600 });
+  } catch { /* audit is best effort */ }
+}
+
+export function recentDashboardAudit(stateRoot, limit = 40) {
+  try {
+    const lines = fs.readFileSync(`${stateRoot}/${AUDIT_FILE}`, "utf8").split(/\r?\n/).filter(Boolean).slice(-Math.max(1, Math.min(100, limit)));
+    return lines.map((line) => {
+      try { return auditRecord(JSON.parse(line)); } catch { return null; }
+    }).filter(Boolean).reverse();
+  } catch { return []; }
 }

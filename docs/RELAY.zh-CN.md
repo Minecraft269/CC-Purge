@@ -59,7 +59,8 @@ node cc\bin\cc-purge.mjs relay dashboard --open
 - 只读配置展示经过脱敏：不返回认证头、system 追加正文（只显示是否启用和字符数）、toolNotes 文本（只显示 pattern 和长度）、prompt 文件正文（只显示哪些层有自定义文件）、会话 ID/filter 值（只显示数量）。relay upstream 只显示配置中无凭据/无 query 的 Base URL。只有已认证管理员才可读取可编辑配置与备份元数据。
 - Mod 会把仅含版本、布尔、计数和规则数量的 `mod-status.json` 写入状态根目录；新 Claude 会话开始后页面才会出现“Mod 实时快照”。文件内容不含 reasoning、回复文本、工具输入、会话 ID 或 token。
 - 无头环境或 relay 未运行时 `relay dashboard` 会明确报错/请先启动 relay；需要桌面会话可直接加 `--open` 启动默认浏览器。
-- 密钥轮换：停止 relay，删除状态根目录的 `dashboard-admin.key` 后重启 relay 会生成新密钥；现有会话在 relay 重启时失效。
+- 密钥轮换：`relay dashboard --rotate-token` 会生成新密钥并打印一次；现有管理员会话绑定旧密钥指纹，立即失效，无需重启 relay。也可停止 relay 后删除 `dashboard-admin.key`，重启会生成新密钥。
+- 管理员写操作会追加到状态根目录的 `dashboard-admin-audit.jsonl`，只记录时间、动作、字段名、结果和备份 ID，不记录配置值或密钥；认证后的 Dashboard 会显示最近记录。
 
 ## 请求改写
 
