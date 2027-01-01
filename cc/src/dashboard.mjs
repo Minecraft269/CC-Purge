@@ -390,6 +390,11 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
         <span class="muted" style="font-size:13px">恢复前会自动再创建一份安全备份。</span>
       </div>
     </details>
+    <details>
+      <summary>管理员操作审计</summary>
+      <div id="auditList"></div>
+      <div class="muted" style="font-size:13px;margin-top:8px">仅记录时间、动作、字段名和结果，不记录配置值、密钥或请求内容。</div>
+    </details>
   </div>
 </section>
 <section class="card">
@@ -662,6 +667,33 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
       list.appendChild(row);
     });
   }
+  function renderAudit(entries) {
+    var list = E("auditList");
+    list.textContent = "";
+    if (!entries || !entries.length) {
+      list.textContent = "暂无管理员操作记录";
+      return;
+    }
+    entries.forEach(function (entry) {
+      var row = document.createElement("div");
+      row.className = "backup-row";
+      var meta = document.createElement("div");
+      meta.className = "backup-meta";
+      var action = document.createElement("strong");
+      action.textContent = String(entry.action || "?") + " · " + String(entry.result || "");
+      var detail = document.createElement("span");
+      var parts = [String(entry.at || "")];
+      if (entry.fields && entry.fields.length) parts.push("字段: " + entry.fields.join(", "));
+      if (entry.routes && entry.routes.length) parts.push("routes: " + entry.routes.join(", "));
+      if (entry.backup) parts.push("备份: " + entry.backup);
+      if (entry.safety) parts.push("安全备份: " + entry.safety);
+      detail.textContent = parts.join(" · ");
+      meta.appendChild(action);
+      meta.appendChild(detail);
+      row.appendChild(meta);
+      list.appendChild(row);
+    });
+  }
   function renderAdmin(admin, auth) {
     var unlocked = Boolean(auth && auth.authenticated);
     E("adminLocked").hidden = unlocked;
@@ -682,6 +714,7 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
     buildConfigForm(admin.config || {});
     renderRelayForm();
     renderBackups(admin.backups || []);
+    renderAudit(admin.audit || []);
     adminLoaded = true;
   }
   function render(d) {

@@ -16,7 +16,7 @@ import {
   sendDashboardHtml, sendDashboardJson
 } from "./dashboard.mjs";
 import { createDashboardAuth } from "./dashboard-auth.mjs";
-import { applyDashboardConfigUpdates, createDashboardBackup, dashboardAdminConfig, dashboardBackups, restoreDashboardBackup } from "./dashboard-admin.mjs";
+import { appendDashboardAudit, applyDashboardConfigUpdates, createDashboardBackup, dashboardAdminConfig, dashboardBackups, recentDashboardAudit, restoreDashboardBackup } from "./dashboard-admin.mjs";
 
 export class RelayConfigError extends Error {
   constructor(message) { super(message); this.name = "RelayConfigError"; }
@@ -367,8 +367,8 @@ export function createRelayServer(rawConfig, { logger = () => {}, stateRoot = nu
           if (authenticated && stateRoot) {
             const view = dashboardAdminConfig(stateRoot);
             admin = view.ok
-              ? { config: view.config, mtimeMs: view.mtimeMs, backups: dashboardBackups(stateRoot) }
-              : { error: view.error, mtimeMs: null, backups: dashboardBackups(stateRoot) };
+              ? { config: view.config, mtimeMs: view.mtimeMs, backups: dashboardBackups(stateRoot), audit: recentDashboardAudit(stateRoot) }
+              : { error: view.error, mtimeMs: null, backups: dashboardBackups(stateRoot), audit: recentDashboardAudit(stateRoot) };
           }
           sendDashboardJson(res, buildDashboardSnapshot({
             config, stats, stateRoot, serverStartedAt,
@@ -408,13 +408,19 @@ export function createRelayServer(rawConfig, { logger = () => {}, stateRoot = nu
           const body = await readSmallJson(req, res);
           if (!body) return;
           const sid = auth.login(body.token);
-          if (!sid) { jsonError(res, 401, "auth_error", "invalid administrator key"); return; }
+          if (!sid) {
+            appendDashboardAudit(stateRoot, { action: "auth.login", result: "denied" });
+            jsonError(res, 401, "auth_error", "invalid administrator key");
+            return;
+          }
+          appendDashboardAudit(stateRoot, { action: "auth.login" });
           sendAdminJson(200, { ok: true }, { "set-cookie": auth.cookieHeader(sid) });
           return;
         }
         if (incoming.pathname === DASHBOARD_LOGOUT_PATH) {
           if (req.method !== "POST") { jsonError(res, 405, "method_not_allowed", "use POST"); return; }
           auth.logout(req);
+          appendDashboardAudit(stateRoot, { action: "auth.logout" });
           sendAdminJson(200, { ok: true }, { "set-cookie": auth.clearCookieHeader() });
           return;
         }
@@ -431,6 +437,7 @@ export function createRelayServer(rawConfig, { logger = () => {}, stateRoot = nu
           }
           try {
             const result = applyDashboardConfigUpdates(stateRoot, body.updates);
+            appendDashboardAudit(stateRoot, { action: "config.save", fields: Object.keys(body.updates && typeof body.updates === "object" ? body.updates : {}), backup: result.backup });
             sendAdminJson(200, { ...result, backups: dashboardBackups(stateRoot) });
           } catch (error) { jsonError(res, 400, "config_error", String(error?.message || error)); }
           return;
@@ -438,6 +445,7 @@ export function createRelayServer(rawConfig, { logger = () => {}, stateRoot = nu
         if (incoming.pathname === DASHBOARD_BACKUP_PATH) {
           try {
             const backup = createDashboardBackup(stateRoot);
+            appendDashboardAudit(stateRoot, { action: "backup.create", backup: backup.id });
             sendAdminJson(200, { ok: true, backup, backups: dashboardBackups(stateRoot) });
           } catch (error) { jsonError(res, 400, "backup_error", String(error?.message || error)); }
           return;
@@ -449,6 +457,7 @@ export function createRelayServer(rawConfig, { logger = () => {}, stateRoot = nu
           }
           try {
             const result = restoreDashboardBackup(stateRoot, body.id);
+            appendDashboardAudit(stateRoot, { action: "backup.restore", backup: result.restored, safety: result.safety });
             sendAdminJson(200, { ...result, backups: dashboardBackups(stateRoot) });
           } catch (error) { jsonError(res, 400, "restore_error", String(error?.message || error)); }
           return;
@@ -487,6 +496,7 @@ export function createRelayServer(rawConfig, { logger = () => {}, stateRoot = nu
             }
             const saved = saveRelayConfig(relayConfigPath, next);
             server.relayUpdateConfig(saved);
+            appendDashboardAudit(stateRoot, { action: "relay.update", routes: Object.keys(body.routes) });
             sendAdminJson(200, { ok: true, routes: Object.keys(saved.routes), hotReload: true, restartRequired: false });
           } catch (error) { jsonError(res, 400, "relay_config_error", String(error?.message || error)); }
           return;

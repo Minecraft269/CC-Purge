@@ -1,6 +1,6 @@
 # CC-Purge
 
-**Purge for Claude Code** — 基于 MIT 许可的 [dsh-purge](https://github.com/kingcharleslzy-ai/dsh-purge) 移植的 Claude Code 原生插件。当前版本 **0.22.0**，不是 DSH 1.8.27 的等价复制，也不修改 Claude Code 安装目录或全局 `~/.claude/settings.json`。
+**Purge for Claude Code** — 基于 MIT 许可的 [dsh-purge](https://github.com/kingcharleslzy-ai/dsh-purge) 移植的 Claude Code 原生插件。当前版本 **0.23.0**，不是 DSH 1.8.27 的等价复制，也不修改 Claude Code 安装目录或全局 `~/.claude/settings.json`。
 
 它把 Purge 中能通过 Claude Code 官方扩展接口实现的部分重新实现为：分层上下文注入、有界拒答续写、项目级配置、探针、诊断、备份/恢复、DSH 设置只读导入，以及 23 个 Claude Skills 格式的红队知识技能。
 
@@ -22,6 +22,7 @@
 | 红队知识 | 上游 23 个技能改写为 `cc-purge-redteam-*` Claude Skills；**不捆绑**工具包、Web 控制台或 SQLite 后端 |
 | 进程内 Mod | `hooks.json` 的 `modules` 加载 `cc/hooks/mod/register.js`：原生系统提示词 `prompt.compose`（opt-in）、`tool.call` 观察与计数、本地 `/mod-status` 命令、交互状态行 |
 | 可选本机 Relay CLI（0.22.0） | `relay init/status/doctor/route/dashboard/serve/start/stop/restart/logs/autostart`：位于 CCSwitch 后的 loopback 转发，支持后台守护、Startup 隐藏自启、无敏感日志、system 追加、`--shadow` SSE 只读统计、doctor 自检、多 route、热重载、`--early-retry` 有界早停重试，以及默认只读、可用本地管理员密钥解锁写入的浏览器 Dashboard；不写 settings.json/CCSwitch DB。详见 [docs/RELAY.zh-CN.md](docs/RELAY.zh-CN.md) |
+| 稳定 `cc-purge` 命令入口（0.23.0） | `cc-purge launcher install` 生成不随版本路径变化的用户级启动器；读取 Claude 已安装插件元数据动态定位当前版本，未修改 PATH/注册表，升级插件后无需重装。如已有用户 PATH 目录可写，会安装 `cc-purge.cmd`/`cc-purge`，否则给出固定路径。见 [docs/LAUNCHER.zh-CN.md](docs/LAUNCHER.zh-CN.md) |
 
 ## 混合 Mod（0.2.0 起）
 
@@ -35,6 +36,7 @@ Claude Code ≥2.1.287 的官方 **Mods** 允许插件在宿主进程内运行 J
 - 0.20.0 起可选工具规则覆盖官方三处：`mod.denyTools` 经 `tool.check` 追加 deny（绝不授予 allow/ask）；`mod.hideTools` 经 `tool.offer` 从模型工具列表隐藏匹配工具并拒绝其调用；`mod.toolNotes`（pattern→文本）经 `tool.describe` 在匹配工具描述末尾追加说明。默认全部为空。offer 只能把 true 改为 false，describe 保留引擎的 `isDeferred` 与缓存策略，不主动 `breakPromptCache`；配置中途变更可能需新会话/新线程或 compaction 才完全生效。规则只收紧可见性或补充说明，不改工具输入输出，也不覆盖托管/企业拒绝。
 - 0.21.0 起 relay 提供本地浏览器控制台：`relay dashboard [--open]` 打开 `http://127.0.0.1:<port>/__cc_purge/dashboard`。现代卡片式页面展示插件/Mod 状态、native/fallback readiness、Relay 计数、脱敏配置和 Mod 计数心跳；默认只读、校验 loopback Host、CSP 禁止外部资源。配置展示不包含 system 追加正文、toolNotes 文本、token、会话 ID 或原始对话内容。
 - 0.22.0 起 Dashboard 支持安全的管理员写入：`relay dashboard --show-token` 读取本地生成的 `dashboard-admin.key`；页面输入密钥后获得 HttpOnly + SameSite=Strict 会话 Cookie，写请求还必须带同源自定义头并通过 loopback Host/Origin 校验。解锁后可结构化编辑插件注入/native/turnShadow/工具规则等字段、切换 Relay route 的 shadow/earlyRetry、创建与恢复备份。每次配置保存前自动备份，mtime 冲突检测防止覆盖外部修改；写入端点不会暴露 token、system 追加正文或工具参数。
+- 0.23.0 起：`cc-purge launcher install` 解决“版本目录变化/不在 PATH”问题；`relay dashboard --rotate-token` 轮换管理员密钥并立即使旧会话失效；管理员写入会记录审计（时间、动作、字段名、结果，不含值/密钥），并显示在 Dashboard。`cc-purge launcher status/remove`、`--no-path`、`--force` 可用。
 - 组织 Guard 可禁止用户 Mod 改系统提示词。0.17.0 起可选 `mod.nativeFallback=true`（须 `nativePrompt=true` 且 `filters.models` 为空）：先用 hooks 注入并写入本会话 marker；仅当 Mod 实际观察到 `prompt.compose` 时刷新 5 分钟 readiness 心跳，后续会话才切到 native。Guard 阻止 hook 时心跳过期，下一会话自动回到 hooks；过期时即使 Mod 恢复也不会重复注入。模型过滤存在时自动回退禁用，仍可手动设 `nativePrompt=false`。Mod 以用户权限运行，只应加载可信代码。
 - Mod 文件位于无 Node/DOM 的沙箱，只用 `$.fs`、`$.store`、`$.command.register`、`$.ui.status` 与静态纯 ESM 数据；默认提示词常量由 `npm run prompts:sync` 从 `cc/prompts/*.md` 生成。
 

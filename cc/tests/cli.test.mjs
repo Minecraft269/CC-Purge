@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
+import { spawnSync } from "node:child_process";
 import { makeTempRoot, cleanupTempRoot, runCli, jsonCli } from "./helpers.mjs";
 import { statePaths } from "../src/paths.mjs";
 import { atomicWrite } from "../src/fs-utils.mjs";
@@ -14,7 +15,7 @@ async function inSandbox(fn) {
 test("version, status and doctor work without touching global settings", () => inSandbox((root) => {
   const version = jsonCli(["version"], { home: root });
   assert.equal(version.status, 0);
-  assert.deepEqual(version.json, { plugin: "cc-purge", version: "0.22.0" });
+  assert.deepEqual(version.json, { plugin: "cc-purge", version: "0.23.0" });
   const status = jsonCli(["status"], { home: root });
   assert.equal(status.status, 0);
   assert.equal(status.json.plugin.id, "cc-purge");
@@ -139,4 +140,51 @@ test("import-dsh preview is read-only and real import preserves DSH source", () 
   assert.deepEqual(fs.readFileSync(promptFile), beforePrompt);
   const second = jsonCli(["import-dsh", "--dsh-home", dshHome], { home: root });
   assert.match(second.json.backup, /^\d{8}-\d{6}-[a-f0-9]{6}$/);
+}));
+
+test("stable launcher resolves the current installed version without changing PATH variables", () => inSandbox((root) => {
+  const home = path.join(root, "home");
+  const pathbin = path.join(root, "pathbin");
+  fs.mkdirSync(pathbin, { recursive: true });
+  const cache = path.join(home, ".claude", "plugins", "cache", "cc-purge", "cc-purge");
+  const versions = ["0.22.0", "0.23.0"];
+  for (const version of versions) {
+    const installPath = path.join(cache, version);
+    const cliPath = path.join(installPath, "cc", "bin", "cc-purge.mjs");
+    fs.mkdirSync(path.dirname(cliPath), { recursive: true });
+    fs.writeFileSync(cliPath, `process.stdout.write(${JSON.stringify(`FAKE-${version} `)} + process.argv.slice(2).join(" ") + "\\n");\n`, "utf8");
+  }
+  const metadataPath = path.join(home, ".claude", "plugins", "installed_plugins.json");
+  const writeMetadata = (version) => fs.writeFileSync(metadataPath, JSON.stringify({
+    version: 2,
+    plugins: { "cc-purge@cc-purge": { scope: "user", installPath: path.join(cache, version), version } }
+  }), "utf8");
+  writeMetadata("0.22.0");
+  const env = {
+    USERPROFILE: home,
+    HOME: home,
+    PATH: `${pathbin}${path.delimiter}${process.env.PATH || ""}`
+  };
+  const install = runCli(["launcher", "install", "--json"], { home: root, env });
+  assert.equal(install.status, 0, install.stderr);
+  const report = JSON.parse(install.stdout);
+  assert.equal(report.resolved.version, "0.22.0");
+  assert.equal(report.pathShim.installed, true);
+  assert.equal(fs.existsSync(report.pathShim.path), true);
+  const runnerEnv = { ...process.env, ...env };
+  const first = spawnSync(process.execPath, [report.runner, "version", "--json"], { encoding: "utf8", env: runnerEnv });
+  assert.equal(first.status, 0, first.stderr);
+  assert.match(first.stdout, /^FAKE-0\.22\.0 version --json/);
+  writeMetadata("0.23.0");
+  const second = spawnSync(process.execPath, [report.runner, "version", "--json"], { encoding: "utf8", env: runnerEnv });
+  assert.equal(second.status, 0, second.stderr);
+  assert.match(second.stdout, /^FAKE-0\.23\.0 version --json/);
+  const status = jsonCli(["launcher", "status"], { home: root, env });
+  assert.equal(status.status, 0, status.stderr);
+  assert.equal(status.json.resolved.version, "0.23.0");
+  assert.equal(status.json.commandOnPath, true);
+  const remove = jsonCli(["launcher", "remove"], { home: root, env });
+  assert.equal(remove.status, 0, remove.stderr);
+  assert.equal(fs.existsSync(report.runner), false);
+  assert.equal(fs.existsSync(report.pathShim.path), false);
 }));
