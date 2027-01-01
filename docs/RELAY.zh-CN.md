@@ -40,6 +40,22 @@ CCSwitch Base URL：http://127.0.0.1:15731/r/my-provider
 
 注意：`--upstream` 必须是**真实上游 Base URL**，不是 CCSwitch 的 `127.0.0.1:15721`，否则会形成回环。relay 与 CCSwitch 都绑定各自独立端口。
 
+## 浏览器 Dashboard（0.21.0）
+
+Relay 运行时自带只读浏览器控制台，不需要另开端口：
+
+```powershell
+node cc\bin\cc-purge.mjs relay dashboard --open
+# 或手动打开：
+# http://127.0.0.1:15731/__cc_purge/dashboard
+```
+
+- 页面每 2 秒读取同源 `/__cc_purge/dashboard.json`，展示 Relay 版本/PID/运行时间、route、SSE 与 earlyRetry 计数、插件配置开关、native/fallback/readiness、Mod 工具/shadow 计数与规则数量。
+- 页面为本地只读：只接受 GET，校验 loopback Host，CSP `default-src 'none'`，不加载外部字体/CDN/脚本，不提供配置写入、命令执行或浏览器到文件的写入接口。
+- 配置展示经过脱敏：不返回 token/认证头、system 追加正文（只显示是否启用和字符数）、toolNotes 文本（只显示 pattern 和长度）、prompt 文件正文（只显示哪些层有自定义文件）、会话 ID/filter 值（只显示数量）。relay upstream 只显示配置中无凭据/无 query 的 Base URL。
+- Mod 会把仅含版本、布尔、计数和规则数量的 `mod-status.json` 写入状态根目录；新 Claude 会话开始后页面才会出现“Mod 实时快照”。文件内容不含 reasoning、回复文本、工具输入、会话 ID 或 token。
+- 无头环境或 relay 未运行时 `relay dashboard` 会明确报错/请先启动 relay；需要桌面会话可直接加 `--open` 启动默认浏览器。
+
 ## 请求改写
 
 第一版只支持 Anthropic 格式的请求侧 system 追加，用于需要独立于 Claude 插件的实验：
@@ -94,6 +110,7 @@ node cc\bin\cc-purge.mjs relay init --force `
 | Anthropic/OpenAI 格式不透明透传（format 仅标注，不改协议） | 支持 |
 | Anthropic 请求 system 追加 | 支持 opt-in |
 | SSE 影子观测 `--shadow [--reasoning-prefix-chars N]` | 0.7.0 支持：只读统计 thinking/text/tool、reasoning/text 拒答规则命中；不保存原文、不改写或延迟字节、不阻断；`/health.stats` 可读 |
+| 只读浏览器 Dashboard `relay dashboard [--open]` | 0.21.0 支持：`/__cc_purge/dashboard` + 同源 JSON；现代深/浅色卡片 UI；loopback Host、CSP、仅 GET、配置脱敏与 Mod 计数心跳 |
 | `relay doctor [--json]` | 0.8.0 支持：配置、health、PID、日志、shadow stats、loopback upstream、Startup 包装版本自检；包装过期会提示用当前版本重新 `autostart on` |
 | SSE opt-in 早停重试 `--early-retry` / `earlyRetry` | 0.18.0 支持：仅 Anthropic、无压缩 SSE，在可见 text/tool 前的 thinking 拒答可中止并有限重发；默认关闭，默认 route 仍透明 |
 | 修改已释放的 text/tool、重试非 SSE/非 200/网络错误、流中任意位置截断 | 未实现；命中可见输出或达到上限后保持透明 |
@@ -110,4 +127,5 @@ node cc\bin\cc-purge.mjs relay init --force `
 - 只有设置 `CC_PURGE_RELAY_LOG=1` 才写一行无敏感信息的访问日志（method、route 名、status、耗时），永不记录 header/body/token。
 - 默认不做自动重试。只有路线显式启用 `earlyRetry` 才做前述有界重试；默认最多多 1 次上游请求，可能增加计费，且不作用于可见输出之后。
 - 影子观测永远旁路，只统计长度/布尔/规则编号，内存样本只用于判定并在流结束清空；不会把 reasoning/text/tool 参数写入日志或 health。`--shadow` 仅 Anthropic SSE 且未压缩时生效。
+- Dashboard 复用 relay 的 loopback 监听，只提供 GET 页面/同源 JSON，校验 loopback Host 并设置 CSP `default-src 'none'`；不提供配置写入，不把 token、system 追加正文、toolNotes 文本、prompt 正文、会话 ID 或原始对话写进响应。Mod 心跳 `mod-status.json` 也只含版本/布尔/计数/规则数量。
 - 后台模式自动写 `CC_PURGE_RELAY_LOG=1` 的无敏感访问摘要到 `<relay.json>.log`；`relay logs --tail N` 查看，严禁日志出现 header/body/token。`autostart` 只在当前用户 Startup 文件夹创建 `CC-Purge Relay.vbs` 和状态目录内的 `relay-service.cmd`，不修改 CCSwitch、Claude 或系统全局代理；登录时若 relay 已运行，新的实例会因端口占用退出，不影响已运行实例。

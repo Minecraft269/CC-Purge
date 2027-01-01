@@ -4,6 +4,8 @@ import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { VERSION } from "./constants.mjs";
 import { createRelayServer, defaultRelayConfigPath, loadRelayConfig, normalizeRelayConfig, relayHealth, saveRelayConfig, RelayConfigError } from "./relay.mjs";
+import { DASHBOARD_PATH } from "./dashboard.mjs";
+import { resolveStateRoot } from "./paths.mjs";
 
 const HELP = `cc-purge relay ${VERSION} — opt-in local loopback relay for provider switchers
 
@@ -19,6 +21,8 @@ const HELP = `cc-purge relay ${VERSION} — opt-in local loopback relay for prov
       管理多个 provider route（add 支持 --upstream/--format/--append-system-file/--shadow/--early-retry/--force）。
   cc-purge relay doctor [--config <file>] [--json]
       自检配置/健康/PID/日志/上游 loopback/自启包装是否指向当前安装版本。
+  cc-purge relay dashboard [--open] [--config <file>]
+      显示或打开本机只读浏览器控制台（需要 relay 正在运行）。
   cc-purge relay serve [--config <file>]
       前台运行，仅监听 127.0.0.1；Ctrl+C 停止。默认透明转发流式响应；显式 --early-retry 时才缓冲并重试，不记录请求体/认证头。
   cc-purge relay start | stop | restart [--if-updated] [--config <file>]
@@ -103,6 +107,19 @@ async function startBackground(configPath, config, json, env = process.env) {
   if (json) out(JSON.stringify(report, null, 2));
   else { out(`Relay 已在后台启动（PID ${child.pid}）`); out(`日志：${file}`); }
   return 0;
+}
+
+function openBrowser(url) {
+  try {
+    if (process.platform === "win32") {
+      spawn(process.env.ComSpec || "cmd.exe", ["/c", "start", "", url], { detached: true, stdio: "ignore", windowsHide: true }).unref();
+    } else if (process.platform === "darwin") {
+      spawn("open", [url], { detached: true, stdio: "ignore" }).unref();
+    } else {
+      spawn("xdg-open", [url], { detached: true, stdio: "ignore" }).unref();
+    }
+    return true;
+  } catch { return false; }
 }
 
 async function stopBackground(configPath, config, json, emit = true) {
@@ -316,7 +333,25 @@ export async function runRelayCli(args, { json = false, env = process.env, homeD
   const ifUpdated = args.includes("--if-updated");
   if (ifUpdated) args.splice(args.indexOf("--if-updated"), 1);
   if (ifUpdated && sub !== "restart") throw new RelayConfigError("--if-updated is valid only with relay restart");
+  const openDashboard = args.includes("--open");
+  if (openDashboard) args.splice(args.indexOf("--open"), 1);
+  if (openDashboard && sub !== "dashboard") throw new RelayConfigError("--open is valid only with relay dashboard");
   if (args.length) throw new RelayConfigError(`unknown relay options: ${args.join(" ")}`);
+  if (sub === "dashboard") {
+    const config = loadRelayConfig(effectiveConfig);
+    const url = `http://${config.listen.host}:${config.listen.port}${DASHBOARD_PATH}`;
+    const health = await relayHealth(config, 800);
+    if (!health.running) {
+      if (json) out(JSON.stringify({ ok: false, url, running: false, readOnly: true }, null, 2));
+      else out(`Relay 未运行，无法打开 Dashboard：${url}\n先执行 relay start / relay restart，再运行 relay dashboard。`);
+      return 1;
+    }
+    const opened = openDashboard ? openBrowser(url) : false;
+    const report = { ok: true, url, running: true, opened, readOnly: true, relayVersion: health.payload?.relayVersion ?? null };
+    if (json) out(JSON.stringify(report, null, 2));
+    else out(`CC-Purge Dashboard：${url}\n本地只读视图，不显示 token、system 追加正文或原始对话内容。${openDashboard && !opened ? "\n未能自动打开浏览器，请手动复制上面的地址。" : ""}`);
+    return 0;
+  }
   if (sub === "start") {
     return await startBackground(effectiveConfig, loadRelayConfig(effectiveConfig), json, env);
   }
@@ -397,7 +432,7 @@ export async function runRelayCli(args, { json = false, env = process.env, homeD
   if (sub === "serve") {
     const config = loadRelayConfig(effectiveConfig);
     const logger = process.env.CC_PURGE_RELAY_LOG === "1" ? (line) => process.stderr.write(`[cc-purge-relay] ${line}\n`) : () => {};
-    const server = createRelayServer(config, { logger });
+    const server = createRelayServer(config, { logger, stateRoot: resolveStateRoot({ env, ...(homeDir ? { homeDir } : {}) }) });
     await new Promise((resolve, reject) => { server.once("error", reject); server.listen(config.listen.port, config.listen.host, resolve); });
     const actualPort = server.address().port;
     out(`CC-Purge relay listening on http://${config.listen.host}:${actualPort} (config ${effectiveConfig})`);

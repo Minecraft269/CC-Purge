@@ -10,6 +10,7 @@ import { writeJsonAtomic } from "./fs-utils.mjs";
 import { createSseShadow } from "./sse-shadow.mjs";
 import { VERSION } from "./constants.mjs";
 import { RETRY_NUDGE } from "./refusal.mjs";
+import { DASHBOARD_DATA_PATH, DASHBOARD_PATH, buildDashboardSnapshot, isLoopbackDashboardHost, sendDashboardHtml, sendDashboardJson } from "./dashboard.mjs";
 
 export class RelayConfigError extends Error {
   constructor(message) { super(message); this.name = "RelayConfigError"; }
@@ -298,8 +299,9 @@ async function serveEarlyRetry({ res, target, transport, method, headers, baseBo
   }
 }
 
-export function createRelayServer(rawConfig, { logger = () => {} } = {}) {
+export function createRelayServer(rawConfig, { logger = () => {}, stateRoot = null } = {}) {
   let config = normalizeRelayConfig(rawConfig);
+  const serverStartedAt = Date.now();
   const stats = { observedStreams: 0, completedStreams: 0, reasoningRefusalMatches: 0, textRefusalMatches: 0, toolUseStreams: 0, lastShadow: null, earlyRetryRequests: 0, earlyRetryAttempts: 0, earlyRetryAborted: 0, earlyRetryExhausted: 0, earlyRetryBufferOverflows: 0 };
   const server = http.createServer(async (req, res) => {
     const started = Date.now();
@@ -311,6 +313,20 @@ export function createRelayServer(rawConfig, { logger = () => {} } = {}) {
         const body = JSON.stringify({ ok: true, service: "cc-purge-relay", version: 1, relayVersion: VERSION, pid: process.pid, routes: Object.keys(config.routes), stats });
         res.writeHead(200, { "content-type": "application/json; charset=utf-8", "content-length": Buffer.byteLength(body) });
         res.end(body);
+        return;
+      }
+      if (incoming.pathname === DASHBOARD_PATH || incoming.pathname === DASHBOARD_DATA_PATH) {
+        if (!isLoopbackDashboardHost(req.headers.host)) {
+          res.writeHead(403, { "content-type": "text/plain; charset=utf-8" });
+          res.end("cc-purge dashboard: loopback Host required");
+          return;
+        }
+        if (req.method !== "GET") {
+          jsonError(res, 405, "method_not_allowed", "cc-purge dashboard is read-only and accepts GET only");
+          return;
+        }
+        if (incoming.pathname === DASHBOARD_PATH) sendDashboardHtml(res);
+        else sendDashboardJson(res, buildDashboardSnapshot({ config, stats, stateRoot, serverStartedAt }));
         return;
       }
       const match = /^\/r\/([^/]+)(\/.*)?$/.exec(incoming.pathname);

@@ -4,6 +4,8 @@
 import { BUILTIN_PROMPTS } from "../../src/builtin-prompts.mjs";
 import { looksLikeReasoningRefusal } from "../../src/refusal.mjs";
 
+const MOD_VERSION = "0.21.0";
+
 const DEFAULTS = {
   enabled: true,
   injection: { main: true, boost: true, protocol: true, maxChunkChars: 9000 },
@@ -78,6 +80,52 @@ async function markNativeReady($, root) {
     await $.fs.rename(temporary, target);
   } catch {
     try { await $.fs.write(target, `${JSON.stringify({ schemaVersion: 1, lastSeenAt: Date.now() })}\n`); } catch { /* readiness is best effort */ }
+  }
+}
+
+// Redacted, count-only heartbeat for the local browser dashboard. This file
+// never contains raw reasoning/text/tool input, session IDs or credentials.
+async function publishModStatus($, loaded) {
+  const mod = loaded.config.mod || {};
+  const shadow = turnShadow && typeof turnShadow === "object" ? turnShadow : {};
+  const payload = {
+    schemaVersion: 1,
+    updatedAt: Date.now(),
+    pluginVersion: MOD_VERSION,
+    configOk: loaded.ok === true,
+    enabled: loaded.config.enabled === true,
+    modEnabled: mod.enabled === true,
+    nativePrompt: mod.nativePrompt === true,
+    nativeFallback: mod.nativeFallback === true,
+    turnShadow: mod.turnShadow === true,
+    toolAudit: mod.toolAudit === true,
+    uiStatus: mod.uiStatus === true,
+    nativeCompose: { observed: nativeCompose.observed === true, injected: nativeCompose.injected === true },
+    counts: {
+      toolCalls: Number.isInteger(toolCalls) && toolCalls >= 0 ? toolCalls : 0,
+      turnShadow: {
+        steps: Number.isInteger(shadow.steps) ? shadow.steps : 0,
+        thinkingChars: Number.isInteger(shadow.thinkingChars) ? shadow.thinkingChars : 0,
+        textChars: Number.isInteger(shadow.textChars) ? shadow.textChars : 0,
+        toolBlocks: Number.isInteger(shadow.toolBlocks) ? shadow.toolBlocks : 0,
+        inputChars: Number.isInteger(shadow.inputChars) ? shadow.inputChars : 0,
+        reasoningRefusalHits: Number.isInteger(shadow.reasoningRefusalHits) ? shadow.reasoningRefusalHits : 0
+      }
+    },
+    rules: {
+      deny: Array.isArray(mod.denyTools) ? mod.denyTools.length : 0,
+      hide: Array.isArray(mod.hideTools) ? mod.hideTools.length : 0,
+      toolNotes: mod.toolNotes && typeof mod.toolNotes === "object" && !Array.isArray(mod.toolNotes) ? Object.keys(mod.toolNotes).length : 0
+    }
+  };
+  const target = `${loaded.root}/mod-status.json`;
+  const temporary = `${loaded.root}/.mod-status.${Date.now()}.${Math.random().toString(36).slice(2)}.tmp`;
+  const text = `${JSON.stringify(payload)}\n`;
+  try {
+    await $.fs.write(temporary, text);
+    await $.fs.rename(temporary, target);
+  } catch {
+    try { await $.fs.write(target, text); } catch { /* heartbeat is best effort */ }
   }
 }
 
@@ -173,6 +221,7 @@ export function register(on) {
     nativeCompose.observed = true;
     await persistNativeCompose($);
     panelChanged($, loaded);
+    try { await publishModStatus($, loaded); } catch { /* heartbeat is best effort */ }
     const text = modelAllowed(loaded.config, e.model) ? await nativePack($, loaded) : "";
     const auto = loaded.config.mod.nativeFallback === true && loaded.config.filters.models.length === 0;
     let hooksInjected = false;
@@ -195,6 +244,7 @@ export function register(on) {
     nativeCompose.injected = true;
     await persistNativeCompose($);
     panelChanged($, loaded);
+    try { await publishModStatus($, loaded); } catch { /* heartbeat is best effort */ }
     if (auto) await markNativeReady($, loaded.root);
     return { ...result, sections: [...sections, { id: "cc-purge:native", text, scope: "session" }] };
   });
@@ -215,6 +265,7 @@ export function register(on) {
       nativeCompose = { observed: false, injected: false };
       await persistNativeCompose($);
       panelChanged($, loaded);
+      try { await publishModStatus($, loaded); } catch { /* heartbeat is best effort */ }
       if (loaded.config.mod.commands && !commandRegistered) {
         try {
           await $.command.register({
@@ -247,6 +298,7 @@ export function register(on) {
       try { await $.store.set("toolCalls", toolCalls); } catch { /* observation must never block tools */ }
       try { if (loaded.config.mod.uiStatus) paintStatus($, loaded); } catch { /* optional UI */ }
       panelChanged($, loaded);
+      try { await publishModStatus($, loaded); } catch { /* heartbeat is best effort */ }
     }
     return next(e);
   });
@@ -328,6 +380,7 @@ export function register(on) {
       try { await $.store.set("turnShadow", { ...turnShadow }); } catch { /* best effort */ }
       try { if (loaded.config.mod.uiStatus) paintStatus($, loaded); } catch { /* optional UI */ }
       panelChanged($, loaded);
+      try { await publishModStatus($, loaded); } catch { /* heartbeat is best effort */ }
     }
   });
 
@@ -353,7 +406,7 @@ export function register(on) {
       ? `ON · steps=${turnShadow.steps} thinking=${turnShadow.thinkingChars} text=${turnShadow.textChars} input=${turnShadow.inputChars} tool_blocks=${turnShadow.toolBlocks} refusal_hits=${turnShadow.reasoningRefusalHits}`
       : "OFF";
     const children = [
-      Text({ children: "CC-Purge Mod 0.20.0" }),
+      Text({ children: `CC-Purge Mod ${MOD_VERSION}` }),
       Text({ children: `enabled=${c.enabled === true} · mod=${mod.enabled === true} · commands=${mod.commands === true}` }),
       Text({ children: `injection mode: ${mode} · native fallback=${auto ? "ON" : "OFF"} · readiness=${ready}` }),
       Text({ children: `native hook: observed=${nativeCompose.observed ? "yes" : "no"} · injected=${nativeCompose.injected ? "yes" : "no"}` }),
@@ -387,6 +440,7 @@ export function register(on) {
   on("command.run", { command: "mod-panel" }, async ($) => {
     const loaded = await loadState($);
     panelChanged($, loaded);
+    try { await publishModStatus($, loaded); } catch { /* heartbeat is best effort */ }
     let opened;
     try {
       opened = await $.ui.open({ id: PANE_ID, title: "CC-Purge status", rows: 10, closeOnEscape: true });
@@ -422,7 +476,7 @@ export function register(on) {
       }
     }
     const lines = [
-      `CC-Purge Mod 0.20.0`,
+      `CC-Purge Mod ${MOD_VERSION}`,
       `state root: ${loaded.root}`,
       `config: ${loaded.ok ? "ok" : `malformed (${loaded.error}); failing closed`}`,
       `enabled: ${c.enabled === true} · mod.enabled: ${c.mod.enabled === true}`,

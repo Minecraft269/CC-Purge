@@ -254,6 +254,98 @@ test("earlyRetry stops at the bound and returns the final upstream response", as
   } finally { await close(relay); await close(upstream); }
 });
 
+test("relay dashboard is read-only, loopback-Host guarded and fully redacted", async () => {
+  const root = makeTempRoot("dashboard");
+  const stateRoot = path.join(root, "state");
+  fs.mkdirSync(path.join(stateRoot, "prompts"), { recursive: true });
+  fs.writeFileSync(path.join(stateRoot, "config.json"), JSON.stringify({
+    schemaVersion: 1,
+    enabled: true,
+    filters: { excludeSessions: ["session-secret"] },
+    mod: {
+      nativePrompt: true,
+      nativeFallback: true,
+      turnShadow: true,
+      denyTools: ["Bash"],
+      hideTools: ["Write"],
+      toolNotes: { Bash: "TOOL_NOTE_SECRET" }
+    }
+  }), "utf8");
+  fs.writeFileSync(path.join(stateRoot, "prompts", "main.md"), "SECRET_PROMPT_BODY", "utf8");
+  fs.writeFileSync(path.join(stateRoot, "native-auto-ready.json"), JSON.stringify({ schemaVersion: 1, lastSeenAt: Date.now() }), "utf8");
+  fs.writeFileSync(path.join(stateRoot, "mod-status.json"), JSON.stringify({
+    schemaVersion: 1,
+    updatedAt: Date.now(),
+    pluginVersion: "test-version",
+    configOk: true,
+    enabled: true,
+    modEnabled: true,
+    nativePrompt: true,
+    nativeFallback: true,
+    turnShadow: true,
+    toolAudit: true,
+    uiStatus: true,
+    nativeCompose: { observed: true, injected: false },
+    counts: {
+      toolCalls: 7,
+      turnShadow: { steps: 2, thinkingChars: 11, textChars: 13, toolBlocks: 1, inputChars: 17, reasoningRefusalHits: 1 }
+    },
+    rules: { deny: 1, hide: 1, toolNotes: 1 },
+    rawSample: "SHOULD_NOT_APPEAR"
+  }), "utf8");
+  const relay = createRelayServer({
+    schemaVersion: 1,
+    listen: { host: "127.0.0.1", port: 0 },
+    routes: {
+      demo: {
+        upstream: "http://127.0.0.1:9",
+        format: "anthropic",
+        rewrite: { appendSystemText: "SYSTEM_ADDITION_SECRET" },
+        shadow: { enabled: true, reasoningPrefixChars: 900 },
+        earlyRetry: { maxRetries: 1, maxBufferBytes: 65536, reasoningPrefixChars: 900 }
+      }
+    }
+  }, { stateRoot });
+  const relayPort = await listen(relay);
+  try {
+    const authHeaders = { authorization: "Bearer DASHBOARD_TOKEN_SECRET" };
+    const html = await request({ port: relayPort, method: "GET", path: "/__cc_purge/dashboard", headers: authHeaders });
+    assert.equal(html.status, 200);
+    assert.match(html.headers["content-type"], /text\/html/);
+    assert.match(html.headers["content-security-policy"], /default-src 'none'/);
+    assert.match(html.headers["content-security-policy"], /frame-ancestors 'none'/);
+    assert.equal(html.headers["cache-control"], "no-store");
+    assert.match(html.text, /CC-Purge Dashboard/);
+    const script = /<script>([\s\S]*?)<\/script>/.exec(html.text);
+    assert.ok(script);
+    assert.doesNotThrow(() => new Function(script[1]));
+    const data = await request({ port: relayPort, method: "GET", path: "/__cc_purge/dashboard.json", headers: authHeaders });
+    assert.equal(data.status, 200);
+    const snapshot = JSON.parse(data.text);
+    assert.equal(snapshot.readOnly, true);
+    assert.equal(snapshot.relay.config.routes[0].rewrite.enabled, true);
+    assert.equal(snapshot.relay.config.routes[0].rewrite.chars, [..."SYSTEM_ADDITION_SECRET"].length);
+    assert.equal(snapshot.relay.config.routes[0].earlyRetry.maxRetries, 1);
+    assert.deepEqual(snapshot.relay.config.routes[0].shadow, { enabled: true, reasoningPrefixChars: 900 });
+    assert.equal(snapshot.plugin.config.mod.nativePrompt, true);
+    assert.deepEqual(snapshot.plugin.config.mod.hideTools, ["Write"]);
+    assert.deepEqual(snapshot.plugin.config.mod.toolNotes, [{ pattern: "Bash", chars: "TOOL_NOTE_SECRET".length }]);
+    assert.equal(snapshot.plugin.config.filters.excludeSessionsCount, 1);
+    assert.deepEqual(snapshot.plugin.customPromptLayers, ["main"]);
+    assert.equal(snapshot.plugin.readiness.fresh, true);
+    assert.equal(snapshot.plugin.modStatus.data.counts.toolCalls, 7);
+    assert.equal(snapshot.plugin.modStatus.data.counts.turnShadow.steps, 2);
+    assert.equal(snapshot.plugin.modStatus.data.nativeCompose.injected, false);
+    const serialized = data.text;
+    for (const secret of ["SYSTEM_ADDITION_SECRET", "TOOL_NOTE_SECRET", "session-secret", "SHOULD_NOT_APPEAR", "SECRET_PROMPT_BODY", "DASHBOARD_TOKEN_SECRET"]) {
+      assert.ok(!serialized.includes(secret), `dashboard leaked ${secret}`);
+    }
+    assert.ok(!html.text.includes("DASHBOARD_TOKEN_SECRET"));
+    assert.equal((await request({ port: relayPort, method: "GET", path: "/__cc_purge/dashboard.json", headers: { host: "evil.example" } })).status, 403);
+    assert.equal((await request({ port: relayPort, method: "POST", path: "/__cc_purge/dashboard.json", headers: { "content-type": "application/json" }, body: "{}" })).status, 405);
+  } finally { await close(relay); cleanupTempRoot(root); }
+});
+
 test("relay CLI init creates config and CCSwitch Base URL without touching Claude settings", async () => {
   const root = makeTempRoot("relay-cli");
   try {
@@ -302,6 +394,13 @@ test("relay CLI manages a detached background process and redacted logs", async 
     assert.equal(status.status, 0);
     assert.equal(JSON.parse(status.stdout).running, true);
     assert.equal(JSON.parse(status.stdout).pid, started.pid);
+    const dashboard = runCli(["relay", "dashboard", "--json"], { home: root });
+    assert.equal(dashboard.status, 0, dashboard.stderr);
+    const dashboardReport = JSON.parse(dashboard.stdout);
+    assert.equal(dashboardReport.ok, true);
+    assert.equal(dashboardReport.running, true);
+    assert.equal(dashboardReport.readOnly, true);
+    assert.match(dashboardReport.url, /\/__cc_purge\/dashboard$/);
     const upToDate = runCli(["relay", "restart", "--if-updated", "--json"], { home: root });
     assert.equal(upToDate.status, 0, upToDate.stderr);
     assert.equal(JSON.parse(upToDate.stdout).restarted, false);

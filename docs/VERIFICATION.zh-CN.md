@@ -4,7 +4,7 @@
 
 源码目录：CC-Purge 仓库工作副本（下文命令均从仓库根目录执行）
 
-插件版本：`cc-purge@0.20.0`
+插件版本：`cc-purge@0.21.0`
 
 运行时：Node `24.22.1`，Claude Code `2.1.358`（Windows）
 
@@ -160,3 +160,4 @@ node cc\scripts\upstream-sync.mjs --fetch --json
 - 0.18.0 SSE 早停重试（opt-in `route.earlyRetry` / CLI `--early-retry`）：仅 Anthropic 身份编码 SSE；缓冲至可见 text/tool，若此前 thinking 命中 reasoning 拒答则中止并发起重试（默认最多 1 次，`system` 追加固定纠正指令）；达到上限返回最终原始响应；出现可见内容、上游错误事件或超过 `maxBufferBytes` 后透明直通，不再中止。`/health.stats` 增加 earlyRetry 计数；不记 body/header/token。新增 relay 集成测试验证中止隐藏拒答、重试请求含 nudge、客户端只收到正常第二响应、上限返回原始响应与统计；全量 **43/43**（relay 11/11）。真实 provider 计费/早停频率尚未实测；默认 route 仍不做任何重试。
 - 0.19.0 原生状态面板：新增 `/mod-panel`，使用官方 `$.ui.open({id:"cc-purge-status"})` 与 `ui.render` 的 `Pane`（经 `$.ui.resolve` 取 `Box/Text/Button`，无 JSX）绘制只读摘要：注入模式、native fallback/readiness、hook 观察、工具计数、turn shadow 计数、denyTools。Refresh/Close 为原生 Button（Tab 聚焦后 `r`/`c`）；工具调用与 turn.step 完成时 invalidate 重绘。无头模式 `ui.open` 未放置时返回文本提示并指向 `/mod-status`。新增 `mod-tests/panel.test.ts`，官方 `claude plugin test` 在 **terminal 与 desktop** 两 surface 挂载 Pane、找到标题与两个按钮并触发 Refresh，**2/2** 通过；插件 validate 识别 `ui.render{component=Pane, requestId=cc-purge-status}`。真实隔离 smoke **40/40**，新增 `/mod-panel` 本地无模型调用与无头回退检查。面板不从状态行点击打开，未注入 reasoning/text/tool 参数原文。
 - 0.20.0 可选的 `tool.offer` / `tool.describe` 规则：默认 `mod.hideTools=[]`、`mod.toolNotes={}`。`tool.offer` 对匹配工具返回 `isOffered:false`（只把 true 改为 false，绝不授予工具）；`tool.describe` 在原名/原 description 后追加匹配 note，保留 `isDeferred` 且不设置 `breakPromptCache`。配置规范化覆盖去重/忽略非字符串/限制条目与文本长度。真实隔离 Claude smoke **45/45** 增加端到端断言：新会话设置 `hideTools=["Bash"]` 后出站 `tools` 不再包含 Bash；设置 `toolNotes={"*": sentinel}` 后工具 description 含该 sentinel，且模型回合正常。全量 **43/43**、官方 Pane 测试 **2/2** 继续通过；未在真机启用这些规则。
+- 0.21.0 只读浏览器 Dashboard：relay 新增 `/__cc_purge/dashboard`（现代卡片式 HTML，深/浅色适配）与 `/__cc_purge/dashboard.json`（脱敏快照）；仅 GET、loopback Host 校验、CSP 禁止外部资源、`cache-control:no-store`。CLI 新增 `relay dashboard [--open]`，需 relay 正在运行。插件展示配置开关、注入层、filter 数量、规则名/note 长度、customPromptLayers 名称、native readiness 和 Mod 心跳；不返回 system 追加正文、toolNotes 文本、会话 ID、prompt 文件正文、token、reasoning/回复/tool 参数。Mod 新增计数型 `mod-status.json` 原子心跳（只含版本/布尔/计数/规则数量）。Relay 集成测试断言 HTML/JS 语法、Host 403、POST 405、敏感 sentinel 全不泄露、配置/状态/ready/heartbeat 字段正确；CLI 测试 `relay dashboard --json`。全量 **44/44**、官方 Pane 测试 **2/2**、真实隔离 smoke **46/46**（新增心跳文件存在、版本匹配且不含原始回复断言）。
