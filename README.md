@@ -1,6 +1,6 @@
 # CC-Purge
 
-**Purge for Claude Code** — 基于 MIT 许可的 [dsh-purge](https://github.com/kingcharleslzy-ai/dsh-purge) 移植的 Claude Code 原生插件。当前版本 **0.27.0**，不是 DSH 1.8.27 的等价复制，也不修改 Claude Code 安装目录或全局 `~/.claude/settings.json`。
+**Purge for Claude Code** — 基于 MIT 许可的 [dsh-purge](https://github.com/kingcharleslzy-ai/dsh-purge) 移植的 Claude Code 原生插件。当前版本 **0.28.0**，不是 DSH 1.8.27 的等价复制，也不修改 Claude Code 安装目录或全局 `~/.claude/settings.json`。
 
 它把 Purge 中能通过 Claude Code 官方扩展接口实现的部分重新实现为：分层上下文注入、有界拒答续写、项目级配置、探针、诊断、备份/恢复、DSH 设置只读导入，以及 23 个 Claude Skills 格式的红队知识技能。
 
@@ -41,6 +41,7 @@ Claude Code ≥2.1.287 的官方 **Mods** 允许插件在宿主进程内运行 J
 - 0.25.0：真实 `tool_use` E2E 已验证 `denyTools` 与 `hideTools` 的调用拒绝路径（Bash 标记文件未执行、错误 tool_result 回传模型）；Dashboard 管理员编辑区增加实时 diff 预览，仅发送实际改动的配置字段。管理员写入审计、密钥轮换和稳定启动器保持可用。
 - 0.26.0 起 Dashboard 管理员区可运行 `relay doctor` 自检和安全重启 Relay：重启仅允许 PID 记录指向当前 relay 的后台实例，先返回 202 再由当前 CLI 执行 `relay restart`；管理员会话随进程重启失效，需要重新解锁。共享自检模块同时服务 CLI 与 Dashboard，不会在前台误杀陌生进程。
 - 0.27.0 起 Dashboard 备份管理完善：支持下载经过 SHA-256 校验的 JSON 备份包、删除指定备份、配置保留策略（最近 1..500 份、自动清理开关）和手动清理。配置保存、Dashboard 备份创建/恢复会按策略自动清理，并保护本轮备份/恢复安全备份不被误删；删除前后做 ID/路径/非真实目录校验。
+- 0.28.0 起管理员权限分级：`admin` 全权（含安全重启）、`operator` 可配置/备份/自检但不能重启、`viewer` 只读管理员数据；分别使用 `dashboard-admin.key`、`dashboard-operator.key`、`dashboard-viewer.key`，`--role` 查看/轮换对应令牌，轮换只作废该角色会话。审计记录增加角色，管理员界面显示角色/权限并按权限隐藏写控件，审计支持按动作/角色/字段/备份 ID 实时筛选。
 - 组织 Guard 可禁止用户 Mod 改系统提示词。0.17.0 起可选 `mod.nativeFallback=true`（须 `nativePrompt=true` 且 `filters.models` 为空）：先用 hooks 注入并写入本会话 marker；仅当 Mod 实际观察到 `prompt.compose` 时刷新 5 分钟 readiness 心跳，后续会话才切到 native。Guard 阻止 hook 时心跳过期，下一会话自动回到 hooks；过期时即使 Mod 恢复也不会重复注入。模型过滤存在时自动回退禁用，仍可手动设 `nativePrompt=false`。Mod 以用户权限运行，只应加载可信代码。
 - Mod 文件位于无 Node/DOM 的沙箱，只用 `$.fs`、`$.store`、`$.command.register`、`$.ui.status` 与静态纯 ESM 数据；默认提示词常量由 `npm run prompts:sync` 从 `cc/prompts/*.md` 生成。
 

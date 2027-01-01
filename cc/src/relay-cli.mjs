@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { VERSION } from "./constants.mjs";
 import { createRelayServer, defaultRelayConfigPath, loadRelayConfig, normalizeRelayConfig, relayHealth, saveRelayConfig, RelayConfigError } from "./relay.mjs";
 import { DASHBOARD_PATH } from "./dashboard.mjs";
-import { readAdminToken, rotateAdminToken } from "./dashboard-auth.mjs";
+import { ROLE_PERMISSIONS, readAdminToken, readRoleToken, rotateRoleToken } from "./dashboard-auth.mjs";
 import { appendDashboardAudit } from "./dashboard-admin.mjs";
 import { relayDoctor as runRelayDoctor } from "./relay-doctor.mjs";
 import { resolveStateRoot } from "./paths.mjs";
@@ -24,8 +24,8 @@ const HELP = `cc-purge relay ${VERSION} — opt-in local loopback relay for prov
       管理多个 provider route（add 支持 --upstream/--format/--append-system-file/--shadow/--early-retry/--force）。
   cc-purge relay doctor [--config <file>] [--json]
       自检配置/健康/PID/日志/上游 loopback/自启包装是否指向当前安装版本。
-  cc-purge relay dashboard [--open] [--show-token|--rotate-token] [--config <file>]
-      显示或打开本机浏览器控制台；--show-token 打印管理员密钥，--rotate-token 轮换密钥并立即使旧会话失效。
+  cc-purge relay dashboard [--open] [--show-token|--rotate-token] [--role admin|operator|viewer] [--config <file>]
+      显示或打开本机浏览器控制台；--show-token 打印角色密钥，--rotate-token 轮换该角色并立即使其旧会话失效。
   cc-purge relay serve [--config <file>]
       前台运行，仅监听 127.0.0.1；Ctrl+C 停止。默认透明转发流式响应；显式 --early-retry 时才缓冲并重试，不记录请求体/认证头。
   cc-purge relay start | stop | restart [--if-updated] [--config <file>]
@@ -305,6 +305,8 @@ export async function runRelayCli(args, { json = false, env = process.env, homeD
   const rotateToken = args.includes("--rotate-token");
   if (rotateToken) args.splice(args.indexOf("--rotate-token"), 1);
   if (rotateToken && sub !== "dashboard") throw new RelayConfigError("--rotate-token is valid only with relay dashboard");
+  const role = take(args, "--role") || "admin";
+  if (!ROLE_PERMISSIONS[role]) throw new RelayConfigError("--role must be admin, operator, or viewer");
   if (args.length) throw new RelayConfigError(`unknown relay options: ${args.join(" ")}`);
   if (sub === "dashboard") {
     const config = loadRelayConfig(effectiveConfig);
@@ -317,14 +319,16 @@ export async function runRelayCli(args, { json = false, env = process.env, homeD
     }
     const opened = openDashboard ? openBrowser(url) : false;
     if (rotateToken) {
-      rotateAdminToken(resolvedStateRoot);
-      appendDashboardAudit(resolvedStateRoot, { action: "auth.rotate" });
+      rotateRoleToken(resolvedStateRoot, role);
+      appendDashboardAudit(resolvedStateRoot, { action: "auth.rotate", role });
     }
-    const adminToken = showToken || rotateToken ? readAdminToken(resolvedStateRoot) : "";
+    const adminToken = showToken || rotateToken ? readRoleToken(resolvedStateRoot, role) : "";
     const report = {
       ok: true, url, running: true, opened, readOnly: true,
       relayVersion: health.payload?.relayVersion ?? null,
       adminWritesAvailable: Boolean(readAdminToken(resolvedStateRoot)),
+      role,
+      permissions: ROLE_PERMISSIONS[role],
       ...(rotateToken ? { tokenRotated: true } : {}),
       ...(showToken || rotateToken ? { adminToken: adminToken || null } : {})
     };
@@ -332,7 +336,7 @@ export async function runRelayCli(args, { json = false, env = process.env, homeD
     else {
       out(`CC-Purge Dashboard：${url}\n默认只读；输入管理员密钥后可编辑插件配置、工具规则、备份和 Relay route 开关。不显示 token、system 追加正文或原始对话内容。${openDashboard && !opened ? "\n未能自动打开浏览器，请手动复制上面的地址。" : ""}`);
       if (rotateToken) out("管理员密钥已轮换；旧管理员会话立即失效。");
-      if (showToken || rotateToken) out(adminToken ? `管理员密钥（不要分享或写入日志）：${adminToken}` : "尚未生成管理员密钥；请先启动或重启 relay。");
+      if (showToken || rotateToken) out(adminToken ? `${role} 角色密钥（不要分享或写入日志）：${adminToken}` : `尚未生成 ${role} 角色密钥；请先启动或重启 relay。`);
     }
     return 0;
   }

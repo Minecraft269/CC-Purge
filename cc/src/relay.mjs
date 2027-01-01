@@ -372,7 +372,8 @@ export function createRelayServer(rawConfig, { logger = () => {}, stateRoot = nu
         }
         if (incoming.pathname === DASHBOARD_PATH) sendDashboardHtml(res);
         else {
-          const authenticated = auth.verify(req);
+          const session = auth.session(req);
+          const authenticated = Boolean(session);
           let admin = null;
           if (authenticated && stateRoot) {
             const view = dashboardAdminConfig(stateRoot);
@@ -382,7 +383,10 @@ export function createRelayServer(rawConfig, { logger = () => {}, stateRoot = nu
           }
           sendDashboardJson(res, buildDashboardSnapshot({
             config, stats, stateRoot, serverStartedAt,
-            auth: { authenticated, writesAvailable: auth.available, relayWritesAvailable: Boolean(relayConfigPath) && auth.available },
+            auth: {
+              authenticated, role: session?.role ?? null, permissions: session?.permissions ?? [],
+              writesAvailable: auth.available, relayWritesAvailable: Boolean(relayConfigPath) && auth.available
+            },
             admin
           }));
         }
@@ -413,32 +417,40 @@ export function createRelayServer(rawConfig, { logger = () => {}, stateRoot = nu
           });
           res.end(text);
         };
+        const allow = (session, permission) => {
+          if (session.permissions.includes(permission)) return true;
+          jsonError(res, 403, "forbidden", `dashboard role ${session.role} lacks permission: ${permission}`);
+          return false;
+        };
         if (incoming.pathname === DASHBOARD_AUTH_PATH) {
           if (req.method !== "POST") { jsonError(res, 405, "method_not_allowed", "use POST"); return; }
           const body = await readSmallJson(req, res);
           if (!body) return;
-          const sid = auth.login(body.token);
-          if (!sid) {
+          const login = auth.login(body.token);
+          if (!login) {
             appendDashboardAudit(stateRoot, { action: "auth.login", result: "denied" });
             jsonError(res, 401, "auth_error", "invalid administrator key");
             return;
           }
-          appendDashboardAudit(stateRoot, { action: "auth.login" });
-          sendAdminJson(200, { ok: true }, { "set-cookie": auth.cookieHeader(sid) });
+          appendDashboardAudit(stateRoot, { action: "auth.login", role: login.role });
+          sendAdminJson(200, { ok: true, role: login.role, permissions: login.permissions }, { "set-cookie": auth.cookieHeader(login.sid) });
           return;
         }
         if (incoming.pathname === DASHBOARD_LOGOUT_PATH) {
           if (req.method !== "POST") { jsonError(res, 405, "method_not_allowed", "use POST"); return; }
+          const session = auth.session(req);
           auth.logout(req);
-          appendDashboardAudit(stateRoot, { action: "auth.logout" });
+          appendDashboardAudit(stateRoot, { action: "auth.logout", ...(session ? { role: session.role } : {}) });
           sendAdminJson(200, { ok: true }, { "set-cookie": auth.clearCookieHeader() });
           return;
         }
         if (req.method !== "POST") { jsonError(res, 405, "method_not_allowed", "dashboard administration accepts POST only"); return; }
-        if (!auth.verify(req)) { jsonError(res, 401, "auth_required", "administrator unlock required"); return; }
+        const session = auth.session(req);
+        if (!session) { jsonError(res, 401, "auth_required", "administrator unlock required"); return; }
         const body = await readSmallJson(req, res);
         if (!body) return;
         if (incoming.pathname === DASHBOARD_CONFIG_PATH) {
+          if (!allow(session, "writeConfig")) return;
           const view = dashboardAdminConfig(stateRoot);
           if (!view.ok) { jsonError(res, 409, "config_error", view.error); return; }
           if (body.expectedMtimeMs !== view.mtimeMs) {
@@ -447,76 +459,83 @@ export function createRelayServer(rawConfig, { logger = () => {}, stateRoot = nu
           }
           try {
             const result = applyDashboardConfigUpdates(stateRoot, body.updates);
-            appendDashboardAudit(stateRoot, { action: "config.save", fields: Object.keys(body.updates && typeof body.updates === "object" ? body.updates : {}), backup: result.backup });
+            appendDashboardAudit(stateRoot, { action: "config.save", role: session.role, fields: Object.keys(body.updates && typeof body.updates === "object" ? body.updates : {}), backup: result.backup });
             sendAdminJson(200, { ...result, backups: dashboardBackups(stateRoot) });
           } catch (error) { jsonError(res, 400, "config_error", String(error?.message || error)); }
           return;
         }
         if (incoming.pathname === DASHBOARD_BACKUP_PATH) {
+          if (!allow(session, "writeBackup")) return;
           try {
             const backup = createDashboardBackup(stateRoot);
-            appendDashboardAudit(stateRoot, { action: "backup.create", backup: backup.id });
+            appendDashboardAudit(stateRoot, { action: "backup.create", role: session.role, backup: backup.id });
             sendAdminJson(200, { ok: true, backup, backups: dashboardBackups(stateRoot) });
           } catch (error) { jsonError(res, 400, "backup_error", String(error?.message || error)); }
           return;
         }
         if (incoming.pathname === DASHBOARD_BACKUP_DELETE_PATH) {
+          if (!allow(session, "writeBackup")) return;
           if (typeof body.id !== "string" || !/^\d{8}-\d{6}-[a-f0-9]{6}$/.test(body.id)) {
             jsonError(res, 400, "backup_error", "invalid backup id");
             return;
           }
           try {
             const result = deleteDashboardBackup(stateRoot, body.id);
-            if (result.deleted) appendDashboardAudit(stateRoot, { action: "backup.delete", backup: body.id });
+            if (result.deleted) appendDashboardAudit(stateRoot, { action: "backup.delete", role: session.role, backup: body.id });
             sendAdminJson(200, { ok: true, ...result, backups: dashboardBackups(stateRoot), backupPolicy: dashboardBackupPolicy(stateRoot) });
           } catch (error) { jsonError(res, 400, "backup_error", String(error?.message || error)); }
           return;
         }
         if (incoming.pathname === DASHBOARD_BACKUP_DOWNLOAD_PATH) {
+          if (!allow(session, "writeBackup")) return;
           if (typeof body.id !== "string" || !/^\d{8}-\d{6}-[a-f0-9]{6}$/.test(body.id)) {
             jsonError(res, 400, "backup_error", "invalid backup id");
             return;
           }
           try {
             const bundle = readDashboardBackupBundle(stateRoot, body.id);
-            appendDashboardAudit(stateRoot, { action: "backup.download", backup: body.id });
+            appendDashboardAudit(stateRoot, { action: "backup.download", role: session.role, backup: body.id });
             sendAdminJson(200, bundle, { "content-disposition": `attachment; filename="cc-purge-backup-${body.id}.json"` });
           } catch (error) { jsonError(res, 400, "backup_error", String(error?.message || error)); }
           return;
         }
         if (incoming.pathname === DASHBOARD_BACKUP_POLICY_PATH) {
+          if (!allow(session, "writeBackup")) return;
           try {
             const current = dashboardBackupPolicy(stateRoot);
             const next = setDashboardBackupPolicy(stateRoot, {
               keep: body.keep ?? current.keep,
               autoPrune: body.autoPrune ?? current.autoPrune
             });
-            appendDashboardAudit(stateRoot, { action: "backup.policy", result: "ok" });
+            appendDashboardAudit(stateRoot, { action: "backup.policy", role: session.role, result: "ok" });
             sendAdminJson(200, { ok: true, policy: next, backups: dashboardBackups(stateRoot) });
           } catch (error) { jsonError(res, 400, "backup_policy_error", String(error?.message || error)); }
           return;
         }
         if (incoming.pathname === DASHBOARD_BACKUP_PRUNE_PATH) {
+          if (!allow(session, "writeBackup")) return;
           try {
             const result = pruneDashboardBackups(stateRoot);
-            appendDashboardAudit(stateRoot, { action: "backup.prune", count: result.removed.length });
+            appendDashboardAudit(stateRoot, { action: "backup.prune", role: session.role, count: result.removed.length });
             sendAdminJson(200, { ok: true, ...result, backups: dashboardBackups(stateRoot), backupPolicy: dashboardBackupPolicy(stateRoot) });
           } catch (error) { jsonError(res, 400, "backup_error", String(error?.message || error)); }
           return;
         }
         if (incoming.pathname === DASHBOARD_RESTORE_PATH) {
+          if (!allow(session, "writeBackup")) return;
           if (typeof body.id !== "string" || !/^\d{8}-\d{6}-[a-f0-9]{6}$/.test(body.id)) {
             jsonError(res, 400, "restore_error", "invalid backup id");
             return;
           }
           try {
             const result = restoreDashboardBackup(stateRoot, body.id);
-            appendDashboardAudit(stateRoot, { action: "backup.restore", backup: result.restored, safety: result.safety });
+            appendDashboardAudit(stateRoot, { action: "backup.restore", role: session.role, backup: result.restored, safety: result.safety });
             sendAdminJson(200, { ...result, backups: dashboardBackups(stateRoot) });
           } catch (error) { jsonError(res, 400, "restore_error", String(error?.message || error)); }
           return;
         }
         if (incoming.pathname === DASHBOARD_RELAY_PATH) {
+          if (!allow(session, "writeRelay")) return;
           if (!relayConfigPath) {
             jsonError(res, 503, "relay_config_unavailable", "relay config path unavailable; start relay via the CLI");
             return;
@@ -550,12 +569,13 @@ export function createRelayServer(rawConfig, { logger = () => {}, stateRoot = nu
             }
             const saved = saveRelayConfig(relayConfigPath, next);
             server.relayUpdateConfig(saved);
-            appendDashboardAudit(stateRoot, { action: "relay.update", routes: Object.keys(body.routes) });
+            appendDashboardAudit(stateRoot, { action: "relay.update", role: session.role, routes: Object.keys(body.routes) });
             sendAdminJson(200, { ok: true, routes: Object.keys(saved.routes), hotReload: true, restartRequired: false });
           } catch (error) { jsonError(res, 400, "relay_config_error", String(error?.message || error)); }
           return;
         }
         if (incoming.pathname === DASHBOARD_DOCTOR_PATH) {
+          if (!allow(session, "doctor")) return;
           if (!relayConfigPath) {
             jsonError(res, 503, "relay_config_unavailable", "relay config path unavailable; start relay via the CLI");
             return;
@@ -568,12 +588,13 @@ export function createRelayServer(rawConfig, { logger = () => {}, stateRoot = nu
               cliPath: RELAY_CLI_BIN,
               nodePath: process.execPath
             });
-            appendDashboardAudit(stateRoot, { action: "relay.doctor", result: report.ok ? "ok" : "issues" });
+            appendDashboardAudit(stateRoot, { action: "relay.doctor", role: session.role, result: report.ok ? "ok" : "issues" });
             sendAdminJson(200, { ok: true, report });
           } catch (error) { jsonError(res, 500, "doctor_error", String(error?.message || error)); }
           return;
         }
         if (incoming.pathname === DASHBOARD_RESTART_PATH) {
+          if (!allow(session, "restart")) return;
           if (!relayConfigPath) {
             jsonError(res, 503, "relay_config_unavailable", "relay config path unavailable; start relay via the CLI");
             return;
@@ -589,7 +610,7 @@ export function createRelayServer(rawConfig, { logger = () => {}, stateRoot = nu
             return;
           }
           restartScheduled = true;
-          appendDashboardAudit(stateRoot, { action: "relay.restart", result: "scheduled" });
+          appendDashboardAudit(stateRoot, { action: "relay.restart", role: session.role, result: "scheduled" });
           sendAdminJson(202, { ok: true, restarting: true, pid: process.pid, note: "administrator session will be invalidated after restart" });
           setTimeout(() => {
             try {

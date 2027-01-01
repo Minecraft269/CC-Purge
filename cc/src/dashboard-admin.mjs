@@ -136,6 +136,7 @@ function auditRecord(entry) {
     action: String(entry?.action || "").slice(0, 64),
     result: String(entry?.result || "ok").slice(0, 32)
   };
+  if (typeof entry?.role === "string") record.role = entry.role.slice(0, 24);
   if (Array.isArray(entry?.fields)) record.fields = entry.fields.filter((item) => typeof item === "string").slice(0, 64).map((item) => item.slice(0, 120));
   if (typeof entry?.backup === "string") record.backup = entry.backup.slice(0, 80);
   if (typeof entry?.safety === "string") record.safety = entry.safety.slice(0, 80);

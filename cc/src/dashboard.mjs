@@ -212,7 +212,7 @@ export function buildDashboardSnapshot({ config, stats, stateRoot = null, server
     schemaVersion: 1,
     generatedAt: now,
     version: VERSION,
-    readOnly: !(auth && auth.authenticated),
+    readOnly: !(auth && Array.isArray(auth.permissions) && auth.permissions.some((permission) => String(permission).startsWith("write"))),
     auth: auth || { authenticated: false, writesAvailable: false, relayWritesAvailable: false },
     relay: {
       version: VERSION,
@@ -365,12 +365,12 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
       </div>
       <button id="unlockBtn" type="button">解锁编辑</button>
     </div>
-    <div class="muted" style="font-size:13px">密钥获取：<code>cc-purge relay dashboard --show-token</code>；不会保存到 localStorage，也不会出现在 URL 中。</div>
+    <div class="muted" style="font-size:13px">密钥获取：<code>cc-purge relay dashboard --show-token</code>（默认 admin，可加 <code>--role operator|viewer</code>）；不会保存到 localStorage，也不会出现在 URL 中。</div>
     <div id="unlockMessage" class="notice"></div>
   </div>
   <div id="adminUnlocked" hidden>
     <div class="bar">
-      <span class="pill ok">管理员已解锁</span>
+      <span id="adminRolePill" class="pill ok">管理员已解锁</span>
       <button id="lockBtn" class="secondary" type="button">锁定</button>
     </div>
     <div id="adminMessage" class="notice"></div>
@@ -410,6 +410,7 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
     </details>
     <details>
       <summary>管理员操作审计</summary>
+      <div class="bar"><input id="auditFilter" type="text" placeholder="筛选动作 / 角色 / 字段 / 备份 ID" style="max-width:380px"></div>
       <div id="auditList"></div>
       <div class="muted" style="font-size:13px;margin-top:8px">仅记录时间、动作、字段名和结果，不记录配置值、密钥或请求内容。</div>
     </details>
@@ -445,6 +446,9 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
   var lastData = null;
   var saving = false;
   var adminBaseline = null;
+  var adminPermissions = [];
+  var adminAuditEntries = [];
+  var auditFilterValue = "";
   function E(id) { return document.getElementById(id); }
   function val(v) {
     if (v === true) return "ON";
@@ -530,6 +534,9 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
   function splitList(text) {
     return String(text || "").split(/[,，\\n]/).map(function (item) { return item.trim(); }).filter(Boolean);
   }
+  function can(permission) {
+    return adminPermissions.indexOf(permission) !== -1;
+  }
   var CONFIG_FIELDS = [
     ["enabled", "插件启用", "bool"],
     ["injection.main", "注入主层", "bool"],
@@ -588,6 +595,7 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
       }
       input.setAttribute("data-config-key", key);
       input.setAttribute("data-config-type", type);
+      input.disabled = !can("writeConfig");
       input.addEventListener("input", updateConfigDiff);
       input.addEventListener("change", updateConfigDiff);
       form.appendChild(wrap);
@@ -672,6 +680,7 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
         var checkbox = document.createElement("input");
         checkbox.type = "checkbox";
         checkbox.checked = entry[2];
+        checkbox.disabled = !can("writeRelay");
         checkbox.setAttribute("data-relay-route", route.name);
         checkbox.setAttribute("data-relay-key", entry[0]);
         label.appendChild(checkbox);
@@ -715,7 +724,7 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
       row.appendChild(meta);
       var actions = document.createElement("div");
       actions.className = "button-row";
-      if (!backup.damaged && backup.files !== null && backup.files !== undefined) {
+      if (can("writeBackup") && !backup.damaged && backup.files !== null && backup.files !== undefined) {
         var button = document.createElement("button");
         button.type = "button";
         button.className = "secondary";
@@ -751,38 +760,44 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
         });
         actions.appendChild(downloadButton);
       }
-      var deleteButton = document.createElement("button");
-      deleteButton.type = "button";
-      deleteButton.className = "secondary";
-      deleteButton.textContent = "删除";
-      deleteButton.addEventListener("click", async function () {
-        if (!window.confirm("删除备份 " + backup.id + "？此操作不可撤销。")) return;
-        try {
-          await apiPost("/__cc_purge/api/backup/delete", { id: backup.id });
-          setNotice("adminMessage", "备份已删除：" + backup.id, "ok");
-          adminLoaded = false;
-          await load();
-        } catch (error) { setNotice("adminMessage", "删除失败：" + error.message, "bad"); }
-      });
-      actions.appendChild(deleteButton);
+      if (can("writeBackup")) {
+        var deleteButton = document.createElement("button");
+        deleteButton.type = "button";
+        deleteButton.className = "secondary";
+        deleteButton.textContent = "删除";
+        deleteButton.addEventListener("click", async function () {
+          if (!window.confirm("删除备份 " + backup.id + "？此操作不可撤销。")) return;
+          try {
+            await apiPost("/__cc_purge/api/backup/delete", { id: backup.id });
+            setNotice("adminMessage", "备份已删除：" + backup.id, "ok");
+            adminLoaded = false;
+            await load();
+          } catch (error) { setNotice("adminMessage", "删除失败：" + error.message, "bad"); }
+        });
+        actions.appendChild(deleteButton);
+      }
       row.appendChild(actions);
       list.appendChild(row);
     });
   }
   function renderAudit(entries) {
+    adminAuditEntries = entries || [];
     var list = E("auditList");
     list.textContent = "";
-    if (!entries || !entries.length) {
-      list.textContent = "暂无管理员操作记录";
+    var filtered = adminAuditEntries.filter(function (entry) {
+      return !auditFilterValue || JSON.stringify(entry).toLowerCase().indexOf(auditFilterValue) !== -1;
+    });
+    if (!filtered.length) {
+      list.textContent = adminAuditEntries.length ? "没有匹配的审计记录" : "暂无管理员操作记录";
       return;
     }
-    entries.forEach(function (entry) {
+    filtered.forEach(function (entry) {
       var row = document.createElement("div");
       row.className = "backup-row";
       var meta = document.createElement("div");
       meta.className = "backup-meta";
       var action = document.createElement("strong");
-      action.textContent = String(entry.action || "?") + " · " + String(entry.result || "");
+      action.textContent = String(entry.action || "?") + (entry.role ? " · " + String(entry.role) : "") + " · " + String(entry.result || "");
       var detail = document.createElement("span");
       var parts = [String(entry.at || "")];
       if (entry.fields && entry.fields.length) parts.push("字段: " + entry.fields.join(", "));
@@ -837,14 +852,17 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
   }
   function renderAdmin(admin, auth) {
     var unlocked = Boolean(auth && auth.authenticated);
+    adminPermissions = unlocked && Array.isArray(auth.permissions) ? auth.permissions : [];
     E("adminLocked").hidden = unlocked;
     E("adminUnlocked").hidden = !unlocked;
     E("modePill").textContent = unlocked ? "管理员会话" : "只读本地视图";
     E("modePill").className = "pill" + (unlocked ? " warn" : "");
     if (!unlocked) {
       adminLoaded = false;
+      adminPermissions = [];
       return;
     }
+    E("adminRolePill").textContent = "角色：" + String(auth.role || "admin") + " · 权限：" + (adminPermissions.join(", ") || "readAdmin");
     if (adminLoaded) return;
     if (!admin || admin.error) {
       setNotice("adminMessage", "配置不可用：" + (admin && admin.error ? admin.error : "无管理员数据"), "bad");
@@ -858,6 +876,16 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
     renderRelayForm();
     renderBackups(admin.backups || []);
     renderAudit(admin.audit || []);
+    E("saveConfigBtn").hidden = !can("writeConfig");
+    E("configDiff").hidden = !can("writeConfig");
+    E("saveRelayBtn").hidden = !can("writeRelay");
+    E("createBackupBtn").hidden = !can("writeBackup");
+    E("saveBackupPolicyBtn").hidden = !can("writeBackup");
+    E("pruneBackupsBtn").hidden = !can("writeBackup");
+    E("backupKeep").disabled = !can("writeBackup");
+    E("backupAuto").disabled = !can("writeBackup");
+    E("runDoctorBtn").hidden = !can("doctor");
+    E("restartRelayBtn").hidden = !can("restart");
     if (admin.backupPolicy) {
       E("backupKeep").value = admin.backupPolicy.keep;
       E("backupAuto").checked = admin.backupPolicy.autoPrune !== false;
@@ -975,6 +1003,10 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
   }
   E("refresh").addEventListener("click", load);
   auto.addEventListener("change", schedule);
+  E("auditFilter").addEventListener("input", function () {
+    auditFilterValue = String(E("auditFilter").value || "").trim().toLowerCase();
+    renderAudit(adminAuditEntries);
+  });
   E("unlockBtn").addEventListener("click", async function () {
     var token = E("adminToken").value;
     if (!token) { setNotice("unlockMessage", "请输入管理员密钥", "bad"); return; }
