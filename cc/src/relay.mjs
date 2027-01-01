@@ -23,6 +23,7 @@ import { createDashboardAuth } from "./dashboard-auth.mjs";
 import { appendDashboardAudit, applyDashboardConfigUpdates, createDashboardBackup, dashboardAdminConfig, dashboardBackupPolicy, dashboardBackups, deleteDashboardBackup, pruneDashboardBackups, readDashboardBackupBundle, recentDashboardAudit, restoreDashboardBackup, setDashboardBackupPolicy } from "./dashboard-admin.mjs";
 import { relayDoctor } from "./relay-doctor.mjs";
 import { deleteUserSkill, listUserSkills, readUserSkill, resolveUserSkillsDir, saveUserSkill } from "./user-skills.mjs";
+import { applyRequestTransforms, normalizeRequestTransforms } from "./request-transforms.mjs";
 
 export class RelayConfigError extends Error {
   constructor(message) { super(message); this.name = "RelayConfigError"; }
@@ -74,6 +75,14 @@ export function normalizeRelayConfig(raw) {
       if (format !== "anthropic") throw new RelayConfigError(`relay route ${name} appendSystemText requires format anthropic`);
       rewrite = { appendSystemText: text };
     }
+    let transforms;
+    if (route.transforms !== undefined) {
+      transforms = normalizeRequestTransforms(route.transforms, {
+        format,
+        label: `relay route ${name}.transforms`,
+        fail: (message) => { throw new RelayConfigError(message); }
+      });
+    }
     let shadow;
     if (route.shadow !== undefined) {
       if (typeof route.shadow !== "boolean" && (!route.shadow || typeof route.shadow !== "object")) throw new RelayConfigError(`relay route ${name} shadow must be boolean or object`);
@@ -96,7 +105,7 @@ export function normalizeRelayConfig(raw) {
       if (enabled && format !== "anthropic") throw new RelayConfigError(`relay route ${name} earlyRetry requires format anthropic`);
       if (enabled) earlyRetry = { maxRetries, reasoningPrefixChars, maxBufferBytes };
     }
-    routes[name] = { upstream: upstream.toString().replace(/\/+$/, ""), format, ...(rewrite ? { rewrite } : {}), ...(shadow ? { shadow } : {}), ...(earlyRetry ? { earlyRetry } : {}) };
+    routes[name] = { upstream: upstream.toString().replace(/\/+$/, ""), format, ...(rewrite ? { rewrite } : {}), ...(transforms ? { transforms } : {}), ...(shadow ? { shadow } : {}), ...(earlyRetry ? { earlyRetry } : {}) };
   }
   if (!Object.keys(routes).length) throw new RelayConfigError("relay config requires at least one route");
   return { schemaVersion: 1, listen: { host, port }, timeoutMs, routes };
@@ -351,7 +360,7 @@ export function createRelayServer(rawConfig, { logger = () => {}, stateRoot = nu
   let restartScheduled = false;
   const userSkillsDir = skillsDir || (stateRoot ? resolveUserSkillsDir({ stateRoot, env: process.env }) : null);
   const auth = createDashboardAuth({ stateRoot });
-  const stats = { observedStreams: 0, completedStreams: 0, reasoningRefusalMatches: 0, textRefusalMatches: 0, toolUseStreams: 0, lastShadow: null, earlyRetryRequests: 0, earlyRetryAttempts: 0, earlyRetryAborted: 0, earlyRetryExhausted: 0, earlyRetryBufferOverflows: 0 };
+  const stats = { observedStreams: 0, completedStreams: 0, reasoningRefusalMatches: 0, textRefusalMatches: 0, toolUseStreams: 0, lastShadow: null, earlyRetryRequests: 0, earlyRetryAttempts: 0, earlyRetryAborted: 0, earlyRetryExhausted: 0, earlyRetryBufferOverflows: 0, transformRequests: 0, transformApplied: 0, transformConditionSkipped: 0, transformSystemChanges: 0, transformToolsRemoved: 0, transformToolNotes: 0 };
   const server = http.createServer(async (req, res) => {
     const started = Date.now();
     let routeName = "";
@@ -382,9 +391,10 @@ export function createRelayServer(rawConfig, { logger = () => {}, stateRoot = nu
           if (authenticated && stateRoot) {
             const view = dashboardAdminConfig(stateRoot);
             const userSkills = userSkillsDir ? listUserSkills(userSkillsDir) : { ok: false, count: 0, items: [] };
+            const routeTransforms = Object.fromEntries(Object.entries(config.routes).map(([name, route]) => [name, route.transforms ?? null]));
             admin = view.ok
-              ? { config: view.config, mtimeMs: view.mtimeMs, backups: dashboardBackups(stateRoot), backupPolicy: dashboardBackupPolicy(stateRoot), audit: recentDashboardAudit(stateRoot), userSkills }
-              : { error: view.error, mtimeMs: null, backups: dashboardBackups(stateRoot), backupPolicy: dashboardBackupPolicy(stateRoot), audit: recentDashboardAudit(stateRoot), userSkills };
+              ? { config: view.config, mtimeMs: view.mtimeMs, backups: dashboardBackups(stateRoot), backupPolicy: dashboardBackupPolicy(stateRoot), audit: recentDashboardAudit(stateRoot), userSkills, routeTransforms }
+              : { error: view.error, mtimeMs: null, backups: dashboardBackups(stateRoot), backupPolicy: dashboardBackupPolicy(stateRoot), audit: recentDashboardAudit(stateRoot), userSkills, routeTransforms };
           }
           sendDashboardJson(res, buildDashboardSnapshot({
             config, stats, stateRoot, serverStartedAt,
@@ -585,7 +595,7 @@ export function createRelayServer(rawConfig, { logger = () => {}, stateRoot = nu
               const route = next.routes[name];
               if (!route) throw new Error(`unknown route: ${name}`);
               if (!changes || typeof changes !== "object" || Array.isArray(changes)) throw new Error("route changes must be an object");
-              for (const key of Object.keys(changes)) if (key !== "shadow" && key !== "earlyRetry") throw new Error(`route setting is not editable: ${key}`);
+              for (const key of Object.keys(changes)) if (key !== "shadow" && key !== "earlyRetry" && key !== "transforms") throw new Error(`route setting is not editable: ${key}`);
               if (typeof changes.shadow === "boolean") {
                 route.shadow = {
                   enabled: changes.shadow,
@@ -600,6 +610,15 @@ export function createRelayServer(rawConfig, { logger = () => {}, stateRoot = nu
                     maxBufferBytes: route.earlyRetry?.maxBufferBytes ?? 4194304
                   };
                 } else delete route.earlyRetry;
+              }
+              if (Object.prototype.hasOwnProperty.call(changes, "transforms")) {
+                const normalized = normalizeRequestTransforms(changes.transforms, {
+                  format: route.format,
+                  label: `relay route ${name}.transforms`,
+                  fail: (message) => { throw new Error(message); }
+                });
+                if (normalized) route.transforms = normalized;
+                else delete route.transforms;
               }
             }
             const saved = saveRelayConfig(relayConfigPath, next);
@@ -674,10 +693,11 @@ export function createRelayServer(rawConfig, { logger = () => {}, stateRoot = nu
       target.search = incoming.search;
       const headers = outgoingHeaders(req);
       let body = null;
-      if (route.rewrite || route.earlyRetry) {
-        if (req.method !== "POST") { jsonError(res, 405, "invalid_request_error", "cc-purge relay rewrite/earlyRetry supports POST only"); return; }
+      let parsedRequest = null;
+      if (route.rewrite || route.earlyRetry || route.transforms) {
+        if (req.method !== "POST") { jsonError(res, 405, "invalid_request_error", "cc-purge relay rewrite/earlyRetry/transforms supports POST only"); return; }
         const encoding = String(req.headers["content-encoding"] || "identity").toLowerCase();
-        if (encoding !== "identity") { jsonError(res, 415, "invalid_request_error", "cc-purge relay cannot rewrite or retry an encoded request body"); return; }
+        if (encoding !== "identity") { jsonError(res, 415, "invalid_request_error", "cc-purge relay cannot rewrite, retry or transform an encoded request body"); return; }
         const raw = await readBody(req, 32 * 1024 * 1024);
         let parsed;
         try { parsed = JSON.parse(raw.toString("utf8")); }
@@ -687,10 +707,28 @@ export function createRelayServer(rawConfig, { logger = () => {}, stateRoot = nu
           try { appendAnthropicSystem(parsed, route.rewrite.appendSystemText); }
           catch { jsonError(res, 400, "invalid_request_error", "cc-purge relay cannot rewrite this system field"); return; }
         }
+        parsedRequest = parsed;
         body = Buffer.from(JSON.stringify(parsed), "utf8");
         delete headers["content-length"];
         delete headers["transfer-encoding"];
         Object.assign(headers, outgoingHeaders(req, { rewritten: true, bodyLength: body.length }));
+      }
+      if (route.transforms) {
+        stats.transformRequests += 1;
+        const transformed = applyRequestTransforms(parsedRequest, route.transforms, {
+          path: suffix,
+          model: typeof parsedRequest.model === "string" ? parsedRequest.model : ""
+        });
+        if (!transformed.conditionMatched) stats.transformConditionSkipped += 1;
+        else {
+          stats.transformApplied += 1;
+          if (transformed.systemChanged) stats.transformSystemChanges += 1;
+          stats.transformToolsRemoved += transformed.toolsRemoved;
+          stats.transformToolNotes += transformed.toolNotes;
+        }
+        body = Buffer.from(JSON.stringify(parsedRequest), "utf8");
+        headers["content-length"] = String(body.length);
+        delete headers["transfer-encoding"];
       }
       const transport = target.protocol === "https:" ? https : http;
       if (route.earlyRetry) {

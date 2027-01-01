@@ -18,6 +18,8 @@
 | 社区更新 / 版本自检 / 维护面板 | CC-Purge 已有 `doctor`、`backup`、Relay doctor、Dashboard 自检与管理员维护；插件安装/更新走 Claude Code 官方 CLI 与 GitHub Fork PR | 以 CC-Purge 自有维护链路替代社区更新器 |
 | 独立的本地浏览器界面 | 已实现自定义现代 Dashboard（非照搬原版），带角色权限、审计、配置/规则/备份/Relay 管理 | 已实现 |
 
+> 0.31.0 补充：Relay 现支持可配置请求变换（`system` 的 prepend/append/replaceSections、`tools` 的 remove/descriptionNotes、`when.models/paths` 条件）。这意味着 DSH 补丁里“纯提示词/模型可见工具描述”的一部分能力可以在请求层做等价实现，不需要修改宿主安装目录；但工具权限、审批、sandbox 执行、读取/深度上限、UI、rewind、安装器等客户端行为仍不能通过 Relay 复刻。
+
 ## Compaction guard 的具体边界
 
 - `PreCompact` / `PostCompact` 会写入审计，并在 PostCompact 清空会话的 `injectedHash`。
