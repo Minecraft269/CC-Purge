@@ -312,6 +312,8 @@ button.secondary:hover { border-color:var(--accent); }
 .route-row label { display:flex; align-items:center; gap:6px; font-size:13px; }
 .backup-meta { display:flex; flex-direction:column; gap:2px; font-size:13px; }
 .backup-meta span { color:var(--muted); font-size:12px; }
+.diff-box { margin-top:12px; padding:10px 12px; border:1px dashed var(--line); border-radius:9px; background:color-mix(in srgb, var(--bg) 65%, var(--card)); color:var(--muted); font-family:ui-monospace, SFMono-Regular, Consolas, monospace; font-size:12px; white-space:pre-wrap; max-height:220px; overflow:auto; }
+.diff-box.changed { border-color:color-mix(in srgb, var(--accent) 40%, var(--line)); color:var(--text); }
 code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5px; border-radius:5px; font-size:12px; }
 .admin-lock { display:flex; flex-wrap:wrap; align-items:flex-end; gap:10px; margin-top:10px; }
 .admin-lock .form-field { flex:1 1 280px; }
@@ -369,6 +371,7 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
     <details open>
       <summary>插件配置（可编辑）</summary>
       <div id="configForm" class="form-grid"></div>
+      <div id="configDiff" class="diff-box">尚未修改</div>
       <div class="button-row">
         <button id="saveConfigBtn" type="button">保存配置</button>
         <span class="muted" style="font-size:13px">保存前自动创建备份；字段经过现有 schema 校验，失败不会写入。</span>
@@ -418,6 +421,7 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
   var adminMtime = null;
   var lastData = null;
   var saving = false;
+  var adminBaseline = null;
   function E(id) { return document.getElementById(id); }
   function val(v) {
     if (v === true) return "ON";
@@ -561,6 +565,8 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
       }
       input.setAttribute("data-config-key", key);
       input.setAttribute("data-config-type", type);
+      input.addEventListener("input", updateConfigDiff);
+      input.addEventListener("change", updateConfigDiff);
       form.appendChild(wrap);
     });
   }
@@ -585,6 +591,42 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
       }
     }
     return updates;
+  }
+  function collectChangedConfig() {
+    var all = collectConfigForm();
+    var changed = {};
+    var diffs = [];
+    CONFIG_FIELDS.forEach(function (definition) {
+      var key = definition[0];
+      var oldValue = getPath(adminBaseline || {}, key);
+      var newValue = all[key];
+      if (JSON.stringify(oldValue) === JSON.stringify(newValue)) return;
+      changed[key] = newValue;
+      var oldText = JSON.stringify(oldValue);
+      var newText = JSON.stringify(newValue);
+      if (oldText === undefined) oldText = "—";
+      if (oldText.length > 220) oldText = oldText.slice(0, 217) + "…";
+      if (newText.length > 220) newText = newText.slice(0, 217) + "…";
+      diffs.push(key + ": " + oldText + " → " + newText);
+    });
+    return { changed: changed, diffs: diffs };
+  }
+  function updateConfigDiff() {
+    var box = E("configDiff");
+    if (!box) return;
+    try {
+      var result = collectChangedConfig();
+      if (!result.diffs.length) {
+        box.textContent = "尚未修改";
+        box.className = "diff-box";
+      } else {
+        box.textContent = result.diffs.join("\\n");
+        box.className = "diff-box changed";
+      }
+    } catch (error) {
+      box.textContent = "预览错误：" + error.message;
+      box.className = "diff-box changed";
+    }
   }
   function renderRelayForm() {
     var form = E("relayForm");
@@ -711,7 +753,9 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
       return;
     }
     adminMtime = admin.mtimeMs;
+    adminBaseline = admin.config || {};
     buildConfigForm(admin.config || {});
+    updateConfigDiff();
     renderRelayForm();
     renderBackups(admin.backups || []);
     renderAudit(admin.audit || []);
@@ -851,8 +895,12 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
     if (saving) return;
     saving = true;
     try {
-      var updates = collectConfigForm();
-      var result = await apiPost("/__cc_purge/api/config", { updates: updates, expectedMtimeMs: adminMtime });
+      var change = collectChangedConfig();
+      if (!Object.keys(change.changed).length) {
+        setNotice("adminMessage", "没有改动可保存。", "");
+        return;
+      }
+      var result = await apiPost("/__cc_purge/api/config", { updates: change.changed, expectedMtimeMs: adminMtime });
       setNotice("adminMessage", "配置已保存" + (result.backup ? "，写入前备份 " + result.backup : ""), "ok");
       adminMtime = result.mtimeMs;
       adminLoaded = false;
