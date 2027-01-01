@@ -1,5 +1,7 @@
-// Read-only local dashboard served by the loopback relay. It never exposes
-// credentials, prompts, system additions, reasoning, replies or tool inputs.
+// Read-only local dashboard served by the loopback relay. Public views never
+// expose credentials, configured prompt text, reasoning, replies or tool
+// inputs. The administrator-only opt-in request capture is memory-only and is
+// never included in read-only snapshots.
 import fs from "node:fs";
 import path from "node:path";
 import { loadConfig } from "./config.mjs";
@@ -25,6 +27,7 @@ export const DASHBOARD_RESTART_PATH = "/__cc_purge/api/relay/restart";
 export const DASHBOARD_SKILLS_READ_PATH = "/__cc_purge/api/skills/read";
 export const DASHBOARD_SKILLS_SAVE_PATH = "/__cc_purge/api/skills/save";
 export const DASHBOARD_SKILLS_DELETE_PATH = "/__cc_purge/api/skills/delete";
+export const DASHBOARD_CAPTURE_PATH = "/__cc_purge/api/capture";
 
 const READINESS_TTL_MS = 300000;
 const integer = (value, fallback = 0) => Number.isInteger(value) && value >= 0 ? value : fallback;
@@ -312,6 +315,7 @@ dd { margin:0; overflow-wrap:anywhere; }
 details { margin-top:12px; }
 summary { cursor:pointer; font-weight:600; }
 pre { background:color-mix(in srgb, var(--bg) 70%, var(--card)); border:1px solid var(--line); border-radius:8px; padding:12px; overflow:auto; max-height:440px; font-size:12px; line-height:1.45; }
+.capture-pre { white-space:pre-wrap; overflow-wrap:anywhere; max-height:520px; }
 footer { margin-top:18px; font-size:13px; color:var(--muted); }
 .loading { opacity:0.5; }
 [hidden] { display:none !important; }
@@ -412,6 +416,32 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
       <div class="muted" style="font-size:13px">仅 Anthropic 路由；配置 system prepend/append/replaceSections、tools remove/descriptionNotes 与 when.models/paths。保存后热重载；留空表示关闭该 route 变换。</div>
       <div id="transformForm"></div>
     </details>
+    <details id="captureSection" hidden>
+      <summary>真实请求捕获（仅 admin · 默认关闭 · 仅内存）</summary>
+      <div class="muted" style="font-size:13px">开启后仅在当前 Relay 内存保存真实请求（认证类请求头脱敏）与正文预览；关闭、到期或 Relay 重启立即清空，不写入日志或磁盘。正文可能包含对话中的敏感信息，密钥/密码类正文不会自动脱敏，请只在调试时短暂开启。</div>
+      <div class="form-grid" style="margin-top:10px">
+        <div class="form-field"><label for="captureTtl">有效期（秒，60-3600）</label><input id="captureTtl" type="number" min="60" max="3600" step="60" value="600"></div>
+        <div class="form-field"><label for="captureMaxEntries">最多保留条数（1-50）</label><input id="captureMaxEntries" type="number" min="1" max="50" step="1" value="20"></div>
+        <div class="form-field"><label for="captureMaxBodyBytes">单条正文上限（字节，4096-1048576）</label><input id="captureMaxBodyBytes" type="number" min="4096" max="1048576" step="1024" value="524288"></div>
+      </div>
+      <div class="muted" style="font-size:12px;margin-top:6px">内存预算上限 64 MB，过大的“条数 × 正文上限”组合会被拒绝；超出单条上限的正文会截断并标注。</div>
+      <div class="button-row">
+        <button id="enableCaptureBtn" type="button">开启捕获</button>
+        <button id="disableCaptureBtn" type="button" class="secondary">关闭并清空</button>
+        <button id="clearCaptureBtn" type="button" class="secondary">清空条目</button>
+        <button id="refreshCaptureBtn" type="button" class="secondary">刷新</button>
+      </div>
+      <div id="captureStatus" class="notice"></div>
+      <div id="captureList" class="backup-list"></div>
+      <div id="captureViewer" hidden style="margin-top:12px">
+        <div class="bar">
+          <strong id="captureViewerTitle">捕获详情</strong>
+          <button id="downloadCaptureBtn" type="button" class="secondary">下载 JSON</button>
+          <button id="closeCaptureViewerBtn" type="button" class="secondary">关闭详情</button>
+        </div>
+        <div id="captureBody"></div>
+      </div>
+    </details>
     <details>
       <summary>备份与恢复</summary>
       <div id="backupList"></div>
@@ -479,7 +509,7 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
 <details class="card"><summary>原始 JSON ✅ 已脱敏</summary><pre id="raw"></pre></details>
 <footer>
   仅绑定 127.0.0.1；只读页面无需密钥，写入操作仅在管理员密钥解锁后可用。数据来自当前 relay 进程、插件配置文件和 Mod 写入的计数型快照文件。<br>
-  本页面不会在只读快照中发送 token、system 追加正文、reasoning、模型回复、工具参数或原始请求/响应内容；管理员会话才可读取可编辑配置与备份元数据。
+  只读快照不会包含 token、system 追加正文、reasoning、模型回复、工具参数或原始请求/响应内容；管理员会话才可读取可编辑配置与备份元数据。管理员可显式开启仅内存的真实请求捕获，正文仅通过管理员详情接口按条读取。
 </footer>
 </main>
 <script>
@@ -497,6 +527,9 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
   var auditFilterValue = "";
   var skillEditingCreate = false;
   var adminRouteTransforms = {};
+  var captureState = null;
+  var captureViewId = null;
+  var captureViewerData = null;
   function E(id) { return document.getElementById(id); }
   function val(v) {
     if (v === true) return "ON";
@@ -511,6 +544,17 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
     var m = Math.floor(s / 60);
     if (m < 60) return m + " 分钟前";
     return Math.floor(m / 60) + " 小时前";
+  }
+  function pad2(n) { return n < 10 ? "0" + n : String(n); }
+  function localTime(value) {
+    if (!value) return "—";
+    var date = new Date(value);
+    if (isNaN(date.getTime())) return String(value);
+    var offset = -date.getTimezoneOffset();
+    var sign = offset >= 0 ? "+" : "-";
+    var hours = Math.floor(Math.abs(offset) / 60);
+    var minutes = Math.abs(offset) % 60;
+    return date.getFullYear() + "-" + pad2(date.getMonth() + 1) + "-" + pad2(date.getDate()) + " " + pad2(date.getHours()) + ":" + pad2(date.getMinutes()) + ":" + pad2(date.getSeconds()) + " (UTC" + sign + pad2(hours) + ":" + pad2(minutes) + ")";
   }
   function addKv(dl, label, value) {
     var dt = document.createElement("dt");
@@ -795,6 +839,128 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
       form.appendChild(wrap);
     });
   }
+  function prettyMaybe(text) {
+    if (text === null || text === undefined) return "";
+    try { return JSON.stringify(JSON.parse(String(text)), null, 2); } catch (error) { return String(text); }
+  }
+  function appendCaptureBlock(parent, title, text) {
+    var label = document.createElement("div");
+    label.className = "muted";
+    label.style.marginTop = "10px";
+    label.style.fontWeight = "600";
+    label.textContent = title;
+    var pre = document.createElement("pre");
+    pre.className = "capture-pre";
+    pre.textContent = String(text === null || text === undefined ? "" : text);
+    parent.appendChild(label);
+    parent.appendChild(pre);
+  }
+  function closeCaptureViewer() {
+    captureViewId = null;
+    captureViewerData = null;
+    E("captureViewer").hidden = true;
+    E("captureBody").textContent = "";
+  }
+  function renderCaptureViewer(record) {
+    var body = E("captureBody");
+    body.textContent = "";
+    E("captureViewer").hidden = false;
+    var statusText = record.status === null || record.status === undefined ? "进行中" : "HTTP " + record.status;
+    E("captureViewerTitle").textContent = localTime(record.startedAt) + " · " + record.method + " " + record.route + " · " + statusText + (record.model ? " · " + record.model : "");
+    var inbound = record.inbound || {};
+    var upstream = record.upstream || null;
+    var bits = ["路径 " + record.path, "耗时 " + record.durationMs + " ms", "原始 " + (inbound.bytes || 0) + " B"];
+    if (upstream) bits.push("上游 " + upstream.bytes + " B" + (upstream.changed ? "（Relay 已改写）" : ""));
+    if (record.aborted) bits.push("已中断");
+    if (inbound.truncated || (upstream && upstream.truncated)) bits.push("正文已截断");
+    var summary = document.createElement("div");
+    summary.className = "muted";
+    summary.style.fontSize = "12px";
+    summary.textContent = bits.join(" · ");
+    body.appendChild(summary);
+    appendCaptureBlock(body, "请求头（认证类字段已脱敏）", JSON.stringify(record.headers || {}, null, 2));
+    if (inbound.omittedReason) {
+      appendCaptureBlock(body, "原始请求正文未捕获", inbound.omittedReason);
+    } else if (inbound.body === null || inbound.body === undefined) {
+      appendCaptureBlock(body, "原始请求正文", "（无请求体）");
+    } else {
+      appendCaptureBlock(body, "原始请求正文（Claude Code 发出" + (inbound.truncated ? " · 已截断" : "") + "）", prettyMaybe(inbound.body));
+    }
+    if (upstream && upstream.changed) {
+      appendCaptureBlock(body, "发往上游的请求正文（Relay 改写后" + (upstream.truncated ? " · 已截断" : "") + "）", prettyMaybe(upstream.body || ""));
+    }
+  }
+  async function openCapture(id) {
+    try {
+      var result = await apiPost("/__cc_purge/api/capture", { action: "read", id: id });
+      captureViewId = id;
+      captureViewerData = result.record;
+      renderCaptureViewer(result.record);
+      E("captureViewer").scrollIntoView({ block: "nearest" });
+    } catch (error) {
+      setNotice("adminMessage", "读取捕获失败：" + error.message, "bad");
+    }
+  }
+  function renderCapture(state) {
+    captureState = state || { enabled: false, entries: [], count: 0, maxEntries: 0, maxBodyBytes: 0 };
+    var status = captureState.enabled
+      ? "捕获中 · 剩余 " + Math.ceil((captureState.remainingMs || 0) / 1000) + " 秒 · 已保存 " + (captureState.count || 0) + " / " + captureState.maxEntries + " 条 · 单条上限 " + captureState.maxBodyBytes + " 字节"
+      : "未开启（默认关闭；关闭、到期或 Relay 重启立即清空）";
+    E("captureStatus").textContent = status;
+    var list = E("captureList");
+    list.textContent = "";
+    var entries = Array.isArray(captureState.entries) ? captureState.entries : [];
+    if (!entries.length) {
+      list.textContent = captureState.enabled ? "暂无捕获条目；发送一次真实请求后会出现在这里。" : "捕获未开启";
+    }
+    entries.forEach(function (entry) {
+      var row = document.createElement("div");
+      row.className = "backup-row";
+      var meta = document.createElement("div");
+      meta.className = "backup-meta";
+      var title = document.createElement("strong");
+      var statusText = entry.status === null || entry.status === undefined ? (entry.aborted ? "已中断" : "进行中") : "HTTP " + entry.status;
+      title.textContent = localTime(entry.startedAt) + " · " + entry.method + " " + entry.route + " · " + statusText;
+      var detail = document.createElement("span");
+      var bits = [entry.path];
+      if (entry.model) bits.push("模型 " + entry.model);
+      if (entry.durationMs !== null && entry.durationMs !== undefined) bits.push(entry.durationMs + " ms");
+      bits.push("原始 " + (entry.inboundBytes || 0) + " B");
+      if (entry.upstreamBytes !== null && entry.upstreamBytes !== undefined) bits.push("上游 " + entry.upstreamBytes + " B" + (entry.upstreamChanged ? "（已改写）" : ""));
+      if (entry.inboundTruncated || entry.upstreamTruncated) bits.push("正文已截断");
+      if (entry.bodyOmittedReason) bits.push("未存正文：" + entry.bodyOmittedReason);
+      if (entry.aborted) bits.push("中断");
+      detail.textContent = bits.join(" · ");
+      meta.appendChild(title);
+      meta.appendChild(detail);
+      var actions = document.createElement("div");
+      actions.className = "button-row";
+      actions.style.marginTop = "0";
+      var view = document.createElement("button");
+      view.type = "button";
+      view.className = "secondary";
+      view.textContent = "查看";
+      view.addEventListener("click", function () { openCapture(entry.id); });
+      var remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "secondary";
+      remove.textContent = "删除";
+      remove.addEventListener("click", async function () {
+        if (!window.confirm("删除这条捕获？")) return;
+        try {
+          await apiPost("/__cc_purge/api/capture", { action: "delete", id: entry.id });
+          if (captureViewId === entry.id) closeCaptureViewer();
+          await load();
+        } catch (error) { setNotice("adminMessage", "删除捕获失败：" + error.message, "bad"); }
+      });
+      actions.appendChild(view);
+      actions.appendChild(remove);
+      row.appendChild(meta);
+      row.appendChild(actions);
+      list.appendChild(row);
+    });
+    if (captureViewId && !entries.some(function (entry) { return entry.id === captureViewId; })) closeCaptureViewer();
+  }
   function renderBackups(backups) {
     var list = E("backupList");
     list.textContent = "";
@@ -810,7 +976,7 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
       var id = document.createElement("strong");
       id.textContent = backup.id;
       var detail = document.createElement("span");
-      detail.textContent = String(backup.createdAt || "") + " · " + String(backup.reason || "") + " · " + (backup.files === null || backup.files === undefined ? "manifest 损坏" : backup.files + " 个文件");
+      detail.textContent = localTime(backup.createdAt) + " · " + String(backup.reason || "") + " · " + (backup.files === null || backup.files === undefined ? "manifest 损坏" : backup.files + " 个文件");
       meta.appendChild(id);
       meta.appendChild(detail);
       row.appendChild(meta);
@@ -891,7 +1057,7 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
       var action = document.createElement("strong");
       action.textContent = String(entry.action || "?") + (entry.role ? " · " + String(entry.role) : "") + " · " + String(entry.result || "");
       var detail = document.createElement("span");
-      var parts = [String(entry.at || "")];
+      var parts = [localTime(entry.at)];
       if (entry.fields && entry.fields.length) parts.push("字段: " + entry.fields.join(", "));
       if (entry.routes && entry.routes.length) parts.push("routes: " + entry.routes.join(", "));
       if (entry.backup) parts.push("备份: " + entry.backup);
@@ -1048,9 +1214,16 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
     if (!unlocked) {
       adminLoaded = false;
       adminPermissions = [];
+      E("captureSection").hidden = true;
+      if (captureViewId) closeCaptureViewer();
       return;
     }
     E("adminRolePill").textContent = "角色：" + String(auth.role || "admin") + " · 权限：" + (adminPermissions.join(", ") || "readAdmin");
+    var captureAllowed = can("readCapture") && Boolean(admin && admin.capture);
+    E("captureSection").hidden = !captureAllowed;
+    if (captureAllowed) renderCapture(admin.capture);
+    else if (captureViewId) closeCaptureViewer();
+    if (admin && !admin.error) renderAudit(admin.audit || []);
     if (adminLoaded) return;
     if (!admin || admin.error) {
       setNotice("adminMessage", "配置不可用：" + (admin && admin.error ? admin.error : "无管理员数据"), "bad");
@@ -1065,7 +1238,6 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
     renderRelayForm();
     renderTransformsForm();
     renderBackups(admin.backups || []);
-    renderAudit(admin.audit || []);
     renderUserSkills(admin.userSkills || { items: [] });
     closeSkillEditor();
     E("saveConfigBtn").hidden = !can("writeConfig");
@@ -1318,6 +1490,48 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
       await apiPost("/__cc_purge/api/relay/restart", {});
       await waitForRelayRestart(oldPid);
     } catch (error) { setNotice("adminMessage", "Relay 重启失败：" + error.message, "bad"); }
+  });
+  E("enableCaptureBtn").addEventListener("click", async function () {
+    var ttlSeconds = Number(E("captureTtl").value);
+    var maxEntries = Number(E("captureMaxEntries").value);
+    var maxBodyBytes = Number(E("captureMaxBodyBytes").value);
+    if (!window.confirm("开启真实请求捕获？仅在当前 Relay 内存保存，认证类请求头会脱敏，但正文可能包含敏感对话；关闭、到期或重启即清空。")) return;
+    try {
+      var result = await apiPost("/__cc_purge/api/capture", { action: "enable", ttlSeconds: ttlSeconds, maxEntries: maxEntries, maxBodyBytes: maxBodyBytes });
+      setNotice("adminMessage", "真实请求捕获已开启，仅保存在当前 Relay 内存。", "ok");
+      renderCapture(result.capture);
+    } catch (error) { setNotice("adminMessage", "开启捕获失败：" + error.message, "bad"); }
+  });
+  E("disableCaptureBtn").addEventListener("click", async function () {
+    try {
+      var result = await apiPost("/__cc_purge/api/capture", { action: "disable" });
+      closeCaptureViewer();
+      setNotice("adminMessage", "真实请求捕获已关闭并清空。", "ok");
+      renderCapture(result.capture);
+    } catch (error) { setNotice("adminMessage", "关闭捕获失败：" + error.message, "bad"); }
+  });
+  E("clearCaptureBtn").addEventListener("click", async function () {
+    if (!window.confirm("清空所有已捕获的真实请求？")) return;
+    try {
+      var result = await apiPost("/__cc_purge/api/capture", { action: "clear" });
+      closeCaptureViewer();
+      setNotice("adminMessage", "已清空捕获条目。", "ok");
+      renderCapture(result.capture);
+    } catch (error) { setNotice("adminMessage", "清空捕获失败：" + error.message, "bad"); }
+  });
+  E("refreshCaptureBtn").addEventListener("click", load);
+  E("closeCaptureViewerBtn").addEventListener("click", closeCaptureViewer);
+  E("downloadCaptureBtn").addEventListener("click", function () {
+    if (!captureViewerData) return;
+    var blob = new Blob([JSON.stringify(captureViewerData, null, 2)], { type: "application/json" });
+    var url = URL.createObjectURL(blob);
+    var anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = String(captureViewerData.id || "cc-purge-capture") + ".json";
+    document.body.appendChild(anchor);
+    anchor.click();
+    document.body.removeChild(anchor);
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
   });
   schedule();
   load();

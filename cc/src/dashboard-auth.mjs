@@ -12,7 +12,7 @@ export const ROLE_TOKEN_FILES = Object.freeze({
   viewer: "dashboard-viewer.key"
 });
 export const ROLE_PERMISSIONS = Object.freeze({
-  admin: Object.freeze(["readAdmin", "writeConfig", "writeRelay", "writeBackup", "writeSkills", "doctor", "restart"]),
+  admin: Object.freeze(["readAdmin", "writeConfig", "writeRelay", "writeBackup", "writeSkills", "doctor", "restart", "readCapture", "writeCapture"]),
   operator: Object.freeze(["readAdmin", "writeConfig", "writeRelay", "writeBackup", "writeSkills", "doctor"]),
   viewer: Object.freeze(["readAdmin"])
 });

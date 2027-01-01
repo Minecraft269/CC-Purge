@@ -592,16 +592,27 @@ test("dashboard roles enforce permissions and role-scoped token rotation", async
     assert.equal(adminSnap.auth.role, "admin");
     assert.equal(adminSnap.readOnly, false);
     assert.ok(adminSnap.auth.permissions.includes("restart"));
+    assert.ok(adminSnap.auth.permissions.includes("readCapture"));
+    assert.ok(adminSnap.auth.permissions.includes("writeCapture"));
+    assert.equal(adminSnap.admin.capture.enabled, false);
     const operatorSnap = await snapshot(operatorCookie);
     assert.equal(operatorSnap.auth.role, "operator");
     assert.equal(operatorSnap.readOnly, false);
     assert.ok(!operatorSnap.auth.permissions.includes("restart"));
+    assert.ok(!operatorSnap.auth.permissions.includes("readCapture"));
+    assert.ok(!operatorSnap.auth.permissions.includes("writeCapture"));
+    assert.equal(operatorSnap.admin.capture, undefined);
     const viewerSnap = await snapshot(viewerCookie);
     assert.equal(viewerSnap.auth.role, "viewer");
     assert.equal(viewerSnap.readOnly, true);
     assert.ok(viewerSnap.admin && viewerSnap.admin.config);
+    assert.ok(!viewerSnap.auth.permissions.includes("readCapture"));
+    assert.equal(viewerSnap.admin.capture, undefined);
     assert.equal((await adminPost("/__cc_purge/api/backup", {}, operatorCookie)).status, 200);
     assert.equal((await adminPost("/__cc_purge/api/relay/restart", {}, operatorCookie)).status, 403);
+    assert.equal((await adminPost("/__cc_purge/api/capture", { action: "enable" }, operatorCookie)).status, 403);
+    assert.equal((await adminPost("/__cc_purge/api/capture", { action: "enable" }, viewerCookie)).status, 403);
+    assert.equal((await adminPost("/__cc_purge/api/capture", { action: "read", id: "cap-demo-0123456789" }, operatorCookie)).status, 403);
     assert.equal((await adminPost("/__cc_purge/api/config", { updates: { enabled: false }, expectedMtimeMs: null }, viewerCookie)).status, 403);
     assert.equal((await adminPost("/__cc_purge/api/backup", {}, viewerCookie)).status, 403);
     assert.equal((await adminPost("/__cc_purge/api/backup/download", { id: "20260101-000000-abcdef" }, viewerCookie)).status, 403);
@@ -612,6 +623,153 @@ test("dashboard roles enforce permissions and role-scoped token rotation", async
     assert.equal((await snapshot(adminCookie)).auth.authenticated, true);
     assert.equal((await snapshot(viewerCookie)).auth.authenticated, true);
   } finally { await close(relay); cleanupTempRoot(root); }
+});
+
+test("relay request capture is admin-only, memory-only, redacted and clears on disable", async () => {
+  const root = makeTempRoot("relay-capture");
+  const stateRoot = path.join(root, "state");
+  fs.mkdirSync(stateRoot, { recursive: true });
+  const calls = [];
+  const upstream = http.createServer((req, res) => {
+    const chunks = [];
+    req.on("data", (chunk) => chunks.push(chunk));
+    req.on("end", () => {
+      calls.push({ url: req.url, headers: req.headers, body: Buffer.concat(chunks).toString("utf8") });
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end('{"ok":true}');
+    });
+  });
+  const upstreamPort = await listen(upstream);
+  const logs = [];
+  const relay = createRelayServer({
+    schemaVersion: 1,
+    listen: { host: "127.0.0.1", port: 0 },
+    routes: {
+      plain: { upstream: `http://127.0.0.1:${upstreamPort}`, format: "anthropic" },
+      rewritten: { upstream: `http://127.0.0.1:${upstreamPort}`, format: "anthropic", rewrite: { appendSystemText: "CAPTURE_UPSTREAM_ADDITION" } }
+    }
+  }, { stateRoot, logger: (line) => logs.push(line) });
+  const port = await listen(relay);
+  try {
+    const token = fs.readFileSync(path.join(stateRoot, "dashboard-admin.key"), "utf8").trim();
+    const login = await request({ port, method: "POST", path: "/__cc_purge/api/auth", headers: { "content-type": "application/json", "x-cc-purge-admin": "1" }, body: JSON.stringify({ token }) });
+    assert.equal(login.status, 200, login.text);
+    const rawCookie = login.headers["set-cookie"];
+    const cookie = (Array.isArray(rawCookie) ? rawCookie[0] : String(rawCookie || "")).split(";")[0];
+    const postCapture = (payload) => request({ port, method: "POST", path: "/__cc_purge/api/capture", headers: { "content-type": "application/json", "x-cc-purge-admin": "1", cookie }, body: JSON.stringify(payload) });
+    const snapshot = async () => JSON.parse((await request({ port, method: "GET", path: "/__cc_purge/dashboard.json", headers: { cookie } })).text);
+    const waitFor = async (predicate) => {
+      for (let i = 0; i < 100; i += 1) {
+        const snap = await snapshot();
+        if (predicate(snap)) return snap;
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      throw new Error("timed out waiting for capture state");
+    };
+
+    const enabled = await postCapture({ action: "enable", ttlSeconds: 60, maxEntries: 3, maxBodyBytes: 4096 });
+    assert.equal(enabled.status, 200, enabled.text);
+    assert.equal(JSON.parse(enabled.text).capture.enabled, true);
+
+    const plainSent = JSON.stringify({ model: "claude-capture", system: "plain", messages: [{ role: "user", content: "PLAIN_BODY_SENTINEL" }] });
+    const plainRes = await request({
+      port,
+      method: "POST",
+      path: "/r/plain/v1/messages?token=QUERY_SECRET&beta=true",
+      headers: {
+        "content-type": "application/json",
+        "content-length": Buffer.byteLength(plainSent),
+        authorization: "Bearer AUTH_SECRET",
+        "x-api-key": "KEY_SECRET",
+        cookie: "sid=COOKIE_SECRET",
+        "x-custom-safe": "SAFE_HEADER"
+      },
+      body: plainSent
+    });
+    assert.equal(plainRes.status, 200);
+    assert.equal(calls[0].body, plainSent);
+    assert.equal(calls[0].headers.authorization, "Bearer AUTH_SECRET");
+    let snap = await waitFor((value) => value.admin.capture.count === 1 && value.admin.capture.entries[0].status !== null);
+    assert.equal(snap.admin.capture.enabled, true);
+    const meta1 = snap.admin.capture.entries[0];
+    assert.equal(meta1.route, "plain");
+    assert.equal(meta1.path, "/v1/messages?token=REDACTED&beta=true");
+    assert.equal(meta1.status, 200);
+    assert.equal(meta1.upstreamBytes, null);
+    assert.equal(meta1.upstreamChanged, false);
+    assert.ok(!JSON.stringify(snap).includes("PLAIN_BODY_SENTINEL"));
+    assert.ok(!JSON.stringify(snap).includes("AUTH_SECRET"));
+    const read1 = await postCapture({ action: "read", id: meta1.id });
+    assert.equal(read1.status, 200, read1.text);
+    const record1 = JSON.parse(read1.text).record;
+    assert.equal(record1.path, "/v1/messages?token=REDACTED&beta=true");
+    assert.equal(record1.headers.authorization, "[REDACTED]");
+    assert.equal(record1.headers["x-api-key"], "[REDACTED]");
+    assert.equal(record1.headers.cookie, "[REDACTED]");
+    assert.equal(record1.headers["x-custom-safe"], "SAFE_HEADER");
+    assert.ok(!JSON.stringify(record1.headers).includes("AUTH_SECRET"));
+    assert.equal(record1.inbound.body, plainSent);
+    assert.equal(record1.upstream, null);
+
+    const rewrittenSent = JSON.stringify({ model: "claude-capture", system: "old prompt", messages: [] });
+    const rewrittenRes = await request({
+      port,
+      method: "POST",
+      path: "/r/rewritten/v1/messages?api_key=QUERY_SECRET_2",
+      headers: {
+        "content-type": "application/json",
+        "content-length": Buffer.byteLength(rewrittenSent),
+        authorization: "Bearer REWRITE_AUTH_SECRET"
+      },
+      body: rewrittenSent
+    });
+    assert.equal(rewrittenRes.status, 200);
+    snap = await waitFor((value) => value.admin.capture.count === 2 && value.admin.capture.entries[0].id !== meta1.id && value.admin.capture.entries[0].status !== null);
+    const meta2 = snap.admin.capture.entries[0];
+    assert.equal(meta2.route, "rewritten");
+    assert.equal(meta2.upstreamChanged, true);
+    assert.ok(meta2.upstreamBytes > 0);
+    assert.ok(!JSON.stringify(snap).includes("CAPTURE_UPSTREAM_ADDITION"));
+    const read2 = await postCapture({ action: "read", id: meta2.id });
+    assert.equal(read2.status, 200, read2.text);
+    const record2 = JSON.parse(read2.text).record;
+    assert.equal(record2.path, "/v1/messages?api_key=REDACTED");
+    assert.equal(record2.headers.authorization, "[REDACTED]");
+    assert.equal(record2.inbound.body, rewrittenSent);
+    assert.equal(record2.upstream.changed, true);
+    assert.ok(record2.upstream.body.includes("CAPTURE_UPSTREAM_ADDITION"));
+    assert.equal(record2.upstream.body, calls[1].body);
+
+    const anon = await request({ port, method: "GET", path: "/__cc_purge/dashboard.json" });
+    assert.equal(anon.status, 200);
+    assert.ok(!anon.text.includes("PLAIN_BODY_SENTINEL"));
+    assert.ok(!anon.text.includes("REWRITE_AUTH_SECRET"));
+    assert.ok(!anon.text.includes("readCapture"));
+    assert.equal(anon.text.includes(meta2.id), false);
+    assert.ok(!logs.join("\n").includes("PLAIN_BODY_SENTINEL"));
+    assert.ok(!logs.join("\n").includes("AUTH_SECRET"));
+    assert.ok(!logs.join("\n").includes("CAPTURE_UPSTREAM_ADDITION"));
+
+    const audited = await snapshot();
+    assert.ok(audited.admin.audit.some((entry) => entry.action === "capture.enable" && entry.role === "admin"));
+    assert.ok(audited.admin.audit.some((entry) => entry.action === "capture.read" && entry.capture === meta2.id));
+    assert.ok(!JSON.stringify(audited.admin.audit).includes("PLAIN_BODY_SENTINEL"));
+
+    assert.equal((await postCapture({ action: "enable", ttlSeconds: 5 })).status, 400);
+    assert.equal((await postCapture({ action: "bogus" })).status, 400);
+    assert.equal((await postCapture({ action: "read", id: "not-a-capture" })).status, 400);
+    const disabled = await postCapture({ action: "disable" });
+    assert.equal(disabled.status, 200, disabled.text);
+    assert.equal(JSON.parse(disabled.text).capture.enabled, false);
+    assert.equal(JSON.parse(disabled.text).capture.count, 0);
+    assert.equal((await postCapture({ action: "read", id: meta2.id })).status, 404);
+    assert.equal((await snapshot()).admin.capture.count, 0);
+
+    const html = await request({ port, method: "GET", path: "/__cc_purge/dashboard" });
+    assert.ok(html.text.includes("localTime(backup.createdAt)"));
+    assert.ok(html.text.includes("localTime(entry.at)"));
+    assert.ok(html.text.includes('id="captureSection"'));
+  } finally { await close(relay); await close(upstream); cleanupTempRoot(root); }
 });
 
 test("dashboard manages user skills with backups and role permissions", async () => {
