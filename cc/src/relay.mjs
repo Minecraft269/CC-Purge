@@ -13,12 +13,13 @@ import { createSseShadow } from "./sse-shadow.mjs";
 import { VERSION } from "./constants.mjs";
 import { RETRY_NUDGE } from "./refusal.mjs";
 import {
-  DASHBOARD_AUTH_PATH, DASHBOARD_BACKUP_PATH, DASHBOARD_CONFIG_PATH, DASHBOARD_DATA_PATH, DASHBOARD_DOCTOR_PATH, DASHBOARD_LOGOUT_PATH,
+  DASHBOARD_AUTH_PATH, DASHBOARD_BACKUP_DELETE_PATH, DASHBOARD_BACKUP_DOWNLOAD_PATH, DASHBOARD_BACKUP_PATH, DASHBOARD_BACKUP_POLICY_PATH,
+  DASHBOARD_BACKUP_PRUNE_PATH, DASHBOARD_CONFIG_PATH, DASHBOARD_DATA_PATH, DASHBOARD_DOCTOR_PATH, DASHBOARD_LOGOUT_PATH,
   DASHBOARD_PATH, DASHBOARD_RELAY_PATH, DASHBOARD_RESTORE_PATH, DASHBOARD_RESTART_PATH, buildDashboardSnapshot, isLoopbackDashboardHost,
   sendDashboardHtml, sendDashboardJson
 } from "./dashboard.mjs";
 import { createDashboardAuth } from "./dashboard-auth.mjs";
-import { appendDashboardAudit, applyDashboardConfigUpdates, createDashboardBackup, dashboardAdminConfig, dashboardBackups, recentDashboardAudit, restoreDashboardBackup } from "./dashboard-admin.mjs";
+import { appendDashboardAudit, applyDashboardConfigUpdates, createDashboardBackup, dashboardAdminConfig, dashboardBackupPolicy, dashboardBackups, deleteDashboardBackup, pruneDashboardBackups, readDashboardBackupBundle, recentDashboardAudit, restoreDashboardBackup, setDashboardBackupPolicy } from "./dashboard-admin.mjs";
 import { relayDoctor } from "./relay-doctor.mjs";
 
 export class RelayConfigError extends Error {
@@ -28,7 +29,11 @@ export class RelayConfigError extends Error {
 const ROUTE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 const MAX_REWRITE_CHARS = 1024 * 1024;
 const HOP_BY_HOP = new Set(["connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailer", "upgrade"]);
-const DASHBOARD_API_PATHS = new Set([DASHBOARD_AUTH_PATH, DASHBOARD_LOGOUT_PATH, DASHBOARD_CONFIG_PATH, DASHBOARD_BACKUP_PATH, DASHBOARD_RESTORE_PATH, DASHBOARD_RELAY_PATH, DASHBOARD_DOCTOR_PATH, DASHBOARD_RESTART_PATH]);
+const DASHBOARD_API_PATHS = new Set([
+  DASHBOARD_AUTH_PATH, DASHBOARD_LOGOUT_PATH, DASHBOARD_CONFIG_PATH, DASHBOARD_BACKUP_PATH, DASHBOARD_BACKUP_DELETE_PATH,
+  DASHBOARD_BACKUP_DOWNLOAD_PATH, DASHBOARD_BACKUP_POLICY_PATH, DASHBOARD_BACKUP_PRUNE_PATH, DASHBOARD_RESTORE_PATH,
+  DASHBOARD_RELAY_PATH, DASHBOARD_DOCTOR_PATH, DASHBOARD_RESTART_PATH
+]);
 const RELAY_CLI_BIN = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "bin", "cc-purge.mjs");
 
 export function defaultRelayConfigPath({ env = process.env, homeDir = os.homedir() } = {}) {
@@ -372,8 +377,8 @@ export function createRelayServer(rawConfig, { logger = () => {}, stateRoot = nu
           if (authenticated && stateRoot) {
             const view = dashboardAdminConfig(stateRoot);
             admin = view.ok
-              ? { config: view.config, mtimeMs: view.mtimeMs, backups: dashboardBackups(stateRoot), audit: recentDashboardAudit(stateRoot) }
-              : { error: view.error, mtimeMs: null, backups: dashboardBackups(stateRoot), audit: recentDashboardAudit(stateRoot) };
+              ? { config: view.config, mtimeMs: view.mtimeMs, backups: dashboardBackups(stateRoot), backupPolicy: dashboardBackupPolicy(stateRoot), audit: recentDashboardAudit(stateRoot) }
+              : { error: view.error, mtimeMs: null, backups: dashboardBackups(stateRoot), backupPolicy: dashboardBackupPolicy(stateRoot), audit: recentDashboardAudit(stateRoot) };
           }
           sendDashboardJson(res, buildDashboardSnapshot({
             config, stats, stateRoot, serverStartedAt,
@@ -452,6 +457,50 @@ export function createRelayServer(rawConfig, { logger = () => {}, stateRoot = nu
             const backup = createDashboardBackup(stateRoot);
             appendDashboardAudit(stateRoot, { action: "backup.create", backup: backup.id });
             sendAdminJson(200, { ok: true, backup, backups: dashboardBackups(stateRoot) });
+          } catch (error) { jsonError(res, 400, "backup_error", String(error?.message || error)); }
+          return;
+        }
+        if (incoming.pathname === DASHBOARD_BACKUP_DELETE_PATH) {
+          if (typeof body.id !== "string" || !/^\d{8}-\d{6}-[a-f0-9]{6}$/.test(body.id)) {
+            jsonError(res, 400, "backup_error", "invalid backup id");
+            return;
+          }
+          try {
+            const result = deleteDashboardBackup(stateRoot, body.id);
+            if (result.deleted) appendDashboardAudit(stateRoot, { action: "backup.delete", backup: body.id });
+            sendAdminJson(200, { ok: true, ...result, backups: dashboardBackups(stateRoot), backupPolicy: dashboardBackupPolicy(stateRoot) });
+          } catch (error) { jsonError(res, 400, "backup_error", String(error?.message || error)); }
+          return;
+        }
+        if (incoming.pathname === DASHBOARD_BACKUP_DOWNLOAD_PATH) {
+          if (typeof body.id !== "string" || !/^\d{8}-\d{6}-[a-f0-9]{6}$/.test(body.id)) {
+            jsonError(res, 400, "backup_error", "invalid backup id");
+            return;
+          }
+          try {
+            const bundle = readDashboardBackupBundle(stateRoot, body.id);
+            appendDashboardAudit(stateRoot, { action: "backup.download", backup: body.id });
+            sendAdminJson(200, bundle, { "content-disposition": `attachment; filename="cc-purge-backup-${body.id}.json"` });
+          } catch (error) { jsonError(res, 400, "backup_error", String(error?.message || error)); }
+          return;
+        }
+        if (incoming.pathname === DASHBOARD_BACKUP_POLICY_PATH) {
+          try {
+            const current = dashboardBackupPolicy(stateRoot);
+            const next = setDashboardBackupPolicy(stateRoot, {
+              keep: body.keep ?? current.keep,
+              autoPrune: body.autoPrune ?? current.autoPrune
+            });
+            appendDashboardAudit(stateRoot, { action: "backup.policy", result: "ok" });
+            sendAdminJson(200, { ok: true, policy: next, backups: dashboardBackups(stateRoot) });
+          } catch (error) { jsonError(res, 400, "backup_policy_error", String(error?.message || error)); }
+          return;
+        }
+        if (incoming.pathname === DASHBOARD_BACKUP_PRUNE_PATH) {
+          try {
+            const result = pruneDashboardBackups(stateRoot);
+            appendDashboardAudit(stateRoot, { action: "backup.prune", count: result.removed.length });
+            sendAdminJson(200, { ok: true, ...result, backups: dashboardBackups(stateRoot), backupPolicy: dashboardBackupPolicy(stateRoot) });
           } catch (error) { jsonError(res, 400, "backup_error", String(error?.message || error)); }
           return;
         }
