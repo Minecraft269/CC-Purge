@@ -6,8 +6,9 @@ CC-Purge 是 [kingcharleslzy-ai/dsh-purge](https://github.com/kingcharleslzy-ai/
 
 - `origin`：`https://github.com/Minecraft269/CC-Purge.git`（你的 Fork）
 - `upstream`：`https://github.com/kingcharleslzy-ai/dsh-purge.git`（只读同步源）
-- `cc/upstream-baseline.json`：Fork 起点 `v1.9.0` / `2e18ee86…`，经过 `v1.9.2` / `5195375f…`、`v1.9.12` / `9faa6c9…`，当前同步基线 `v1.9.15` / `c3c9fadc…`；另记行为参照安装版 `1.8.27` / 市场提交 `679a5e59…`。
+- `cc/upstream-baseline.json`：Fork 起点 `v1.9.0` / `2e18ee86…`，经过 `v1.9.2` / `5195375f…`、`v1.9.12` / `9faa6c9…`、`v1.9.15` / `c3c9fadc…`，当前同步基线 `master@073c02b`（`v1.9.15` 之后未打 tag 的 3 个 PR）；另记行为参照安装版 `1.8.27` / 市场提交 `679a5e59…`。
 - `v1.9.15` 同步审阅：上游主要更新 DSH 宿主资格校验、`SCOPE_INTRO` 补丁、redteam/安装器/owner-admission 安全、`lib/refusal-retry.js` 尾部判定重构（行为不变）、`lib/tuning.js` 移除旧兼容字段，以及面板/发布说明；没有需要移植到 `cc/` 的新提示词或拒答行为，因此本 Fork 只同步历史与文档，保留自有 README/workflows。
+- `master@073c02b` 同步审阅（`v1.9.15` 之后 3 个 PR）：#736 仅 DSH 的 Windows 预览发布/市场回读 CI 与安装脚本；#733 修复 DSH 自动压缩时保留实时会话历史（`lib/core.js`、`lib/patches/new-tools.mjs` 的 #77 宿主补丁）；#739 把 DSH 的 `TUNING_DEFAULTS.refusalRetry` 默认改为 `true`（显式 `false` 仍关闭，改文档/面板文案/测试）。CC-Purge 的 `refusalRetry.enabled` 默认本来就是 `true`（`cc/src/config.mjs`），无需改 `cc/` 行为；其余为 DSH 宿主/CI 专用，不移植。
 - Claude 版新代码集中在 `.claude-plugin/`（含 `marketplace.json` 持久安装目录）、`cc/`、`docs/PARITY.zh-CN.md`、`docs/UPSTREAM-SYNC.zh-CN.md` 及本 Fork 的根 README。上游 DSH 文件尽量保持原样。`README.md`/`README.zh-CN.md` 是 Fork 自己重写的（上游原版在 Git 历史与 `upstream` 远端可取）。
 
 ## 分支与 PR 约定
