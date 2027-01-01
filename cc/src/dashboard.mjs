@@ -4,6 +4,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { loadConfig } from "./config.mjs";
 import { VERSION } from "./constants.mjs";
+import { REPO_ROOT } from "./paths.mjs";
+import { listPluginSkills } from "./skills-inventory.mjs";
 
 export const DASHBOARD_PATH = "/__cc_purge/dashboard";
 export const DASHBOARD_DATA_PATH = "/__cc_purge/dashboard.json";
@@ -136,7 +138,9 @@ function readModStatus(stateRoot) {
 }
 
 function pluginSnapshot(stateRoot) {
-  if (!stateRoot) return { available: false, reason: "state root unavailable" };
+  const skillReport = listPluginSkills(REPO_ROOT);
+  const skills = { ok: skillReport.ok, count: skillReport.count, items: skillReport.items.map((skill) => ({ name: skill.name, description: skill.description, path: skill.path })) };
+  if (!stateRoot) return { available: false, reason: "state root unavailable", skills };
   let loaded;
   try { loaded = loadConfig(stateRoot); }
   catch { loaded = { ok: false, exists: false, config: null }; }
@@ -145,6 +149,7 @@ function pluginSnapshot(stateRoot) {
     available: true,
     config: sanitizePluginConfig(loaded),
     customPromptLayers,
+    skills,
     readiness: readReadiness(stateRoot),
     modStatus: readModStatus(stateRoot)
   };
@@ -345,7 +350,7 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
   </div>
 </header>
 <section class="grid">
-  <article class="card"><h2>插件状态</h2><div id="pluginBadges" class="badges"></div><dl id="pluginKv"></dl></article>
+  <article class="card"><h2>插件状态</h2><div id="pluginBadges" class="badges"></div><dl id="pluginKv"></dl><details><summary id="skillSummary">技能清单（只读）</summary><div id="skillList"></div></details></article>
   <article class="card"><h2>Relay 状态</h2><div id="relayBadges" class="badges"></div><dl id="relayKv"></dl></article>
   <article class="card"><h2>Native / Fallback</h2><dl id="nativeKv"></dl></article>
   <article class="card"><h2>Mod 实时快照</h2><dl id="modKv"></dl></article>
@@ -811,6 +816,30 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
       list.appendChild(row);
     });
   }
+  function renderSkills(skills) {
+    var list = E("skillList");
+    var items = skills && Array.isArray(skills.items) ? skills.items : [];
+    E("skillSummary").textContent = "技能清单（只读）· " + items.length;
+    list.textContent = "";
+    if (!items.length) {
+      list.textContent = "没有可用技能";
+      return;
+    }
+    items.forEach(function (skill) {
+      var row = document.createElement("div");
+      row.className = "backup-row";
+      var meta = document.createElement("div");
+      meta.className = "backup-meta";
+      var name = document.createElement("strong");
+      name.textContent = String(skill.name || "");
+      var description = document.createElement("span");
+      description.textContent = String(skill.description || "");
+      meta.appendChild(name);
+      meta.appendChild(description);
+      row.appendChild(meta);
+      list.appendChild(row);
+    });
+  }
   function renderDoctor(report) {
     var list = E("doctorResult");
     list.textContent = "";
@@ -917,8 +946,10 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
       ["拒答重试", pc.refusalRetry && pc.refusalRetry.enabled ? "ON · maxAttempts=" + pc.refusalRetry.maxAttempts : "OFF"],
       ["模型过滤数", pc.filters && pc.filters.models ? pc.filters.models.length : 0],
       ["工具规则", "deny=" + (pm.denyTools || []).length + " · hide=" + (pm.hideTools || []).length + " · notes=" + (pm.toolNotes || []).length],
+      ["已声明技能", p.skills && p.skills.count !== undefined ? p.skills.count : "—"],
       ["自定义提示词层", (p.customPromptLayers || []).join(", ") || "无"]
     ]);
+    renderSkills(p.skills || null);
     renderBadges("relayBadges", [
       ["Relay " + (r.version || "—"), r.version ? "ok" : "bad"],
       [rc.routes ? rc.routes.length + " 条 route" : "无 route", rc.routes && rc.routes.length ? "" : "warn"]

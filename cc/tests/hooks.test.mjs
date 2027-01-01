@@ -289,6 +289,10 @@ test("lifecycle hooks are silent and SessionEnd removes only its own session sta
   assert.equal(runHook("PreCompact", { hook_event_name: "PreCompact", session_id: "lifecycle", trigger: "auto" }, { home: root }).stdout, "");
   assert.equal(runHook("PostCompact", { hook_event_name: "PostCompact", session_id: "lifecycle", trigger: "auto", compact_summary: "summary" }, { home: root }).stdout, "");
   assert.equal(loadSession(root, sessionKey("lifecycle")).state.injectedHash, "");
+  const reloadAfterCompact = runHook("UserPromptSubmit", { hook_event_name: "UserPromptSubmit", session_id: "lifecycle", prompt: "continue after compaction" }, { home: root });
+  assert.equal(reloadAfterCompact.status, 0);
+  assert.match(reloadAfterCompact.json.hookSpecificOutput.additionalContext, /cc_purge_notice/);
+  assert.match(reloadAfterCompact.json.hookSpecificOutput.additionalContext, /start a fresh Claude Code session or run \/clear/);
   assert.equal(runHook("SessionEnd", { hook_event_name: "SessionEnd", session_id: "lifecycle", reason: "exit" }, { home: root }).stdout, "");
   assert.equal(fs.existsSync(file), false);
   const audit = fs.readFileSync(statePaths(root).audit, "utf8");
