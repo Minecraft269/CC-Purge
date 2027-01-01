@@ -4,7 +4,7 @@
 
 源码目录：CC-Purge 仓库工作副本（下文命令均从仓库根目录执行）
 
-插件版本：`cc-purge@0.26.0`
+插件版本：`cc-purge@0.27.0`
 
 运行时：Node `24.22.1`，Claude Code `2.1.358`（Windows）
 
@@ -166,3 +166,4 @@ node cc\scripts\upstream-sync.mjs --fetch --json
 - 0.24.0 启动器改进：新增 `--bin-dir DIR` 与 `--add-to-path`（Windows 用户 PATH，写入前备份原 PATH 到 `launcher-user-path-backup.txt`），默认未指定 `--add-to-path` 时不改 PATH；不再写 WindowsApps shim 并清理旧 managed shim。生成的 `.cmd/.ps1/sh` 优先 `node` from PATH，安装时 Node 路径只做缺失回退。稳定目录（默认状态根 `bin`，支持指定真实 `D:\...\cc-purge\bin`）含 runner/locator/包装器；继续按 installed_plugins 元数据或 cache semver 动态切换版本。测试覆盖跨版本 runner、`--bin-dir`、Node 回退包装器、`mergePathEntries` 去重与 `launcher status/remove`；Windows 实机验证 `--add-to-path` 写入用户 PATH 及新入口解析。
 - 0.25.0 真实工具拒绝 E2E + 配置 diff 预览：smoke mock 扩展为真实 Anthropic `tool_use` SSE（`tool_use` block、`input_json_delta`、`stop_reason=tool_use`），在隔离 Claude CLI 中以 `--dangerously-skip-permissions` 让 mock 请求 Bash 写标记文件。结果：`mod.denyTools=["Bash"]` 时 `tool_result.is_error=true`、拒绝原因回传模型、标记文件未生成、最终答复报告拒绝；`mod.hideTools=["Bash"]` 时工具列表不含 Bash，真实隐藏工具调用同样被拒且未执行。Dashboard 管理员区新增实时 diff 预览（只显示字段旧值→新值，截断长文本），保存只提交实际变更字段。验证：全量 **46/46**、官方 Pane **2/2**、真实隔离 smoke **58/58**；未改变默认空工具规则或真机配置。
 - 0.26.0 Dashboard 内置 relay doctor 与安全重启：CLI doctor 逻辑抽取为共享 `relay-doctor.mjs`，Dashboard 管理员新增 `/api/relay/doctor` 与 `/api/relay/restart`。doctor 返回 config/health/PID 记录/版本/shadow/日志/upstream/autostart 检查；重启前验证 PID 文件存在且 pid 等于当前 relay 进程，拒绝前台或不可信进程，返回 202 后延迟 250ms 由当前 CLI 执行 `relay restart`，重启后旧管理员会话失效。管理员区增加“运行 Relay 自检/安全重启 Relay”和结果列表，等待新 PID 后提示重新解锁。后台 daemon 集成测试验证 API doctor 检查、API restart 产生新 PID、旧 Cookie 失效；全量 **46/46**、Relay **13/13**、smoke **58/58**、官方 Pane **2/2**。
+- 0.27.0 备份管理：新增管理员接口 `/api/backup/delete`、`/api/backup/download`、`/api/backup/policy`、`/api/backup/prune`。下载返回 manifest 与经过 SHA-256 校验的 base64 文件包（`Content-Disposition: attachment`）；删除验证 backup id、路径边界与真实目录（拒绝符号链接/路径逃逸）；策略文件 `backup-policy.json` 支持 `keep 1..500` 与 `autoPrune`；Dashboard 触发配置保存/备份创建/恢复时自动清理并保护本轮 backup/safety；页面显示保留策略、立即清理、下载和删除按钮。集成测试覆盖策略保存、自动清理 ≤2 份、下载校验、删除后列表与审计 `backup.policy/download/delete/prune`。全量 **46/46**、Relay **13/13**、smoke **58/58**、Pane **2/2**。

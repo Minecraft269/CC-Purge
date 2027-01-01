@@ -4,7 +4,7 @@
 import fs from "node:fs";
 import { statePaths } from "./paths.mjs";
 import { loadConfig, saveConfig, applyConfigUpdate } from "./config.mjs";
-import { createBackup, listBackups, restoreBackup } from "./backup.mjs";
+import { applyBackupPolicy, createBackup, deleteBackup, listBackups, readBackupBundle, readBackupPolicy, restoreBackup, writeBackupPolicy } from "./backup.mjs";
 
 export const EDITABLE_CONFIG_KEYS = Object.freeze([
   "enabled",
@@ -84,11 +84,12 @@ export function applyDashboardConfigUpdates(stateRoot, updates) {
   const backup = fs.existsSync(statePaths(stateRoot).config) ? createBackup(stateRoot, "dashboard") : null;
   const saved = saveConfig(stateRoot, config);
   if (saved.issues.length) throw new Error(saved.issues.join("; "));
-  return { ok: true, config: editableView(saved.config), mtimeMs: configMtime(stateRoot), backup: backup?.id ?? null, updated: entries.map(([key]) => key) };
+  const pruned = applyBackupPolicy(stateRoot, { protect: [backup?.id].filter(Boolean) }).removed;
+  return { ok: true, config: editableView(saved.config), mtimeMs: configMtime(stateRoot), backup: backup?.id ?? null, updated: entries.map(([key]) => key), pruned };
 }
 
 export function dashboardBackups(stateRoot) {
-  return listBackups(stateRoot).slice(0, 30).map((backup) => ({
+  return listBackups(stateRoot).slice(0, 100).map((backup) => ({
     id: backup.id,
     createdAt: backup.createdAt ?? null,
     reason: backup.reason ?? "",
@@ -99,12 +100,34 @@ export function dashboardBackups(stateRoot) {
 
 export function createDashboardBackup(stateRoot) {
   const manifest = createBackup(stateRoot, "dashboard");
-  return { id: manifest.id, files: manifest.files.length, createdAt: manifest.createdAt };
+  const pruned = applyBackupPolicy(stateRoot, { protect: [manifest.id] }).removed;
+  return { id: manifest.id, files: manifest.files.length, createdAt: manifest.createdAt, pruned };
 }
 
 export function restoreDashboardBackup(stateRoot, id) {
   const result = restoreBackup(stateRoot, id);
-  return { restored: result.restored, safety: result.safety, files: result.files };
+  const pruned = applyBackupPolicy(stateRoot, { protect: [result.restored, result.safety] }).removed;
+  return { restored: result.restored, safety: result.safety, files: result.files, pruned };
+}
+
+export function dashboardBackupPolicy(stateRoot) {
+  return readBackupPolicy(stateRoot);
+}
+
+export function setDashboardBackupPolicy(stateRoot, policy) {
+  return writeBackupPolicy(stateRoot, policy);
+}
+
+export function deleteDashboardBackup(stateRoot, id) {
+  return deleteBackup(stateRoot, id);
+}
+
+export function readDashboardBackupBundle(stateRoot, id) {
+  return readBackupBundle(stateRoot, id);
+}
+
+export function pruneDashboardBackups(stateRoot) {
+  return applyBackupPolicy(stateRoot, { protect: [] });
 }
 
 function auditRecord(entry) {
@@ -116,6 +139,7 @@ function auditRecord(entry) {
   if (Array.isArray(entry?.fields)) record.fields = entry.fields.filter((item) => typeof item === "string").slice(0, 64).map((item) => item.slice(0, 120));
   if (typeof entry?.backup === "string") record.backup = entry.backup.slice(0, 80);
   if (typeof entry?.safety === "string") record.safety = entry.safety.slice(0, 80);
+  if (Number.isInteger(entry?.count) && entry.count >= 0) record.count = entry.count;
   if (Array.isArray(entry?.routes)) record.routes = entry.routes.filter((item) => typeof item === "string").slice(0, 32).map((item) => item.slice(0, 64));
   return record;
 }

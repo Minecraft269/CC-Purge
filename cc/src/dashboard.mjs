@@ -11,6 +11,10 @@ export const DASHBOARD_AUTH_PATH = "/__cc_purge/api/auth";
 export const DASHBOARD_LOGOUT_PATH = "/__cc_purge/api/logout";
 export const DASHBOARD_CONFIG_PATH = "/__cc_purge/api/config";
 export const DASHBOARD_BACKUP_PATH = "/__cc_purge/api/backup";
+export const DASHBOARD_BACKUP_DELETE_PATH = "/__cc_purge/api/backup/delete";
+export const DASHBOARD_BACKUP_DOWNLOAD_PATH = "/__cc_purge/api/backup/download";
+export const DASHBOARD_BACKUP_POLICY_PATH = "/__cc_purge/api/backup/policy";
+export const DASHBOARD_BACKUP_PRUNE_PATH = "/__cc_purge/api/backup/prune";
 export const DASHBOARD_RESTORE_PATH = "/__cc_purge/api/restore";
 export const DASHBOARD_RELAY_PATH = "/__cc_purge/api/relay";
 export const DASHBOARD_DOCTOR_PATH = "/__cc_purge/api/relay/doctor";
@@ -390,6 +394,15 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
     <details>
       <summary>备份与恢复</summary>
       <div id="backupList"></div>
+      <div class="button-row" style="align-items:flex-end">
+        <div class="form-field" style="max-width:170px">
+          <label for="backupKeep">保留最近 N 份</label>
+          <input id="backupKeep" type="number" min="1" max="500" step="1" value="30">
+        </div>
+        <label style="display:flex;align-items:center;gap:6px;color:var(--muted);font-size:13px;padding-bottom:9px"><input id="backupAuto" type="checkbox" checked> 自动清理</label>
+        <button id="saveBackupPolicyBtn" class="secondary" type="button">保存保留策略</button>
+        <button id="pruneBackupsBtn" class="secondary" type="button">立即清理</button>
+      </div>
       <div class="button-row">
         <button id="createBackupBtn" type="button">创建备份</button>
         <span class="muted" style="font-size:13px">恢复前会自动再创建一份安全备份。</span>
@@ -700,6 +713,8 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
       meta.appendChild(id);
       meta.appendChild(detail);
       row.appendChild(meta);
+      var actions = document.createElement("div");
+      actions.className = "button-row";
       if (!backup.damaged && backup.files !== null && backup.files !== undefined) {
         var button = document.createElement("button");
         button.type = "button";
@@ -714,8 +729,43 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
             await load();
           } catch (error) { setNotice("adminMessage", "恢复失败：" + error.message, "bad"); }
         });
-        row.appendChild(button);
+        actions.appendChild(button);
+        var downloadButton = document.createElement("button");
+        downloadButton.type = "button";
+        downloadButton.className = "secondary";
+        downloadButton.textContent = "下载";
+        downloadButton.addEventListener("click", async function () {
+          try {
+            var bundle = await apiPost("/__cc_purge/api/backup/download", { id: backup.id });
+            var blob = new Blob([JSON.stringify(bundle, null, 2)], { type: "application/json" });
+            var url = URL.createObjectURL(blob);
+            var anchor = document.createElement("a");
+            anchor.href = url;
+            anchor.download = "cc-purge-backup-" + backup.id + ".json";
+            document.body.appendChild(anchor);
+            anchor.click();
+            anchor.remove();
+            URL.revokeObjectURL(url);
+            setNotice("adminMessage", "备份包已开始下载：" + backup.id, "ok");
+          } catch (error) { setNotice("adminMessage", "下载失败：" + error.message, "bad"); }
+        });
+        actions.appendChild(downloadButton);
       }
+      var deleteButton = document.createElement("button");
+      deleteButton.type = "button";
+      deleteButton.className = "secondary";
+      deleteButton.textContent = "删除";
+      deleteButton.addEventListener("click", async function () {
+        if (!window.confirm("删除备份 " + backup.id + "？此操作不可撤销。")) return;
+        try {
+          await apiPost("/__cc_purge/api/backup/delete", { id: backup.id });
+          setNotice("adminMessage", "备份已删除：" + backup.id, "ok");
+          adminLoaded = false;
+          await load();
+        } catch (error) { setNotice("adminMessage", "删除失败：" + error.message, "bad"); }
+      });
+      actions.appendChild(deleteButton);
+      row.appendChild(actions);
       list.appendChild(row);
     });
   }
@@ -808,6 +858,10 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
     renderRelayForm();
     renderBackups(admin.backups || []);
     renderAudit(admin.audit || []);
+    if (admin.backupPolicy) {
+      E("backupKeep").value = admin.backupPolicy.keep;
+      E("backupAuto").checked = admin.backupPolicy.autoPrune !== false;
+    }
     adminLoaded = true;
   }
   function render(d) {
@@ -976,6 +1030,23 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
       adminLoaded = false;
       await load();
     } catch (error) { setNotice("adminMessage", "创建备份失败：" + error.message, "bad"); }
+  });
+  E("saveBackupPolicyBtn").addEventListener("click", async function () {
+    try {
+      var result = await apiPost("/__cc_purge/api/backup/policy", { keep: Number(E("backupKeep").value), autoPrune: E("backupAuto").checked });
+      setNotice("adminMessage", "保留策略已保存：最近 " + result.policy.keep + " 份 · 自动清理=" + (result.policy.autoPrune ? "ON" : "OFF"), "ok");
+      adminLoaded = false;
+      await load();
+    } catch (error) { setNotice("adminMessage", "保存保留策略失败：" + error.message, "bad"); }
+  });
+  E("pruneBackupsBtn").addEventListener("click", async function () {
+    if (!window.confirm("按当前保留策略清理旧备份？")) return;
+    try {
+      var result = await apiPost("/__cc_purge/api/backup/prune", {});
+      setNotice("adminMessage", "清理完成，已删除 " + (result.removed ? result.removed.length : 0) + " 份旧备份。", "ok");
+      adminLoaded = false;
+      await load();
+    } catch (error) { setNotice("adminMessage", "清理失败：" + error.message, "bad"); }
   });
   E("runDoctorBtn").addEventListener("click", async function () {
     setNotice("adminMessage", "正在运行 Relay 自检…", "");
