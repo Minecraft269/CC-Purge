@@ -346,6 +346,84 @@ test("relay dashboard is read-only, loopback-Host guarded and fully redacted", a
   } finally { await close(relay); cleanupTempRoot(root); }
 });
 
+test("dashboard administrator auth protects validated config, backup and relay writes", async () => {
+  const root = makeTempRoot("dashboard-admin");
+  const stateRoot = path.join(root, "state");
+  fs.mkdirSync(stateRoot, { recursive: true });
+  fs.writeFileSync(path.join(stateRoot, "config.json"), JSON.stringify({ schemaVersion: 1, enabled: true, mod: { nativePrompt: true } }), "utf8");
+  const relayFile = path.join(root, "relay.json");
+  const relayRaw = {
+    schemaVersion: 1,
+    listen: { host: "127.0.0.1", port: 0 },
+    timeoutMs: 5000,
+    routes: { demo: { upstream: "http://127.0.0.1:9", format: "anthropic", shadow: { enabled: true, reasoningPrefixChars: 900 } } }
+  };
+  fs.writeFileSync(relayFile, JSON.stringify(relayRaw), "utf8");
+  const relay = createRelayServer(relayRaw, { stateRoot, relayConfigPath: relayFile });
+  const port = await listen(relay);
+  const token = fs.readFileSync(path.join(stateRoot, "dashboard-admin.key"), "utf8").trim();
+  assert.ok(token.length >= 32);
+  const post = (targetPath, body, { cookie = "", admin = true, origin = null } = {}) => {
+    const headers = { "content-type": "application/json", ...(admin ? { "x-cc-purge-admin": "1" } : {}), ...(cookie ? { cookie } : {}), ...(origin ? { origin } : {}) };
+    return request({ port, method: "POST", path: targetPath, headers, body: JSON.stringify(body) });
+  };
+  try {
+    assert.equal((await post("/__cc_purge/api/config", { updates: {} })).status, 401);
+    assert.equal((await post("/__cc_purge/api/auth", { token }, { admin: false })).status, 403);
+    assert.equal((await post("/__cc_purge/api/auth", { token: "wrong" })).status, 401);
+    const login = await post("/__cc_purge/api/auth", { token });
+    assert.equal(login.status, 200, login.text);
+    const rawCookie = login.headers["set-cookie"];
+    const cookie = (Array.isArray(rawCookie) ? rawCookie[0] : String(rawCookie || "")).split(";")[0];
+    assert.match(cookie, /^cc_purge_admin=/);
+    const locked = JSON.parse((await request({ port, method: "GET", path: "/__cc_purge/dashboard.json" })).text);
+    assert.equal(locked.auth.authenticated, false);
+    assert.equal(locked.admin, undefined);
+    assert.equal(locked.readOnly, true);
+    const snapshot = JSON.parse((await request({ port, method: "GET", path: "/__cc_purge/dashboard.json", headers: { cookie } })).text);
+    assert.equal(snapshot.auth.authenticated, true);
+    assert.equal(snapshot.readOnly, false);
+    assert.ok(snapshot.admin);
+    assert.equal(snapshot.admin.config.mod.nativePrompt, true);
+    const originalMtime = snapshot.admin.mtimeMs;
+    const saved = await post("/__cc_purge/api/config", {
+      updates: { "injection.main": false, "mod.turnShadow": true, "mod.hideTools": ["Bash", "Write"], "mod.toolNotes": { Bash: "NOTE_DASH" } },
+      expectedMtimeMs: originalMtime
+    }, { cookie });
+    assert.equal(saved.status, 200, saved.text);
+    const savedBody = JSON.parse(saved.text);
+    assert.ok(savedBody.backup);
+    assert.notEqual(savedBody.mtimeMs, originalMtime);
+    const onDisk = JSON.parse(fs.readFileSync(path.join(stateRoot, "config.json"), "utf8"));
+    assert.equal(onDisk.injection.main, false);
+    assert.deepEqual(onDisk.mod.hideTools, ["Bash", "Write"]);
+    assert.equal(onDisk.mod.toolNotes.Bash, "NOTE_DASH");
+    assert.equal((await post("/__cc_purge/api/config", { updates: { "injection.main": true }, expectedMtimeMs: originalMtime }, { cookie })).status, 409);
+    assert.equal((await post("/__cc_purge/api/config", { updates: { "mod.toolNotes": "not-object" }, expectedMtimeMs: savedBody.mtimeMs }, { cookie })).status, 400);
+    assert.equal((await post("/__cc_purge/api/config", { updates: { "injection.main": true }, expectedMtimeMs: savedBody.mtimeMs }, { cookie, origin: "http://evil.example" })).status, 403);
+    const backup = await post("/__cc_purge/api/backup", {}, { cookie });
+    assert.equal(backup.status, 200, backup.text);
+    const backupId = JSON.parse(backup.text).backup.id;
+    const second = await post("/__cc_purge/api/config", { updates: { "mod.hideTools": [] }, expectedMtimeMs: savedBody.mtimeMs }, { cookie });
+    assert.equal(second.status, 200, second.text);
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(stateRoot, "config.json"), "utf8")).mod.hideTools, []);
+    const restored = await post("/__cc_purge/api/restore", { id: backupId }, { cookie });
+    assert.equal(restored.status, 200, restored.text);
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(stateRoot, "config.json"), "utf8")).mod.hideTools, ["Bash", "Write"]);
+    const relaySave = await post("/__cc_purge/api/relay", { routes: { demo: { shadow: true, earlyRetry: true } } }, { cookie });
+    assert.equal(relaySave.status, 200, relaySave.text);
+    const relayOnDisk = JSON.parse(fs.readFileSync(relayFile, "utf8"));
+    assert.equal(relayOnDisk.routes.demo.shadow.enabled, true);
+    assert.equal(relayOnDisk.routes.demo.earlyRetry.maxRetries, 1);
+    const afterRelay = JSON.parse((await request({ port, method: "GET", path: "/__cc_purge/dashboard.json", headers: { cookie } })).text);
+    assert.equal(afterRelay.relay.config.routes[0].earlyRetry.maxRetries, 1);
+    const logout = await post("/__cc_purge/api/logout", {}, { cookie });
+    assert.equal(logout.status, 200, logout.text);
+    const afterLogout = JSON.parse((await request({ port, method: "GET", path: "/__cc_purge/dashboard.json", headers: { cookie } })).text);
+    assert.equal(afterLogout.auth.authenticated, false);
+  } finally { await close(relay); cleanupTempRoot(root); }
+});
+
 test("relay CLI init creates config and CCSwitch Base URL without touching Claude settings", async () => {
   const root = makeTempRoot("relay-cli");
   try {
@@ -401,6 +479,12 @@ test("relay CLI manages a detached background process and redacted logs", async 
     assert.equal(dashboardReport.running, true);
     assert.equal(dashboardReport.readOnly, true);
     assert.match(dashboardReport.url, /\/__cc_purge\/dashboard$/);
+    assert.equal(dashboardReport.adminToken, undefined);
+    const tokenReport = runCli(["relay", "dashboard", "--show-token", "--json"], { home: root });
+    assert.equal(tokenReport.status, 0, tokenReport.stderr);
+    const tokenData = JSON.parse(tokenReport.stdout);
+    assert.match(tokenData.adminToken, /^[A-Za-z0-9_-]{32,}$/);
+    assert.equal(fs.existsSync(path.join(root, "dashboard-admin.key")), true);
     const upToDate = runCli(["relay", "restart", "--if-updated", "--json"], { home: root });
     assert.equal(upToDate.status, 0, upToDate.stderr);
     assert.equal(JSON.parse(upToDate.stdout).restarted, false);

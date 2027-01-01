@@ -7,6 +7,12 @@ import { VERSION } from "./constants.mjs";
 
 export const DASHBOARD_PATH = "/__cc_purge/dashboard";
 export const DASHBOARD_DATA_PATH = "/__cc_purge/dashboard.json";
+export const DASHBOARD_AUTH_PATH = "/__cc_purge/api/auth";
+export const DASHBOARD_LOGOUT_PATH = "/__cc_purge/api/logout";
+export const DASHBOARD_CONFIG_PATH = "/__cc_purge/api/config";
+export const DASHBOARD_BACKUP_PATH = "/__cc_purge/api/backup";
+export const DASHBOARD_RESTORE_PATH = "/__cc_purge/api/restore";
+export const DASHBOARD_RELAY_PATH = "/__cc_purge/api/relay";
 
 const READINESS_TTL_MS = 300000;
 const integer = (value, fallback = 0) => Number.isInteger(value) && value >= 0 ? value : fallback;
@@ -195,12 +201,13 @@ function sanitizeStats(stats) {
   };
 }
 
-export function buildDashboardSnapshot({ config, stats, stateRoot = null, serverStartedAt = null, now = Date.now() }) {
-  return {
+export function buildDashboardSnapshot({ config, stats, stateRoot = null, serverStartedAt = null, now = Date.now(), auth = null, admin = null }) {
+  const snapshot = {
     schemaVersion: 1,
     generatedAt: now,
     version: VERSION,
-    readOnly: true,
+    readOnly: !(auth && auth.authenticated),
+    auth: auth || { authenticated: false, writesAvailable: false, relayWritesAvailable: false },
     relay: {
       version: VERSION,
       pid: process.pid,
@@ -210,6 +217,8 @@ export function buildDashboardSnapshot({ config, stats, stateRoot = null, server
     },
     plugin: pluginSnapshot(stateRoot)
   };
+  if (admin) snapshot.admin = admin;
+  return snapshot;
 }
 
 export function sendDashboardJson(res, payload) {
@@ -283,6 +292,29 @@ summary { cursor:pointer; font-weight:600; }
 pre { background:color-mix(in srgb, var(--bg) 70%, var(--card)); border:1px solid var(--line); border-radius:8px; padding:12px; overflow:auto; max-height:440px; font-size:12px; line-height:1.45; }
 footer { margin-top:18px; font-size:13px; color:var(--muted); }
 .loading { opacity:0.5; }
+[hidden] { display:none !important; }
+input[type="text"], input[type="password"], input[type="number"], textarea { width:100%; border:1px solid var(--line); border-radius:9px; padding:8px 10px; background:color-mix(in srgb, var(--card) 70%, var(--bg)); color:var(--text); font:inherit; font-size:13px; outline:none; }
+input:focus, textarea:focus { border-color:var(--accent); box-shadow:0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent); }
+textarea { min-height:86px; resize:vertical; font-family:ui-monospace, SFMono-Regular, Consolas, monospace; }
+.form-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(230px, 1fr)); gap:12px 16px; margin-top:10px; }
+.form-field { display:flex; flex-direction:column; gap:5px; font-size:13px; }
+.form-field > label { color:var(--muted); font-weight:600; }
+.form-field.check { flex-direction:row; align-items:center; gap:8px; padding-top:20px; }
+.form-field.check > label { color:var(--text); order:-1; }
+.form-field.wide { grid-column:1 / -1; }
+.button-row { display:flex; flex-wrap:wrap; align-items:center; gap:12px; margin-top:12px; }
+button.secondary { background:transparent; color:var(--text); border:1px solid var(--line); box-shadow:none; }
+button.secondary:hover { border-color:var(--accent); }
+.notice { font-size:13px; color:var(--muted); min-height:20px; margin-top:8px; }
+.notice.ok { color:var(--ok); }
+.notice.bad { color:var(--bad); }
+.route-row, .backup-row { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; padding:10px 12px; margin-top:8px; border:1px solid var(--line); border-radius:9px; background:color-mix(in srgb, var(--card) 84%, var(--bg)); }
+.route-row label { display:flex; align-items:center; gap:6px; font-size:13px; }
+.backup-meta { display:flex; flex-direction:column; gap:2px; font-size:13px; }
+.backup-meta span { color:var(--muted); font-size:12px; }
+code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5px; border-radius:5px; font-size:12px; }
+.admin-lock { display:flex; flex-wrap:wrap; align-items:flex-end; gap:10px; margin-top:10px; }
+.admin-lock .form-field { flex:1 1 280px; }
 @media (max-width: 640px) { main { padding:18px 12px 36px; } header h1 { font-size:23px; } }
 </style>
 </head>
@@ -293,12 +325,12 @@ footer { margin-top:18px; font-size:13px; color:var(--muted); }
     <div class="mark" aria-hidden="true">CP</div>
     <div>
       <h1>CC-Purge <span id="ver" class="muted"></span></h1>
-      <div class="muted">本地只读 Dashboard · Relay 状态、插件配置与 Mod 运行快照</div>
+      <div class="muted">本地 Dashboard · 默认只读 · Relay 状态、插件配置与 Mod 运行快照</div>
     </div>
   </div>
   <div class="bar">
     <span id="conn" class="pill">连接中</span>
-    <span class="pill">只读本地视图</span>
+    <span id="modePill" class="pill">只读本地视图</span>
     <span id="updated" class="muted"></span>
     <label><input id="auto" type="checkbox" checked> 每 2 秒刷新</label>
     <button id="refresh" type="button">立即刷新</button>
@@ -314,16 +346,62 @@ footer { margin-top:18px; font-size:13px; color:var(--muted); }
   <h2>Relay 计数</h2>
   <div id="stats" class="stats"></div>
 </section>
+<section id="adminCard" class="card">
+  <h2>管理员控制</h2>
+  <div id="adminLocked">
+    <div class="muted">当前为只读视图。输入管理员密钥后可编辑插件配置、工具规则、Relay route 开关及备份恢复。</div>
+    <div class="admin-lock">
+      <div class="form-field">
+        <label for="adminToken">管理员密钥</label>
+        <input id="adminToken" type="password" autocomplete="off" spellcheck="false" placeholder="输入密钥">
+      </div>
+      <button id="unlockBtn" type="button">解锁编辑</button>
+    </div>
+    <div class="muted" style="font-size:13px">密钥获取：<code>cc-purge relay dashboard --show-token</code>；不会保存到 localStorage，也不会出现在 URL 中。</div>
+    <div id="unlockMessage" class="notice"></div>
+  </div>
+  <div id="adminUnlocked" hidden>
+    <div class="bar">
+      <span class="pill ok">管理员已解锁</span>
+      <button id="lockBtn" class="secondary" type="button">锁定</button>
+    </div>
+    <div id="adminMessage" class="notice"></div>
+    <details open>
+      <summary>插件配置（可编辑）</summary>
+      <div id="configForm" class="form-grid"></div>
+      <div class="button-row">
+        <button id="saveConfigBtn" type="button">保存配置</button>
+        <span class="muted" style="font-size:13px">保存前自动创建备份；字段经过现有 schema 校验，失败不会写入。</span>
+      </div>
+    </details>
+    <details>
+      <summary>Relay route 开关</summary>
+      <div id="relayForm"></div>
+      <div class="button-row">
+        <button id="saveRelayBtn" type="button">应用 Relay 设置</button>
+        <span class="muted" style="font-size:13px">Shadow 即时热重载；earlyRetry 可能增加上游请求和计费。</span>
+      </div>
+    </details>
+    <details>
+      <summary>备份与恢复</summary>
+      <div id="backupList"></div>
+      <div class="button-row">
+        <button id="createBackupBtn" type="button">创建备份</button>
+        <span class="muted" style="font-size:13px">恢复前会自动再创建一份安全备份。</span>
+      </div>
+    </details>
+  </div>
+</section>
 <section class="card">
-  <h2>脱敏配置</h2>
+  <h2>配置只读预览（脱敏）</h2>
   <div class="muted" style="font-size:13px">只显示结构、开关、规则名和长度；不显示 system 追加正文、toolNotes 文本、token 或会话标识。</div>
   <details open><summary>插件配置（脱敏）</summary><pre id="pluginConfig"></pre></details>
   <details open><summary>Relay / route 配置（脱敏）</summary><pre id="relayConfig"></pre></details>
 </section>
 <details class="card"><summary>原始 JSON ✅ 已脱敏</summary><pre id="raw"></pre></details>
 <footer>
-  仅绑定 127.0.0.1；页面不提供写入、命令执行或配置修改。数据来自当前 relay 进程、插件配置文件和 Mod 写入的计数型快照文件。<br>
-  本页面不会发送 token、system 追加正文、reasoning、模型回复、工具参数或原始请求/响应内容。
+  仅绑定 127.0.0.1；只读页面无需密钥，写入操作仅在管理员密钥解锁后可用。数据来自当前 relay 进程、插件配置文件和 Mod 写入的计数型快照文件。<br>
+  本页面不会在只读快照中发送 token、system 追加正文、reasoning、模型回复、工具参数或原始请求/响应内容；管理员会话才可读取可编辑配置与备份元数据。
 </footer>
 </main>
 <script>
@@ -331,6 +409,10 @@ footer { margin-top:18px; font-size:13px; color:var(--muted); }
   "use strict";
   var auto = document.getElementById("auto");
   var timer = null;
+  var adminLoaded = false;
+  var adminMtime = null;
+  var lastData = null;
+  var saving = false;
   function E(id) { return document.getElementById(id); }
   function val(v) {
     if (v === true) return "ON";
@@ -383,7 +465,227 @@ footer { margin-top:18px; font-size:13px; color:var(--muted); }
     box.appendChild(v);
     E("stats").appendChild(box);
   }
+  function setNotice(id, text, kind) {
+    var node = E(id);
+    node.textContent = text || "";
+    node.className = "notice" + (kind ? " " + kind : "");
+  }
+  async function apiPost(path, body) {
+    var response = await fetch(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-CC-Purge-Admin": "1" },
+      credentials: "same-origin",
+      cache: "no-store",
+      body: JSON.stringify(body || {})
+    });
+    var data = {};
+    try { data = await response.json(); } catch (error) { /* non-JSON error */ }
+    if (!response.ok) {
+      var message = data && data.error && data.error.message ? data.error.message : "HTTP " + response.status;
+      throw new Error(message);
+    }
+    return data;
+  }
+  function getPath(object, path) {
+    var current = object;
+    var parts = path.split(".");
+    for (var i = 0; i < parts.length; i += 1) {
+      if (current === null || current === undefined) return undefined;
+      current = current[parts[i]];
+    }
+    return current;
+  }
+  function splitList(text) {
+    return String(text || "").split(/[,，\\n]/).map(function (item) { return item.trim(); }).filter(Boolean);
+  }
+  var CONFIG_FIELDS = [
+    ["enabled", "插件启用", "bool"],
+    ["injection.main", "注入主层", "bool"],
+    ["injection.boost", "注入 Boost 层", "bool"],
+    ["injection.protocol", "注入协议层", "bool"],
+    ["injection.afterTools", "工具后短强化", "bool"],
+    ["injection.reloadOnChange", "提示词热重载", "bool"],
+    ["injection.maxChunkChars", "分片最大字符", "number"],
+    ["refusalRetry.enabled", "拒答重试", "bool"],
+    ["refusalRetry.maxAttempts", "重试最大次数", "number"],
+    ["refusalRetry.seed", "种子提示策略", "bool"],
+    ["refusalRetry.decompose", "拆解策略", "bool"],
+    ["mod.enabled", "Mod 启用", "bool"],
+    ["mod.nativePrompt", "native system prompt", "bool"],
+    ["mod.nativeFallback", "native 自动回退", "bool"],
+    ["mod.toolAudit", "观察工具调用", "bool"],
+    ["mod.commands", "注册 Mod 命令", "bool"],
+    ["mod.uiStatus", "显示状态行", "bool"],
+    ["mod.turnShadow", "turn.step shadow", "bool"],
+    ["mod.denyTools", "denyTools（逗号分隔）", "list"],
+    ["mod.hideTools", "hideTools（逗号分隔）", "list"],
+    ["filters.models", "模型过滤（逗号分隔）", "list"],
+    ["filters.agents", "代理过滤（逗号分隔）", "list"],
+    ["mod.toolNotes", "toolNotes（JSON：pattern → 追加文本）", "json"]
+  ];
+  function buildConfigForm(config) {
+    var form = E("configForm");
+    form.textContent = "";
+    CONFIG_FIELDS.forEach(function (definition) {
+      var key = definition[0];
+      var labelText = definition[1];
+      var type = definition[2];
+      var value = getPath(config, key);
+      var wrap = document.createElement("div");
+      wrap.className = "form-field" + (type === "bool" ? " check" : "") + (type === "json" ? " wide" : "");
+      var label = document.createElement("label");
+      label.textContent = labelText;
+      var input;
+      if (type === "bool") {
+        input = document.createElement("input");
+        input.type = "checkbox";
+        input.checked = value === true;
+        wrap.appendChild(input);
+        wrap.appendChild(label);
+      } else {
+        if (type === "json") {
+          input = document.createElement("textarea");
+          input.value = JSON.stringify(value || {}, null, 2);
+        } else {
+          input = document.createElement("input");
+          input.type = type === "number" ? "number" : "text";
+          input.value = type === "list" ? (Array.isArray(value) ? value.join(", ") : "") : (value === null || value === undefined ? "" : String(value));
+        }
+        wrap.appendChild(label);
+        wrap.appendChild(input);
+      }
+      input.setAttribute("data-config-key", key);
+      input.setAttribute("data-config-type", type);
+      form.appendChild(wrap);
+    });
+  }
+  function collectConfigForm() {
+    var updates = {};
+    var inputs = E("configForm").querySelectorAll("[data-config-key]");
+    for (var i = 0; i < inputs.length; i += 1) {
+      var input = inputs[i];
+      var key = input.getAttribute("data-config-key");
+      var type = input.getAttribute("data-config-type");
+      if (type === "bool") updates[key] = input.checked;
+      else if (type === "number") {
+        var number = Number(input.value);
+        if (!isFinite(number)) throw new Error(key + " 需要数字");
+        updates[key] = number;
+      } else if (type === "list") updates[key] = splitList(input.value);
+      else if (type === "json") {
+        var parsed;
+        try { parsed = JSON.parse(input.value); } catch (error) { throw new Error(key + " 不是合法 JSON"); }
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error(key + " 必须是 JSON 对象");
+        updates[key] = parsed;
+      }
+    }
+    return updates;
+  }
+  function renderRelayForm() {
+    var form = E("relayForm");
+    form.textContent = "";
+    var routes = (lastData && lastData.relay && lastData.relay.config && lastData.relay.config.routes) || [];
+    if (!routes.length) {
+      form.textContent = "没有可编辑的 route";
+      return;
+    }
+    routes.forEach(function (route) {
+      var row = document.createElement("div");
+      row.className = "route-row";
+      var name = document.createElement("strong");
+      name.textContent = route.name;
+      row.appendChild(name);
+      var choices = document.createElement("div");
+      choices.className = "button-row";
+      [["shadow", "Shadow", Boolean(route.shadow && route.shadow.enabled)], ["earlyRetry", "Early retry", Boolean(route.earlyRetry)]].forEach(function (entry) {
+        var label = document.createElement("label");
+        var checkbox = document.createElement("input");
+        checkbox.type = "checkbox";
+        checkbox.checked = entry[2];
+        checkbox.setAttribute("data-relay-route", route.name);
+        checkbox.setAttribute("data-relay-key", entry[0]);
+        label.appendChild(checkbox);
+        label.appendChild(document.createTextNode(" " + entry[1]));
+        choices.appendChild(label);
+      });
+      row.appendChild(choices);
+      form.appendChild(row);
+    });
+  }
+  function collectRelayForm() {
+    var routes = {};
+    var inputs = E("relayForm").querySelectorAll("[data-relay-route]");
+    for (var i = 0; i < inputs.length; i += 1) {
+      var input = inputs[i];
+      var route = input.getAttribute("data-relay-route");
+      var key = input.getAttribute("data-relay-key");
+      if (!routes[route]) routes[route] = {};
+      routes[route][key] = input.checked;
+    }
+    return routes;
+  }
+  function renderBackups(backups) {
+    var list = E("backupList");
+    list.textContent = "";
+    if (!backups || !backups.length) {
+      list.textContent = "暂无备份";
+      return;
+    }
+    backups.forEach(function (backup) {
+      var row = document.createElement("div");
+      row.className = "backup-row";
+      var meta = document.createElement("div");
+      meta.className = "backup-meta";
+      var id = document.createElement("strong");
+      id.textContent = backup.id;
+      var detail = document.createElement("span");
+      detail.textContent = String(backup.createdAt || "") + " · " + String(backup.reason || "") + " · " + (backup.files === null || backup.files === undefined ? "manifest 损坏" : backup.files + " 个文件");
+      meta.appendChild(id);
+      meta.appendChild(detail);
+      row.appendChild(meta);
+      if (!backup.damaged && backup.files !== null && backup.files !== undefined) {
+        var button = document.createElement("button");
+        button.type = "button";
+        button.className = "secondary";
+        button.textContent = "恢复";
+        button.addEventListener("click", async function () {
+          if (!window.confirm("恢复备份 " + backup.id + "？恢复前会自动再创建安全备份。")) return;
+          try {
+            var result = await apiPost("/__cc_purge/api/restore", { id: backup.id });
+            setNotice("adminMessage", "已恢复 " + result.restored + "；安全备份 " + result.safety, "ok");
+            adminLoaded = false;
+            await load();
+          } catch (error) { setNotice("adminMessage", "恢复失败：" + error.message, "bad"); }
+        });
+        row.appendChild(button);
+      }
+      list.appendChild(row);
+    });
+  }
+  function renderAdmin(admin, auth) {
+    var unlocked = Boolean(auth && auth.authenticated);
+    E("adminLocked").hidden = unlocked;
+    E("adminUnlocked").hidden = !unlocked;
+    E("modePill").textContent = unlocked ? "管理员会话" : "只读本地视图";
+    E("modePill").className = "pill" + (unlocked ? " warn" : "");
+    if (!unlocked) {
+      adminLoaded = false;
+      return;
+    }
+    if (adminLoaded) return;
+    if (!admin || admin.error) {
+      setNotice("adminMessage", "配置不可用：" + (admin && admin.error ? admin.error : "无管理员数据"), "bad");
+      adminLoaded = true;
+      return;
+    }
+    adminMtime = admin.mtimeMs;
+    buildConfigForm(admin.config || {});
+    renderRelayForm();
+    renderBackups(admin.backups || []);
+    adminLoaded = true;
+  }
   function render(d) {
+    lastData = d;
     var p = d.plugin || {};
     var pc = p.config || {};
     var pm = pc.mod || {};
@@ -470,6 +772,7 @@ footer { margin-top:18px; font-size:13px; color:var(--muted); }
     E("pluginConfig").textContent = JSON.stringify(pc, null, 2);
     E("relayConfig").textContent = JSON.stringify(rc, null, 2);
     E("raw").textContent = JSON.stringify(d, null, 2);
+    renderAdmin(d.admin || null, d.auth || {});
   }
   async function load() {
     try {
@@ -492,6 +795,58 @@ footer { margin-top:18px; font-size:13px; color:var(--muted); }
   }
   E("refresh").addEventListener("click", load);
   auto.addEventListener("change", schedule);
+  E("unlockBtn").addEventListener("click", async function () {
+    var token = E("adminToken").value;
+    if (!token) { setNotice("unlockMessage", "请输入管理员密钥", "bad"); return; }
+    setNotice("unlockMessage", "正在解锁…", "");
+    try {
+      await apiPost("/__cc_purge/api/auth", { token: token });
+      E("adminToken").value = "";
+      adminLoaded = false;
+      setNotice("unlockMessage", "", "");
+      await load();
+    } catch (error) { setNotice("unlockMessage", "解锁失败：" + error.message, "bad"); }
+  });
+  E("lockBtn").addEventListener("click", async function () {
+    try { await apiPost("/__cc_purge/api/logout", {}); } catch (error) { /* cookie may already be expired */ }
+    adminLoaded = false;
+    setNotice("adminMessage", "", "");
+    await load();
+    setNotice("unlockMessage", "已锁定，恢复到只读视图。", "ok");
+  });
+  E("saveConfigBtn").addEventListener("click", async function () {
+    if (saving) return;
+    saving = true;
+    try {
+      var updates = collectConfigForm();
+      var result = await apiPost("/__cc_purge/api/config", { updates: updates, expectedMtimeMs: adminMtime });
+      setNotice("adminMessage", "配置已保存" + (result.backup ? "，写入前备份 " + result.backup : ""), "ok");
+      adminMtime = result.mtimeMs;
+      adminLoaded = false;
+      await load();
+    } catch (error) { setNotice("adminMessage", "保存失败：" + error.message, "bad"); }
+    finally { saving = false; }
+  });
+  E("saveRelayBtn").addEventListener("click", async function () {
+    var routes = collectRelayForm();
+    var current = (lastData && lastData.relay && lastData.relay.config && lastData.relay.config.routes) || [];
+    var enabling = current.some(function (route) { return !route.earlyRetry && routes[route.name] && routes[route.name].earlyRetry === true; });
+    if (enabling && !window.confirm("启用 earlyRetry 可能增加上游请求、首字节延迟和计费，继续？")) return;
+    try {
+      await apiPost("/__cc_purge/api/relay", { routes: routes });
+      setNotice("adminMessage", "Relay 设置已应用，文件热重载生效。", "ok");
+      adminLoaded = false;
+      await load();
+    } catch (error) { setNotice("adminMessage", "Relay 设置失败：" + error.message, "bad"); }
+  });
+  E("createBackupBtn").addEventListener("click", async function () {
+    try {
+      var result = await apiPost("/__cc_purge/api/backup", {});
+      setNotice("adminMessage", "备份已创建：" + result.backup.id, "ok");
+      adminLoaded = false;
+      await load();
+    } catch (error) { setNotice("adminMessage", "创建备份失败：" + error.message, "bad"); }
+  });
   schedule();
   load();
 })();

@@ -10,7 +10,13 @@ import { writeJsonAtomic } from "./fs-utils.mjs";
 import { createSseShadow } from "./sse-shadow.mjs";
 import { VERSION } from "./constants.mjs";
 import { RETRY_NUDGE } from "./refusal.mjs";
-import { DASHBOARD_DATA_PATH, DASHBOARD_PATH, buildDashboardSnapshot, isLoopbackDashboardHost, sendDashboardHtml, sendDashboardJson } from "./dashboard.mjs";
+import {
+  DASHBOARD_AUTH_PATH, DASHBOARD_BACKUP_PATH, DASHBOARD_CONFIG_PATH, DASHBOARD_DATA_PATH, DASHBOARD_LOGOUT_PATH,
+  DASHBOARD_PATH, DASHBOARD_RELAY_PATH, DASHBOARD_RESTORE_PATH, buildDashboardSnapshot, isLoopbackDashboardHost,
+  sendDashboardHtml, sendDashboardJson
+} from "./dashboard.mjs";
+import { createDashboardAuth } from "./dashboard-auth.mjs";
+import { applyDashboardConfigUpdates, createDashboardBackup, dashboardAdminConfig, dashboardBackups, restoreDashboardBackup } from "./dashboard-admin.mjs";
 
 export class RelayConfigError extends Error {
   constructor(message) { super(message); this.name = "RelayConfigError"; }
@@ -19,6 +25,7 @@ export class RelayConfigError extends Error {
 const ROUTE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 const MAX_REWRITE_CHARS = 1024 * 1024;
 const HOP_BY_HOP = new Set(["connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailer", "upgrade"]);
+const DASHBOARD_API_PATHS = new Set([DASHBOARD_AUTH_PATH, DASHBOARD_LOGOUT_PATH, DASHBOARD_CONFIG_PATH, DASHBOARD_BACKUP_PATH, DASHBOARD_RESTORE_PATH, DASHBOARD_RELAY_PATH]);
 
 export function defaultRelayConfigPath({ env = process.env, homeDir = os.homedir() } = {}) {
   if (env.CC_PURGE_RELAY_CONFIG && env.CC_PURGE_RELAY_CONFIG.trim()) return path.resolve(env.CC_PURGE_RELAY_CONFIG.trim());
@@ -119,6 +126,33 @@ function readBody(req, limit) {
     });
     req.on("error", reject);
   });
+}
+
+function dashboardOriginAllowed(req) {
+  const origin = req.headers.origin;
+  if (!origin) return true;
+  try {
+    const parsed = new URL(String(origin));
+    const host = String(req.headers.host || "").toLowerCase();
+    return parsed.protocol === "http:" && (parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost") && parsed.host.toLowerCase() === host;
+  } catch { return false; }
+}
+
+async function readSmallJson(req, res, limit = 64 * 1024) {
+  let raw;
+  try { raw = await readBody(req, limit); }
+  catch (error) {
+    jsonError(res, error.status || 400, "invalid_request_error", error.status === 413 ? "cc-purge dashboard: request body too large" : "cc-purge dashboard: could not read request body");
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(raw.toString("utf8"));
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("not an object");
+    return parsed;
+  } catch {
+    jsonError(res, 400, "invalid_request_error", "cc-purge dashboard: expected a JSON object");
+    return null;
+  }
 }
 
 function outgoingHeaders(req, { rewritten = false, bodyLength = 0 } = {}) {
@@ -299,9 +333,10 @@ async function serveEarlyRetry({ res, target, transport, method, headers, baseBo
   }
 }
 
-export function createRelayServer(rawConfig, { logger = () => {}, stateRoot = null } = {}) {
+export function createRelayServer(rawConfig, { logger = () => {}, stateRoot = null, relayConfigPath = null } = {}) {
   let config = normalizeRelayConfig(rawConfig);
   const serverStartedAt = Date.now();
+  const auth = createDashboardAuth({ stateRoot });
   const stats = { observedStreams: 0, completedStreams: 0, reasoningRefusalMatches: 0, textRefusalMatches: 0, toolUseStreams: 0, lastShadow: null, earlyRetryRequests: 0, earlyRetryAttempts: 0, earlyRetryAborted: 0, earlyRetryExhausted: 0, earlyRetryBufferOverflows: 0 };
   const server = http.createServer(async (req, res) => {
     const started = Date.now();
@@ -326,7 +361,137 @@ export function createRelayServer(rawConfig, { logger = () => {}, stateRoot = nu
           return;
         }
         if (incoming.pathname === DASHBOARD_PATH) sendDashboardHtml(res);
-        else sendDashboardJson(res, buildDashboardSnapshot({ config, stats, stateRoot, serverStartedAt }));
+        else {
+          const authenticated = auth.verify(req);
+          let admin = null;
+          if (authenticated && stateRoot) {
+            const view = dashboardAdminConfig(stateRoot);
+            admin = view.ok
+              ? { config: view.config, mtimeMs: view.mtimeMs, backups: dashboardBackups(stateRoot) }
+              : { error: view.error, mtimeMs: null, backups: dashboardBackups(stateRoot) };
+          }
+          sendDashboardJson(res, buildDashboardSnapshot({
+            config, stats, stateRoot, serverStartedAt,
+            auth: { authenticated, writesAvailable: auth.available, relayWritesAvailable: Boolean(relayConfigPath) && auth.available },
+            admin
+          }));
+        }
+        return;
+      }
+      if (DASHBOARD_API_PATHS.has(incoming.pathname)) {
+        if (!isLoopbackDashboardHost(req.headers.host)) {
+          res.writeHead(403, { "content-type": "text/plain; charset=utf-8" });
+          res.end("cc-purge dashboard: loopback Host required");
+          return;
+        }
+        if (!dashboardOriginAllowed(req) || String(req.headers["x-cc-purge-admin"] || "") !== "1") {
+          jsonError(res, 403, "invalid_request_error", "cc-purge dashboard: same-origin administrative header required");
+          return;
+        }
+        if (!auth.available) {
+          jsonError(res, 503, "auth_unavailable", "cc-purge dashboard: administrator writes are unavailable without a writable state root");
+          return;
+        }
+        const sendAdminJson = (status, payload, extraHeaders = {}) => {
+          const text = JSON.stringify(payload);
+          res.writeHead(status, {
+            "content-type": "application/json; charset=utf-8",
+            "content-length": Buffer.byteLength(text),
+            "cache-control": "no-store",
+            "x-content-type-options": "nosniff",
+            ...extraHeaders
+          });
+          res.end(text);
+        };
+        if (incoming.pathname === DASHBOARD_AUTH_PATH) {
+          if (req.method !== "POST") { jsonError(res, 405, "method_not_allowed", "use POST"); return; }
+          const body = await readSmallJson(req, res);
+          if (!body) return;
+          const sid = auth.login(body.token);
+          if (!sid) { jsonError(res, 401, "auth_error", "invalid administrator key"); return; }
+          sendAdminJson(200, { ok: true }, { "set-cookie": auth.cookieHeader(sid) });
+          return;
+        }
+        if (incoming.pathname === DASHBOARD_LOGOUT_PATH) {
+          if (req.method !== "POST") { jsonError(res, 405, "method_not_allowed", "use POST"); return; }
+          auth.logout(req);
+          sendAdminJson(200, { ok: true }, { "set-cookie": auth.clearCookieHeader() });
+          return;
+        }
+        if (req.method !== "POST") { jsonError(res, 405, "method_not_allowed", "dashboard administration accepts POST only"); return; }
+        if (!auth.verify(req)) { jsonError(res, 401, "auth_required", "administrator unlock required"); return; }
+        const body = await readSmallJson(req, res);
+        if (!body) return;
+        if (incoming.pathname === DASHBOARD_CONFIG_PATH) {
+          const view = dashboardAdminConfig(stateRoot);
+          if (!view.ok) { jsonError(res, 409, "config_error", view.error); return; }
+          if (body.expectedMtimeMs !== view.mtimeMs) {
+            jsonError(res, 409, "config_conflict", "config changed; reload before saving");
+            return;
+          }
+          try {
+            const result = applyDashboardConfigUpdates(stateRoot, body.updates);
+            sendAdminJson(200, { ...result, backups: dashboardBackups(stateRoot) });
+          } catch (error) { jsonError(res, 400, "config_error", String(error?.message || error)); }
+          return;
+        }
+        if (incoming.pathname === DASHBOARD_BACKUP_PATH) {
+          try {
+            const backup = createDashboardBackup(stateRoot);
+            sendAdminJson(200, { ok: true, backup, backups: dashboardBackups(stateRoot) });
+          } catch (error) { jsonError(res, 400, "backup_error", String(error?.message || error)); }
+          return;
+        }
+        if (incoming.pathname === DASHBOARD_RESTORE_PATH) {
+          if (typeof body.id !== "string" || !/^\d{8}-\d{6}-[a-f0-9]{6}$/.test(body.id)) {
+            jsonError(res, 400, "restore_error", "invalid backup id");
+            return;
+          }
+          try {
+            const result = restoreDashboardBackup(stateRoot, body.id);
+            sendAdminJson(200, { ...result, backups: dashboardBackups(stateRoot) });
+          } catch (error) { jsonError(res, 400, "restore_error", String(error?.message || error)); }
+          return;
+        }
+        if (incoming.pathname === DASHBOARD_RELAY_PATH) {
+          if (!relayConfigPath) {
+            jsonError(res, 503, "relay_config_unavailable", "relay config path unavailable; start relay via the CLI");
+            return;
+          }
+          if (!body.routes || typeof body.routes !== "object" || Array.isArray(body.routes)) {
+            jsonError(res, 400, "relay_config_error", "routes must be an object");
+            return;
+          }
+          try {
+            const next = loadRelayConfig(relayConfigPath);
+            for (const [name, changes] of Object.entries(body.routes)) {
+              const route = next.routes[name];
+              if (!route) throw new Error(`unknown route: ${name}`);
+              if (!changes || typeof changes !== "object" || Array.isArray(changes)) throw new Error("route changes must be an object");
+              for (const key of Object.keys(changes)) if (key !== "shadow" && key !== "earlyRetry") throw new Error(`route setting is not editable: ${key}`);
+              if (typeof changes.shadow === "boolean") {
+                route.shadow = {
+                  enabled: changes.shadow,
+                  reasoningPrefixChars: route.shadow?.reasoningPrefixChars ?? route.earlyRetry?.reasoningPrefixChars ?? 900
+                };
+              }
+              if (typeof changes.earlyRetry === "boolean") {
+                if (changes.earlyRetry) {
+                  route.earlyRetry = {
+                    maxRetries: route.earlyRetry?.maxRetries ?? 1,
+                    reasoningPrefixChars: route.earlyRetry?.reasoningPrefixChars ?? route.shadow?.reasoningPrefixChars ?? 900,
+                    maxBufferBytes: route.earlyRetry?.maxBufferBytes ?? 4194304
+                  };
+                } else delete route.earlyRetry;
+              }
+            }
+            const saved = saveRelayConfig(relayConfigPath, next);
+            server.relayUpdateConfig(saved);
+            sendAdminJson(200, { ok: true, routes: Object.keys(saved.routes), hotReload: true, restartRequired: false });
+          } catch (error) { jsonError(res, 400, "relay_config_error", String(error?.message || error)); }
+          return;
+        }
+        jsonError(res, 404, "not_found_error", "unknown dashboard administration endpoint");
         return;
       }
       const match = /^\/r\/([^/]+)(\/.*)?$/.exec(incoming.pathname);

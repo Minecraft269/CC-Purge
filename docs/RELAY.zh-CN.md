@@ -40,9 +40,9 @@ CCSwitch Base URL：http://127.0.0.1:15731/r/my-provider
 
 注意：`--upstream` 必须是**真实上游 Base URL**，不是 CCSwitch 的 `127.0.0.1:15721`，否则会形成回环。relay 与 CCSwitch 都绑定各自独立端口。
 
-## 浏览器 Dashboard（0.21.0）
+## 浏览器 Dashboard 与管理员控制（0.22.0）
 
-Relay 运行时自带只读浏览器控制台，不需要另开端口：
+Relay 运行时自带浏览器控制台，不需要另开端口；默认只读，用管理员密钥解锁后才能写入：
 
 ```powershell
 node cc\bin\cc-purge.mjs relay dashboard --open
@@ -51,10 +51,15 @@ node cc\bin\cc-purge.mjs relay dashboard --open
 ```
 
 - 页面每 2 秒读取同源 `/__cc_purge/dashboard.json`，展示 Relay 版本/PID/运行时间、route、SSE 与 earlyRetry 计数、插件配置开关、native/fallback/readiness、Mod 工具/shadow 计数与规则数量。
-- 页面为本地只读：只接受 GET，校验 loopback Host，CSP `default-src 'none'`，不加载外部字体/CDN/脚本，不提供配置写入、命令执行或浏览器到文件的写入接口。
-- 配置展示经过脱敏：不返回 token/认证头、system 追加正文（只显示是否启用和字符数）、toolNotes 文本（只显示 pattern 和长度）、prompt 文件正文（只显示哪些层有自定义文件）、会话 ID/filter 值（只显示数量）。relay upstream 只显示配置中无凭据/无 query 的 Base URL。
+- 未解锁时页面只读：只读快照 GET 校验 loopback Host，CSP `default-src 'none'`，不加载外部字体/CDN/脚本，不返回可编辑配置。
+- 管理员密钥由高强度随机数生成并保存在状态根目录的 `dashboard-admin.key`（Windows 上尽量限制为当前用户；POSIX 尝试 0600）。`relay dashboard --show-token` 读取密钥；不会放在 URL、页面 JSON、localStorage 或日志里。
+- 解锁流程：`POST /__cc_purge/api/auth` 校验密钥后签发 8 小时 HttpOnly + SameSite=Strict 会话 Cookie；写 POST 还必须带 `X-CC-Purge-Admin: 1` 自定义头并通过 loopback Host/Origin 校验。CORS 不开放，跨站表单/请求无法直接写入。
+- 解锁后可编辑：注入层、nativePrompt/nativeFallback、turnShadow、denyTools/hideTools/toolNotes、maxChunkChars、拒答重试和过滤规则等白名单字段。保存使用现有 schema 校验，先创建备份，并用 mtime 冲突检测拒绝覆盖外部修改。
+- 可切换 Relay route 的 shadow / earlyRetry（写入 `relay.json` 并即时热重载）；不能从页面修改 upstream、system 追加正文、token 或监听地址。可创建备份、从备份恢复（恢复前自动安全备份）。
+- 只读配置展示经过脱敏：不返回认证头、system 追加正文（只显示是否启用和字符数）、toolNotes 文本（只显示 pattern 和长度）、prompt 文件正文（只显示哪些层有自定义文件）、会话 ID/filter 值（只显示数量）。relay upstream 只显示配置中无凭据/无 query 的 Base URL。只有已认证管理员才可读取可编辑配置与备份元数据。
 - Mod 会把仅含版本、布尔、计数和规则数量的 `mod-status.json` 写入状态根目录；新 Claude 会话开始后页面才会出现“Mod 实时快照”。文件内容不含 reasoning、回复文本、工具输入、会话 ID 或 token。
 - 无头环境或 relay 未运行时 `relay dashboard` 会明确报错/请先启动 relay；需要桌面会话可直接加 `--open` 启动默认浏览器。
+- 密钥轮换：停止 relay，删除状态根目录的 `dashboard-admin.key` 后重启 relay 会生成新密钥；现有会话在 relay 重启时失效。
 
 ## 请求改写
 
@@ -110,7 +115,7 @@ node cc\bin\cc-purge.mjs relay init --force `
 | Anthropic/OpenAI 格式不透明透传（format 仅标注，不改协议） | 支持 |
 | Anthropic 请求 system 追加 | 支持 opt-in |
 | SSE 影子观测 `--shadow [--reasoning-prefix-chars N]` | 0.7.0 支持：只读统计 thinking/text/tool、reasoning/text 拒答规则命中；不保存原文、不改写或延迟字节、不阻断；`/health.stats` 可读 |
-| 只读浏览器 Dashboard `relay dashboard [--open]` | 0.21.0 支持：`/__cc_purge/dashboard` + 同源 JSON；现代深/浅色卡片 UI；loopback Host、CSP、仅 GET、配置脱敏与 Mod 计数心跳 |
+| 浏览器 Dashboard + 管理员写入 | 0.21.0 默认只读视图；0.22.0 增加密钥登录、HttpOnly 会话、结构化配置编辑、工具规则、备份恢复与 Relay shadow/earlyRetry 开关 |
 | `relay doctor [--json]` | 0.8.0 支持：配置、health、PID、日志、shadow stats、loopback upstream、Startup 包装版本自检；包装过期会提示用当前版本重新 `autostart on` |
 | SSE opt-in 早停重试 `--early-retry` / `earlyRetry` | 0.18.0 支持：仅 Anthropic、无压缩 SSE，在可见 text/tool 前的 thinking 拒答可中止并有限重发；默认关闭，默认 route 仍透明 |
 | 修改已释放的 text/tool、重试非 SSE/非 200/网络错误、流中任意位置截断 | 未实现；命中可见输出或达到上限后保持透明 |
@@ -127,5 +132,5 @@ node cc\bin\cc-purge.mjs relay init --force `
 - 只有设置 `CC_PURGE_RELAY_LOG=1` 才写一行无敏感信息的访问日志（method、route 名、status、耗时），永不记录 header/body/token。
 - 默认不做自动重试。只有路线显式启用 `earlyRetry` 才做前述有界重试；默认最多多 1 次上游请求，可能增加计费，且不作用于可见输出之后。
 - 影子观测永远旁路，只统计长度/布尔/规则编号，内存样本只用于判定并在流结束清空；不会把 reasoning/text/tool 参数写入日志或 health。`--shadow` 仅 Anthropic SSE 且未压缩时生效。
-- Dashboard 复用 relay 的 loopback 监听，只提供 GET 页面/同源 JSON，校验 loopback Host 并设置 CSP `default-src 'none'`；不提供配置写入，不把 token、system 追加正文、toolNotes 文本、prompt 正文、会话 ID 或原始对话写进响应。Mod 心跳 `mod-status.json` 也只含版本/布尔/计数/规则数量。
+- Dashboard 复用 relay 的 loopback 监听；只读快照不把 token、system 追加正文、toolNotes 文本、prompt 正文、会话 ID 或原始对话写进响应。写操作必须通过管理员密钥登录、HttpOnly SameSite=Strict 会话、同源自定义头和 Host/Origin 校验；CORS 不开放。Mod 心跳 `mod-status.json` 也只含版本/布尔/计数/规则数量。
 - 后台模式自动写 `CC_PURGE_RELAY_LOG=1` 的无敏感访问摘要到 `<relay.json>.log`；`relay logs --tail N` 查看，严禁日志出现 header/body/token。`autostart` 只在当前用户 Startup 文件夹创建 `CC-Purge Relay.vbs` 和状态目录内的 `relay-service.cmd`，不修改 CCSwitch、Claude 或系统全局代理；登录时若 relay 已运行，新的实例会因端口占用退出，不影响已运行实例。

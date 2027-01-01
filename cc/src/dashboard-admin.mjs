@@ -1,0 +1,107 @@
+// Validated administrator operations for the local dashboard. Every change is
+// normalized through the same config functions used by the CLI and is backed
+// up before writing.
+import fs from "node:fs";
+import { statePaths } from "./paths.mjs";
+import { loadConfig, saveConfig, applyConfigUpdate } from "./config.mjs";
+import { createBackup, listBackups, restoreBackup } from "./backup.mjs";
+
+export const EDITABLE_CONFIG_KEYS = Object.freeze([
+  "enabled",
+  "injection.main",
+  "injection.boost",
+  "injection.protocol",
+  "injection.afterTools",
+  "injection.reloadOnChange",
+  "injection.maxChunkChars",
+  "refusalRetry.enabled",
+  "refusalRetry.maxAttempts",
+  "refusalRetry.seed",
+  "refusalRetry.decompose",
+  "mod.enabled",
+  "mod.nativePrompt",
+  "mod.nativeFallback",
+  "mod.toolAudit",
+  "mod.commands",
+  "mod.uiStatus",
+  "mod.turnShadow",
+  "mod.denyTools",
+  "mod.hideTools",
+  "mod.toolNotes",
+  "filters.models",
+  "filters.agents",
+  "diagnostics.verbose"
+]);
+const EDITABLE = new Set(EDITABLE_CONFIG_KEYS);
+const isObject = (value) => Boolean(value) && typeof value === "object" && !Array.isArray(value);
+
+function editableView(config) {
+  return {
+    schemaVersion: config.schemaVersion,
+    enabled: config.enabled,
+    injection: { ...config.injection },
+    filters: {
+      models: [...config.filters.models],
+      agents: [...config.filters.agents],
+      excludeSessionsCount: config.filters.excludeSessions.length
+    },
+    refusalRetry: { ...config.refusalRetry },
+    mod: {
+      ...config.mod,
+      denyTools: [...config.mod.denyTools],
+      hideTools: [...config.mod.hideTools],
+      toolNotes: { ...config.mod.toolNotes }
+    },
+    diagnostics: { ...config.diagnostics }
+  };
+}
+
+function configMtime(stateRoot) {
+  try { return fs.statSync(statePaths(stateRoot).config).mtimeMs; } catch { return null; }
+}
+
+export function dashboardAdminConfig(stateRoot) {
+  const loaded = loadConfig(stateRoot);
+  if (!loaded.ok) return { ok: false, error: "config is malformed; fix it with the CLI before editing" };
+  return { ok: true, config: editableView(loaded.config), mtimeMs: configMtime(stateRoot) };
+}
+
+export function applyDashboardConfigUpdates(stateRoot, updates) {
+  if (!isObject(updates)) throw new Error("updates must be an object");
+  const entries = Object.entries(updates);
+  if (!entries.length || entries.length > 64) throw new Error("updates must contain 1..64 settings");
+  const loaded = loadConfig(stateRoot);
+  if (!loaded.ok) throw new Error("config is malformed; refusing to overwrite");
+  let config = loaded.config;
+  for (const [key, value] of entries) {
+    if (!EDITABLE.has(key)) throw new Error(`setting is not editable from the dashboard: ${key}`);
+    if (key === "mod.toolNotes" && !isObject(value)) throw new Error("mod.toolNotes must be a JSON object");
+    const applied = applyConfigUpdate(config, key, value);
+    if (applied.issues.length) throw new Error(`${key}: ${applied.issues.join("; ")}`);
+    config = applied.config;
+  }
+  const backup = fs.existsSync(statePaths(stateRoot).config) ? createBackup(stateRoot, "dashboard") : null;
+  const saved = saveConfig(stateRoot, config);
+  if (saved.issues.length) throw new Error(saved.issues.join("; "));
+  return { ok: true, config: editableView(saved.config), mtimeMs: configMtime(stateRoot), backup: backup?.id ?? null, updated: entries.map(([key]) => key) };
+}
+
+export function dashboardBackups(stateRoot) {
+  return listBackups(stateRoot).slice(0, 30).map((backup) => ({
+    id: backup.id,
+    createdAt: backup.createdAt ?? null,
+    reason: backup.reason ?? "",
+    files: Array.isArray(backup.files) ? backup.files.length : null,
+    damaged: backup.damaged === true
+  }));
+}
+
+export function createDashboardBackup(stateRoot) {
+  const manifest = createBackup(stateRoot, "dashboard");
+  return { id: manifest.id, files: manifest.files.length, createdAt: manifest.createdAt };
+}
+
+export function restoreDashboardBackup(stateRoot, id) {
+  const result = restoreBackup(stateRoot, id);
+  return { restored: result.restored, safety: result.safety, files: result.files };
+}
