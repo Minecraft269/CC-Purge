@@ -15,6 +15,18 @@ import { wildcardMatch, sessionAllowed } from "../src/filters.mjs";
 import { normalizeRequestTransforms, applyRequestTransforms, summarizeRequestTransforms } from "../src/request-transforms.mjs";
 import { createRequestCapture, normalizeCaptureOptions, redactCaptureHeaders, sanitizeCapturePath } from "../src/request-capture.mjs";
 import { evaluateSamples } from "../src/evaluation.mjs";
+import { register as registerMod } from "../hooks/mod/register.js";
+
+function captureModHandlers() {
+  const handlers = new Map();
+  registerMod((name, a, b) => {
+    const fn = typeof a === "function" ? a : b;
+    if (typeof fn !== "function") return;
+    if (!handlers.has(name)) handlers.set(name, []);
+    handlers.get(name).push(fn);
+  });
+  return handlers;
+}
 
 function withRoot(fn) {
   return async () => {
@@ -414,4 +426,54 @@ test("DSH import is read-only in dry-run and only maps portable switches", withR
   assert.equal(fs.readFileSync(path.join(statePaths(root).prompts, "main.md"), "utf8"), "我的 DSH 个人提示");
   assert.ok(applied.prompt.sha256.length >= 12);
   assert.deepEqual([fs.statSync(tuningPath).mtimeMs, fs.statSync(promptPath).mtimeMs], before);
+}));
+
+test("Mod session start sweeps stale heartbeat temp files and a failed rename removes its own temp", withRoot(async (root) => {
+  const handlers = captureModHandlers();
+  const onSessionStart = handlers.get("session.start");
+  assert.equal(onSessionStart.length, 1);
+
+  const makeDollar = (overrides = {}) => ({
+    env: { get: async (name) => (name === "CC_PURGE_HOME" ? root : "") },
+    store: { get: async () => undefined, set: async () => {} },
+    ui: { status: () => {}, invalidate: () => {} },
+    command: { register: async () => {} },
+    session: { id: async () => "mod-unit-session" },
+    fs: {
+      read: async (file) => fs.readFileSync(file, "utf8"),
+      write: async (file, data) => fs.writeFileSync(file, data),
+      rename: async (from, to) => fs.renameSync(from, to),
+      remove: async (file) => fs.rmSync(file, { force: true }),
+      exists: async (file) => fs.existsSync(file),
+      list: async (dir) => fs.readdirSync(dir, { withFileTypes: true }).map((entry) => ({ name: entry.name, kind: entry.isDirectory() ? "directory" : "file", size: 0, mtimeMs: 0, isLink: entry.isSymbolicLink() })),
+      ...overrides
+    }
+  });
+
+  const staleStatus = path.join(root, ".mod-status.111.abc.tmp");
+  const staleReady = path.join(root, ".native-auto-ready.222.def.tmp");
+  const keep = path.join(root, ".mod-status.keep.tmp.md");
+  fs.writeFileSync(staleStatus, "stale");
+  fs.writeFileSync(staleReady, "stale");
+  fs.writeFileSync(keep, "keep");
+  await onSessionStart[0](makeDollar(), {}, async () => {});
+  assert.equal(fs.existsSync(staleStatus), false);
+  assert.equal(fs.existsSync(staleReady), false);
+  assert.equal(fs.existsSync(keep), true);
+  assert.equal(fs.existsSync(path.join(root, "mod-status.json")), true);
+  assert.deepEqual(fs.readdirSync(root).filter((name) => name.includes(".tmp")), [".mod-status.keep.tmp.md"]);
+
+  const renameRoot = path.join(root, "rename-failure");
+  fs.mkdirSync(renameRoot);
+  const seen = [];
+  const failingDollar = {
+    ...makeDollar({ rename: async (from) => { seen.push(from); throw new Error("EBUSY"); } }),
+    env: { get: async (name) => (name === "CC_PURGE_HOME" ? renameRoot : "") }
+  };
+  await onSessionStart[0](failingDollar, {}, async () => {});
+  assert.equal(seen.length, 1);
+  assert.match(path.basename(seen[0]), /^\.mod-status\.\d+\.[a-z0-9]+\.tmp$/);
+  assert.equal(fs.existsSync(seen[0]), false);
+  assert.equal(fs.existsSync(path.join(renameRoot, "mod-status.json")), true);
+  assert.deepEqual(fs.readdirSync(renameRoot).filter((name) => name.includes(".tmp")), []);
 }));
