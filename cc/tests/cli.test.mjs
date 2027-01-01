@@ -16,7 +16,7 @@ async function inSandbox(fn) {
 test("version, status and doctor work without touching global settings", () => inSandbox((root) => {
   const version = jsonCli(["version"], { home: root });
   assert.equal(version.status, 0);
-  assert.deepEqual(version.json, { plugin: "cc-purge", version: "0.28.0" });
+  assert.deepEqual(version.json, { plugin: "cc-purge", version: "0.29.0" });
   const status = jsonCli(["status"], { home: root });
   assert.equal(status.status, 0);
   assert.equal(status.json.plugin.id, "cc-purge");
@@ -195,4 +195,21 @@ test("stable launcher resolves the current installed version without changing PA
   const remove = jsonCli(["launcher", "remove", "--bin-dir", customBin], { home: root, env });
   assert.equal(remove.status, 0, remove.stderr);
   assert.equal(fs.existsSync(report.runner), false);
+}));
+
+test("skills inventory exposes only declared metadata and never SKILL.md bodies", () => inSandbox((root) => {
+  const result = jsonCli(["skills"], { home: root });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.json.ok, true);
+  assert.ok(result.json.count >= 20);
+  assert.ok(result.json.items.some((skill) => skill.name === "cc-purge-redteam-active-scan"));
+  for (const skill of result.json.items) {
+    assert.equal(typeof skill.name, "string");
+    assert.equal(typeof skill.description, "string");
+    assert.equal(typeof skill.path, "string");
+    assert.equal("content" in skill, false);
+    assert.equal("body" in skill, false);
+  }
+  assert.ok(!result.stdout.includes("前置检查"));
+  assert.ok(!result.stdout.includes("## 命令"));
 }));

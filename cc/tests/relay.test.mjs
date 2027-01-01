@@ -333,6 +333,9 @@ test("relay dashboard is read-only, loopback-Host guarded and fully redacted", a
     assert.deepEqual(snapshot.plugin.config.mod.toolNotes, [{ pattern: "Bash", chars: "TOOL_NOTE_SECRET".length }]);
     assert.equal(snapshot.plugin.config.filters.excludeSessionsCount, 1);
     assert.deepEqual(snapshot.plugin.customPromptLayers, ["main"]);
+    assert.ok(snapshot.plugin.skills.count >= 20);
+    assert.ok(snapshot.plugin.skills.items.some((skill) => skill.name === "cc-purge-redteam-active-scan"));
+    assert.ok(!("content" in snapshot.plugin.skills.items[0]));
     assert.equal(snapshot.plugin.readiness.fresh, true);
     assert.equal(snapshot.plugin.modStatus.data.counts.toolCalls, 7);
     assert.equal(snapshot.plugin.modStatus.data.counts.turnShadow.steps, 2);

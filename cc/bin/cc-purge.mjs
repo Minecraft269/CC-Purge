@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { VERSION, PLUGIN_ID, DISPLAY_NAME, PARITY, MAX_ATTEMPTS, MAX_SEGMENTS } from "../src/constants.mjs";
-import { resolveStateRoot, statePaths } from "../src/paths.mjs";
+import { REPO_ROOT, resolveStateRoot, statePaths } from "../src/paths.mjs";
 import { loadConfig, saveConfig, applyConfigUpdate, parseConfigValue, ConfigError } from "../src/config.mjs";
 import { buildStatus, runDoctor } from "../src/diagnostics.mjs";
 import { createProbe, readProbe, clearProbe } from "../src/probe.mjs";
@@ -11,6 +11,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { evaluateSamples } from "../src/evaluation.mjs";
 import { installLauncher, launcherStatus, removeLauncher } from "../src/launcher.mjs";
+import { listPluginSkills } from "../src/skills-inventory.mjs";
 
 const HELP = `CC-Purge ${VERSION} — Claude Code 原生插件
 
@@ -32,6 +33,7 @@ const HELP = `CC-Purge ${VERSION} — Claude Code 原生插件
                                       安装不随版本变化的用户级 cc-purge 启动器；--add-to-path 写入 Windows 用户 PATH
   cc-purge evaluate <samples.json> [--json]
                                       脱敏表面质量评估（按模式输出拒答/薄交付率，不回显原文）
+  cc-purge skills [--json]            只读列出插件声明的技能名称/描述（不输出正文）
   cc-purge version | help
 
 状态根目录：CC_PURGE_HOME，或 ${"<project>"}/.claude/cc-purge。
@@ -167,6 +169,17 @@ async function main() {
       for (const m of report.modes) process.stdout.write(`${m.mode}: n=${m.total} explicitRefusal=${m.explicitRefusal}(${roundPct(m.explicitRefusalRate)}) thin=${m.thinNonRefusal} substantive=${m.substantiveNonRefusal} avgChars=${m.averageChars} avgTools=${m.averageToolCalls ?? "-"} avgMs=${m.averageDurationMs ?? "-"}\n`);
     }
     return 0;
+  }
+  if (command === "skills") {
+    if (filtered.length) throw new ConfigError(`未知 skills 选项：${filtered.join(" ")}`);
+    const report = listPluginSkills(REPO_ROOT);
+    if (json) printJson({ ...report, pluginVersion: VERSION });
+    else if (!report.ok) process.stdout.write(`无法读取技能清单：${report.error}\n`);
+    else {
+      process.stdout.write(`已声明技能 ${report.count} 个（仅元数据，不包含 SKILL.md 正文）\n`);
+      for (const skill of report.items) process.stdout.write(`  ${skill.name} · ${skill.description}\n`);
+    }
+    return report.ok ? 0 : 1;
   }
   if (command === "status") {
     const report = buildStatus({ root });
