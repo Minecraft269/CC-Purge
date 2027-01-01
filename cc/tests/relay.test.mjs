@@ -6,7 +6,7 @@ import path from "node:path";
 import { makeTempRoot, cleanupTempRoot, runCli } from "./helpers.mjs";
 import { createRelayServer, normalizeRelayConfig, loadRelayConfig, defaultRelayConfigPath } from "../src/relay.mjs";
 import { createSseShadow } from "../src/sse-shadow.mjs";
-import { rotateAdminToken } from "../src/dashboard-auth.mjs";
+import { rotateAdminToken, rotateRoleToken } from "../src/dashboard-auth.mjs";
 
 function listen(server) {
   return new Promise((resolve, reject) => { server.once("error", reject); server.listen(0, "127.0.0.1", () => resolve(server.address().port)); });
@@ -471,6 +471,52 @@ test("dashboard administrator auth protects validated config, backup and relay w
   } finally { await close(relay); cleanupTempRoot(root); }
 });
 
+test("dashboard roles enforce permissions and role-scoped token rotation", async () => {
+  const root = makeTempRoot("dashboard-roles");
+  const stateRoot = path.join(root, "state");
+  fs.mkdirSync(stateRoot, { recursive: true });
+  fs.writeFileSync(path.join(stateRoot, "config.json"), JSON.stringify({ schemaVersion: 1, enabled: true }), "utf8");
+  const relay = createRelayServer({ schemaVersion: 1, listen: { host: "127.0.0.1", port: 0 }, routes: { demo: { upstream: "http://127.0.0.1:9", format: "anthropic" } } }, { stateRoot });
+  const port = await listen(relay);
+  const tokenFor = (role) => fs.readFileSync(path.join(stateRoot, `dashboard-${role}.key`), "utf8").trim();
+  const loginAs = async (role) => {
+    const result = await request({ port, method: "POST", path: "/__cc_purge/api/auth", headers: { "content-type": "application/json", "x-cc-purge-admin": "1" }, body: JSON.stringify({ token: tokenFor(role) }) });
+    assert.equal(result.status, 200, result.text);
+    const raw = result.headers["set-cookie"];
+    return (Array.isArray(raw) ? raw[0] : String(raw || "")).split(";")[0];
+  };
+  const adminPost = (targetPath, body, cookie) => request({ port, method: "POST", path: targetPath, headers: { "content-type": "application/json", "x-cc-purge-admin": "1", cookie }, body: JSON.stringify(body) });
+  const snapshot = async (cookie) => JSON.parse((await request({ port, method: "GET", path: "/__cc_purge/dashboard.json", headers: cookie ? { cookie } : {} })).text);
+  try {
+    const adminCookie = await loginAs("admin");
+    const operatorCookie = await loginAs("operator");
+    const viewerCookie = await loginAs("viewer");
+    const adminSnap = await snapshot(adminCookie);
+    assert.equal(adminSnap.auth.role, "admin");
+    assert.equal(adminSnap.readOnly, false);
+    assert.ok(adminSnap.auth.permissions.includes("restart"));
+    const operatorSnap = await snapshot(operatorCookie);
+    assert.equal(operatorSnap.auth.role, "operator");
+    assert.equal(operatorSnap.readOnly, false);
+    assert.ok(!operatorSnap.auth.permissions.includes("restart"));
+    const viewerSnap = await snapshot(viewerCookie);
+    assert.equal(viewerSnap.auth.role, "viewer");
+    assert.equal(viewerSnap.readOnly, true);
+    assert.ok(viewerSnap.admin && viewerSnap.admin.config);
+    assert.equal((await adminPost("/__cc_purge/api/backup", {}, operatorCookie)).status, 200);
+    assert.equal((await adminPost("/__cc_purge/api/relay/restart", {}, operatorCookie)).status, 403);
+    assert.equal((await adminPost("/__cc_purge/api/config", { updates: { enabled: false }, expectedMtimeMs: null }, viewerCookie)).status, 403);
+    assert.equal((await adminPost("/__cc_purge/api/backup", {}, viewerCookie)).status, 403);
+    assert.equal((await adminPost("/__cc_purge/api/backup/download", { id: "20260101-000000-abcdef" }, viewerCookie)).status, 403);
+    const afterOperator = await snapshot(adminCookie);
+    assert.ok(afterOperator.admin.audit.some((entry) => entry.action === "backup.create" && entry.role === "operator"));
+    rotateRoleToken(stateRoot, "operator");
+    assert.equal((await snapshot(operatorCookie)).auth.authenticated, false);
+    assert.equal((await snapshot(adminCookie)).auth.authenticated, true);
+    assert.equal((await snapshot(viewerCookie)).auth.authenticated, true);
+  } finally { await close(relay); cleanupTempRoot(root); }
+});
+
 test("relay CLI init creates config and CCSwitch Base URL without touching Claude settings", async () => {
   const root = makeTempRoot("relay-cli");
   try {
@@ -538,6 +584,16 @@ test("relay CLI manages a detached background process and redacted logs", async 
     assert.equal(rotated.tokenRotated, true);
     assert.notEqual(rotated.adminToken, tokenData.adminToken);
     assert.equal(fs.readFileSync(path.join(root, "dashboard-admin.key"), "utf8").trim(), rotated.adminToken);
+    const operatorTokenReport = runCli(["relay", "dashboard", "--show-token", "--role", "operator", "--json"], { home: root });
+    assert.equal(operatorTokenReport.status, 0, operatorTokenReport.stderr);
+    const operatorTokenData = JSON.parse(operatorTokenReport.stdout);
+    assert.equal(operatorTokenData.role, "operator");
+    assert.ok(operatorTokenData.permissions.includes("writeConfig"));
+    assert.ok(!operatorTokenData.permissions.includes("restart"));
+    assert.notEqual(operatorTokenData.adminToken, rotated.adminToken);
+    const invalidRole = runCli(["relay", "dashboard", "--show-token", "--role", "root", "--json"], { home: root });
+    assert.equal(invalidRole.status, 1);
+    assert.match(invalidRole.stderr, /--role must be admin, operator, or viewer/);
     const upToDate = runCli(["relay", "restart", "--if-updated", "--json"], { home: root });
     assert.equal(upToDate.status, 0, upToDate.stderr);
     assert.equal(JSON.parse(upToDate.stdout).restarted, false);
