@@ -363,7 +363,7 @@ test("dashboard administrator auth protects validated config, backup and relay w
     routes: { demo: { upstream: "http://127.0.0.1:9", format: "anthropic", shadow: { enabled: true, reasoningPrefixChars: 900 } } }
   };
   fs.writeFileSync(relayFile, JSON.stringify(relayRaw), "utf8");
-  const relay = createRelayServer(relayRaw, { stateRoot, relayConfigPath: relayFile });
+  const relay = createRelayServer(relayRaw, { stateRoot, relayConfigPath: relayFile, skillsDir: path.join(root, "user-skills") });
   const port = await listen(relay);
   const token = fs.readFileSync(path.join(stateRoot, "dashboard-admin.key"), "utf8").trim();
   assert.ok(token.length >= 32);
@@ -479,7 +479,7 @@ test("dashboard roles enforce permissions and role-scoped token rotation", async
   const stateRoot = path.join(root, "state");
   fs.mkdirSync(stateRoot, { recursive: true });
   fs.writeFileSync(path.join(stateRoot, "config.json"), JSON.stringify({ schemaVersion: 1, enabled: true }), "utf8");
-  const relay = createRelayServer({ schemaVersion: 1, listen: { host: "127.0.0.1", port: 0 }, routes: { demo: { upstream: "http://127.0.0.1:9", format: "anthropic" } } }, { stateRoot });
+  const relay = createRelayServer({ schemaVersion: 1, listen: { host: "127.0.0.1", port: 0 }, routes: { demo: { upstream: "http://127.0.0.1:9", format: "anthropic" } } }, { stateRoot, skillsDir: path.join(root, "user-skills") });
   const port = await listen(relay);
   const tokenFor = (role) => fs.readFileSync(path.join(stateRoot, `dashboard-${role}.key`), "utf8").trim();
   const loginAs = async (role) => {
@@ -517,6 +517,68 @@ test("dashboard roles enforce permissions and role-scoped token rotation", async
     assert.equal((await snapshot(operatorCookie)).auth.authenticated, false);
     assert.equal((await snapshot(adminCookie)).auth.authenticated, true);
     assert.equal((await snapshot(viewerCookie)).auth.authenticated, true);
+  } finally { await close(relay); cleanupTempRoot(root); }
+});
+
+test("dashboard manages user skills with backups and role permissions", async () => {
+  const root = makeTempRoot("dashboard-skills");
+  const stateRoot = path.join(root, "state");
+  const skillsDir = path.join(root, "user-skills");
+  fs.mkdirSync(path.join(skillsDir, "existing-skill"), { recursive: true });
+  const existingRaw = "---\nname: existing-skill\ndescription: Existing skill.\n---\n\n# Existing\n";
+  fs.writeFileSync(path.join(skillsDir, "existing-skill", "SKILL.md"), existingRaw, "utf8");
+  fs.mkdirSync(stateRoot, { recursive: true });
+  fs.writeFileSync(path.join(stateRoot, "config.json"), JSON.stringify({ schemaVersion: 1, enabled: true }), "utf8");
+  const relay = createRelayServer({ schemaVersion: 1, listen: { host: "127.0.0.1", port: 0 }, routes: { demo: { upstream: "http://127.0.0.1:9", format: "anthropic" } } }, { stateRoot, skillsDir });
+  const port = await listen(relay);
+  const loginAs = async (role) => {
+    const token = fs.readFileSync(path.join(stateRoot, `dashboard-${role}.key`), "utf8").trim();
+    const result = await request({ port, method: "POST", path: "/__cc_purge/api/auth", headers: { "content-type": "application/json", "x-cc-purge-admin": "1" }, body: JSON.stringify({ token }) });
+    assert.equal(result.status, 200, result.text);
+    const raw = result.headers["set-cookie"];
+    return (Array.isArray(raw) ? raw[0] : String(raw || "")).split(";")[0];
+  };
+  const post = (targetPath, body, cookie) => request({ port, method: "POST", path: targetPath, headers: { "content-type": "application/json", "x-cc-purge-admin": "1", cookie }, body: JSON.stringify(body) });
+  const snapshot = async (cookie) => JSON.parse((await request({ port, method: "GET", path: "/__cc_purge/dashboard.json", headers: { cookie } })).text);
+  try {
+    const adminCookie = await loginAs("admin");
+    const operatorCookie = await loginAs("operator");
+    const viewerCookie = await loginAs("viewer");
+    const initial = await snapshot(adminCookie);
+    assert.equal(initial.admin.userSkills.count, 1);
+    assert.equal(initial.admin.userSkills.items[0].name, "existing-skill");
+    const view = await post("/__cc_purge/api/skills/read", { name: "existing-skill" }, viewerCookie);
+    assert.equal(view.status, 200, view.text);
+    assert.equal(JSON.parse(view.text).skill.raw, existingRaw);
+    const newRaw = "---\nname: new-skill\ndescription: New skill.\n---\n\n# New skill\n";
+    const created = await post("/__cc_purge/api/skills/save", { name: "new-skill", raw: newRaw, create: true }, operatorCookie);
+    assert.equal(created.status, 200, created.text);
+    assert.equal(JSON.parse(created.text).created, true);
+    assert.equal(fs.readFileSync(path.join(skillsDir, "new-skill", "SKILL.md"), "utf8"), newRaw);
+    const updatedRaw = existingRaw.replace("# Existing", "# Updated");
+    const updated = await post("/__cc_purge/api/skills/save", { name: "existing-skill", raw: updatedRaw, create: false }, adminCookie);
+    assert.equal(updated.status, 200, updated.text);
+    const updatedData = JSON.parse(updated.text);
+    assert.equal(updatedData.created, false);
+    assert.ok(updatedData.backup && fs.existsSync(updatedData.backup));
+    assert.equal(fs.readFileSync(path.join(skillsDir, "existing-skill", "SKILL.md"), "utf8"), updatedRaw);
+    const mismatch = await post("/__cc_purge/api/skills/save", { name: "existing-skill", raw: newRaw, create: false }, adminCookie);
+    assert.equal(mismatch.status, 400);
+    assert.equal((await post("/__cc_purge/api/skills/delete", { name: "new-skill" }, viewerCookie)).status, 403);
+    assert.equal((await post("/__cc_purge/api/skills/save", { name: "x", raw: newRaw, create: true }, viewerCookie)).status, 403);
+    const deleted = await post("/__cc_purge/api/skills/delete", { name: "new-skill" }, operatorCookie);
+    assert.equal(deleted.status, 200, deleted.text);
+    const deletedData = JSON.parse(deleted.text);
+    assert.ok(deletedData.backup && fs.existsSync(deletedData.backup));
+    assert.equal(fs.existsSync(path.join(skillsDir, "new-skill")), false);
+    assert.equal((await post("/__cc_purge/api/skills/save", { name: "../escape", raw: newRaw, create: true }, adminCookie)).status, 400);
+    const after = await snapshot(adminCookie);
+    assert.equal(after.admin.userSkills.count, 1);
+    const actions = after.admin.audit.map((entry) => entry.action);
+    assert.ok(actions.includes("skill.read"));
+    assert.ok(actions.includes("skill.save"));
+    assert.ok(actions.includes("skill.delete"));
+    assert.ok(after.admin.audit.some((entry) => entry.action === "skill.save" && entry.role === "operator"));
   } finally { await close(relay); cleanupTempRoot(root); }
 });
 

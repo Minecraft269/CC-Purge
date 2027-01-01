@@ -140,6 +140,7 @@ function auditRecord(entry) {
   if (Array.isArray(entry?.fields)) record.fields = entry.fields.filter((item) => typeof item === "string").slice(0, 64).map((item) => item.slice(0, 120));
   if (typeof entry?.backup === "string") record.backup = entry.backup.slice(0, 80);
   if (typeof entry?.safety === "string") record.safety = entry.safety.slice(0, 80);
+  if (typeof entry?.skill === "string") record.skill = entry.skill.slice(0, 80);
   if (Number.isInteger(entry?.count) && entry.count >= 0) record.count = entry.count;
   if (Array.isArray(entry?.routes)) record.routes = entry.routes.filter((item) => typeof item === "string").slice(0, 32).map((item) => item.slice(0, 64));
   return record;

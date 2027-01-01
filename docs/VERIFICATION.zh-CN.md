@@ -4,7 +4,7 @@
 
 源码目录：CC-Purge 仓库工作副本（下文命令均从仓库根目录执行）
 
-插件版本：`cc-purge@0.29.0`
+插件版本：`cc-purge@0.30.0`
 
 运行时：Node `24.22.1`，Claude Code `2.1.358`（Windows）
 
@@ -169,3 +169,4 @@ node cc\scripts\upstream-sync.mjs --fetch --json
 - 0.27.0 备份管理：新增管理员接口 `/api/backup/delete`、`/api/backup/download`、`/api/backup/policy`、`/api/backup/prune`。下载返回 manifest 与经过 SHA-256 校验的 base64 文件包（`Content-Disposition: attachment`）；删除验证 backup id、路径边界与真实目录（拒绝符号链接/路径逃逸）；策略文件 `backup-policy.json` 支持 `keep 1..500` 与 `autoPrune`；Dashboard 触发配置保存/备份创建/恢复时自动清理并保护本轮 backup/safety；页面显示保留策略、立即清理、下载和删除按钮。集成测试覆盖策略保存、自动清理 ≤2 份、下载校验、删除后列表与审计 `backup.policy/download/delete/prune`。全量 **46/46**、Relay **13/13**、smoke **58/58**、Pane **2/2**。
 - 0.28.0 管理员角色与审计筛选：新增 `dashboard-operator.key`、`dashboard-viewer.key`（与 `dashboard-admin.key` 同时自动生成）。角色权限：admin 全部（含 restart）；operator 具备 readAdmin/writeConfig/writeRelay/writeBackup/doctor；viewer 仅 readAdmin。登录返回 role/permissions，会话绑定角色与 token 指纹，`--role` 仅轮换对应角色密钥并只作废该角色会话。写接口按权限返回 403；viewer 登录快照 `readOnly=true`，仍可查看管理员数据但看不到写控件/下载按钮。审计条目增加 role，Dashboard 可按动作/角色/字段/备份 ID 实时筛选。集成测试覆盖三令牌、operator 可备份但重启 403、viewer 写操作 403、审计角色与仅 operator 会话失效；CLI 测试 `--show-token --role operator` 与非法角色。全量 **47/47**、Relay **14/14**、smoke **58/58**、Pane **2/2**。
 - 0.29.0 DSH 等价能力评估与技能清单：新增 `cc/src/skills-inventory.mjs` 解析插件 manifest 声明的技能元数据（name/description/path/bytes），只返回公开元数据，不读取或输出 SKILL.md 正文；新增 `cc-purge skills [--json]` 与 Dashboard 插件卡片技能清单。新增 `docs/DSH-FEATURE-EQUIVALENTS.zh-CN.md`：记录提示词层/拒答重试已有等价，compaction guard 为等价但多片提示词只能提示 `/clear` 或新会话，redteam Web/SQLite 后端、presets、rewind、宿主补丁、身份分离等因 Claude Code 宿主边界或架构不匹配而不移植/暂不实现。补充 compaction 后 UserPromptSubmit 产生 `/clear` 提示的测试。全量 **48/48**、Relay **14/14**、smoke **58/58**、Pane **2/2**。
+- 0.30.0 完整用户技能管理：新增 `cc/src/user-skills.mjs`，管理 `CLAUDE_CONFIG_DIR/skills`（未设置时 `~/.claude/skills`）顶层技能；列表读取 name/description/symlink/editable，新建/编辑验证 YAML frontmatter 且 name 与目录一致、限制 512KB、编辑前备份旧 SKILL.md，删除前整目录备份到 `skill-backups`；符号链接或非真实目录只读，拒绝路径逃逸与不匹配 frontmatter。新增 `writeSkills` 权限（admin/operator），viewer 可读不能改；Dashboard 新增新建/编辑/删除 UI 与 API `/api/skills/read|save|delete`，审计记录角色和技能名。启动器 `plugin-locator` 优先读取 `CLAUDE_CONFIG_DIR/plugins/installed_plugins.json`，未设置时才用 `~/.claude`。集成测试覆盖列表/读取、创建、编辑备份、删除备份、viewer 403、非法名字与名称不匹配 400、审计角色；CLI launcher 测试使用自定义 `CLAUDE_CONFIG_DIR`。全量 **49/49**、Relay **15/15**、smoke **58/58**、Pane **2/2**。

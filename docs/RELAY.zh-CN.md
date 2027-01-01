@@ -52,9 +52,10 @@ node cc\bin\cc-purge.mjs relay dashboard --open
 
 - 页面每 2 秒读取同源 `/__cc_purge/dashboard.json`，展示 Relay 版本/PID/运行时间、route、SSE 与 earlyRetry 计数、插件配置开关、native/fallback/readiness、Mod 工具/shadow 计数与规则数量。
 - 未解锁时页面只读：只读快照 GET 校验 loopback Host，CSP `default-src 'none'`，不加载外部字体/CDN/脚本，不返回可编辑配置。
-- 管理员密钥由高强度随机数生成并保存在状态根目录：`dashboard-admin.key`（全权，含重启）、`dashboard-operator.key`（配置/备份/自检，不能重启）、`dashboard-viewer.key`（只读管理员数据）；Windows 上尽量限制为当前用户，POSIX 尝试 0600。`relay dashboard --show-token [--role admin|operator|viewer]` 读取对应密钥；默认 admin。不会放在 URL、页面 JSON（管理员 API 在会话认证后返回角色/权限，不返回密钥）、localStorage 或日志里。
+- 管理员密钥由高强度随机数生成并保存在状态根目录：`dashboard-admin.key`（全权，含重启）、`dashboard-operator.key`（配置/备份/用户技能/自检，不能重启）、`dashboard-viewer.key`（只读管理员数据）；Windows 上尽量限制为当前用户，POSIX 尝试 0600。`relay dashboard --show-token [--role admin|operator|viewer]` 读取对应密钥；默认 admin。不会放在 URL、页面 JSON（管理员 API 在会话认证后返回角色/权限，不返回密钥）、localStorage 或日志里。
 - 解锁流程：`POST /__cc_purge/api/auth` 校验任一角色密钥后签发 8 小时 HttpOnly + SameSite=Strict 会话 Cookie，会话绑定角色与密钥指纹；写 POST 还必须带 `X-CC-Purge-Admin: 1` 自定义头并通过 loopback Host/Origin 校验。CORS 不开放，跨站表单/请求无法直接写入。admin 全权；operator 不能调用重启接口；viewer 只读管理员数据。
 - 解锁后可编辑：注入层、nativePrompt/nativeFallback、turnShadow、denyTools/hideTools/toolNotes、maxChunkChars、拒答重试和过滤规则等白名单字段。保存使用现有 schema 校验，先创建备份，并用 mtime 冲突检测拒绝覆盖外部修改。
+- 管理员区“用户技能管理”可查看、新建、编辑、删除 `CLAUDE_CONFIG_DIR/skills`（未设置时 `~/.claude/skills`）顶层用户技能；frontmatter 的 name 必须与目录名一致，编辑/删除前备份到状态目录 `skill-backups`，符号链接技能只读。需要 `writeSkills` 权限（admin/operator）；viewer 只读。
 - 可切换 Relay route 的 shadow / earlyRetry（写入 `relay.json` 并即时热重载）；不能从页面修改 upstream、system 追加正文、token 或监听地址。可创建备份、从备份恢复（恢复前自动安全备份），下载带 SHA-256 校验的 JSON 备份包、删除指定备份、配置保留策略（`backup-policy.json` 的 keep 1..500 / autoPrune）并手动清理。策略自动清理在 Dashboard 触发的配置保存/备份创建/恢复后执行，并保护本轮备份与恢复安全备份。
 - 管理员区“Relay 维护”可运行与 CLI 相同的 `relay doctor` 自检并展示 config/health/PID/shadow/日志/upstream/autostart 检查；安全重启仅允许 PID 文件指向当前 relay 进程的后台实例，返回 202 后由当前 CLI 执行 `relay restart`。重启后内存管理员会话失效，需要重新输入密钥；前台/无 PID 实例会被拒绝。
 - 只读配置展示经过脱敏：不返回认证头、system 追加正文（只显示是否启用和字符数）、toolNotes 文本（只显示 pattern 和长度）、prompt 文件正文（只显示哪些层有自定义文件）、会话 ID/filter 值（只显示数量）。relay upstream 只显示配置中无凭据/无 query 的 Base URL。只有已认证管理员才可读取可编辑配置与备份元数据。

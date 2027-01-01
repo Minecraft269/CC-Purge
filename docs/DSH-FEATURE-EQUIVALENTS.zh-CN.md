@@ -9,7 +9,7 @@
 | `main/boost/protocol` 提示词层注入 | 已等价：settings hooks 分片注入 + 可选 Mod `prompt.compose` native system prompt | 已实现 |
 | 拒答重试/推理拒答规则 | 已等价：Stop hook 有界重试、reasoning 规则、交付薄判断 | 已实现 |
 | Compaction guard | 部分等价：`PreCompact`/`PostCompact` 审计，PostCompact 清空注入哈希；hooks 模式下次提示重载，单片提示词可直接重注，多片提示词仅提示用户 `/clear` 或新会话；native 模式每次请求重建 system prompt | 已实现为安全提示，不伪造中途完整替换 |
-| 技能页面 | 已提供只读清单：`cc-purge skills` + Dashboard 展示 manifest 声明的技能名称/描述；23 个 red-team 技能已迁移；不提供在线编辑/安装 | 0.29.0 新增只读清单，管理功能暂缓 |
+| 技能页面 | 插件自带技能只读展示；用户技能支持查看/新建/编辑/删除（`CLAUDE_CONFIG_DIR/skills`），编辑/删除前备份，符号链接只读；23 个 red-team 技能已迁移 | 0.30.0 完成用户技能管理；插件自带技能不改写，不实现在线安装第三方技能包 |
 | Presets / 模型预设包含排除 | DSH 宿主模型与 preset 菜单机制，Claude Code 没有等价宿主 API；CC-Purge 仅提供配置与备份/恢复 | 不移植宿主 presets，使用配置备份/恢复 |
 | Rewind / 会话回退 | Claude Code 自身提供 `/rewind` 等会话能力，插件不应重复实现 | 使用宿主能力，不新增后端 |
 | Red-team 演练台 / Web + SQLite 后端 | 仅迁移了技能文档；未移植 Web/SQLite 服务、二进制工具包或演练台 | 不移植；避免在插件内引入第二套服务/数据库 |
@@ -34,7 +34,7 @@
 - `path`
 - `bytes`
 
-不返回技能正文和文件内容，也不提供新增、删除或编辑技能。Dashboard 插件卡片展示同样的只读元数据。技能正文/工具脚本仍由 Claude Code 从插件目录按官方机制加载。
+Dashboard 插件卡片展示插件自带技能的只读元数据；管理员区则对**用户技能**提供完整查看/新建/编辑/删除，插件自带技能仍只读。用户技能操作需要 `writeSkills` 权限（admin/operator），viewer 只读；符号链接技能只读，编辑与删除前会备份到 CC-Purge 状态目录。CLI `cc-purge skills` 仍只读列出插件声明的技能元数据，不输出正文。
 
 ## 暂不实现的原因
 

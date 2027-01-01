@@ -21,6 +21,9 @@ export const DASHBOARD_RESTORE_PATH = "/__cc_purge/api/restore";
 export const DASHBOARD_RELAY_PATH = "/__cc_purge/api/relay";
 export const DASHBOARD_DOCTOR_PATH = "/__cc_purge/api/relay/doctor";
 export const DASHBOARD_RESTART_PATH = "/__cc_purge/api/relay/restart";
+export const DASHBOARD_SKILLS_READ_PATH = "/__cc_purge/api/skills/read";
+export const DASHBOARD_SKILLS_SAVE_PATH = "/__cc_purge/api/skills/save";
+export const DASHBOARD_SKILLS_DELETE_PATH = "/__cc_purge/api/skills/delete";
 
 const READINESS_TTL_MS = 300000;
 const integer = (value, fallback = 0) => Number.isInteger(value) && value >= 0 ? value : fallback;
@@ -427,6 +430,31 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
       </div>
       <div id="doctorResult" class="backup-list"></div>
     </details>
+    <details>
+      <summary>用户技能管理（<span id="userSkillCount">0</span>）</summary>
+      <div class="muted" style="font-size:13px">管理 <code>CLAUDE_CONFIG_DIR/skills</code> 顶层技能；符号链接技能只读。编辑/删除会先备份到 CC-Purge 状态目录。</div>
+      <div id="userSkillList"></div>
+      <div class="button-row">
+        <button id="newSkillBtn" type="button">新建技能</button>
+      </div>
+      <div id="skillEditor" hidden>
+        <div class="form-grid">
+          <div class="form-field">
+            <label for="skillNameInput">技能目录名（字母/数字/._-，1-64）</label>
+            <input id="skillNameInput" type="text" autocomplete="off" spellcheck="false" placeholder="my-skill">
+          </div>
+        </div>
+        <div class="form-field wide" style="margin-top:12px">
+          <label for="skillRawInput">SKILL.md（必须包含 YAML frontmatter，name 与目录名一致）</label>
+          <textarea id="skillRawInput" rows="14" spellcheck="false"></textarea>
+        </div>
+        <div class="button-row">
+          <button id="saveSkillBtn" type="button">保存技能</button>
+          <button id="cancelSkillBtn" class="secondary" type="button">取消</button>
+          <span id="skillEditorMode" class="muted" style="font-size:13px"></span>
+        </div>
+      </div>
+    </details>
   </div>
 </section>
 <section class="card">
@@ -454,6 +482,7 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
   var adminPermissions = [];
   var adminAuditEntries = [];
   var auditFilterValue = "";
+  var skillEditingCreate = false;
   function E(id) { return document.getElementById(id); }
   function val(v) {
     if (v === true) return "ON";
@@ -840,6 +869,78 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
       list.appendChild(row);
     });
   }
+  function skillTemplate(name) {
+    return "---\\nname: " + name + "\\ndescription: Describe when this skill should be used.\\n---\\n\\n# " + name + "\\n\\nAdd instructions here.\\n";
+  }
+  function closeSkillEditor() {
+    E("skillEditor").hidden = true;
+    E("skillNameInput").disabled = false;
+    E("skillNameInput").value = "";
+    E("skillRawInput").value = "";
+    E("skillEditorMode").textContent = "";
+    skillEditingCreate = false;
+  }
+  function renderUserSkills(userSkills) {
+    var list = E("userSkillList");
+    var items = userSkills && Array.isArray(userSkills.items) ? userSkills.items : [];
+    E("userSkillCount").textContent = String(items.length);
+    list.textContent = "";
+    if (!items.length) {
+      list.textContent = "没有用户技能";
+      return;
+    }
+    items.forEach(function (skill) {
+      var row = document.createElement("div");
+      row.className = "backup-row";
+      var meta = document.createElement("div");
+      meta.className = "backup-meta";
+      var name = document.createElement("strong");
+      name.textContent = String(skill.name || skill.folder || "");
+      var description = document.createElement("span");
+      description.textContent = String(skill.description || "") + (skill.editable ? "" : " · 只读（符号链接/特殊文件）") + " · " + String(skill.folder || "");
+      meta.appendChild(name);
+      meta.appendChild(description);
+      row.appendChild(meta);
+      if (can("writeSkills") && skill.editable) {
+        var actions = document.createElement("div");
+        actions.className = "button-row";
+        var editButton = document.createElement("button");
+        editButton.type = "button";
+        editButton.className = "secondary";
+        editButton.textContent = "编辑";
+        editButton.addEventListener("click", async function () {
+          try {
+            var data = await apiPost("/__cc_purge/api/skills/read", { name: skill.folder });
+            skillEditingCreate = false;
+            E("skillNameInput").value = skill.folder;
+            E("skillNameInput").disabled = true;
+            E("skillRawInput").value = data.skill.raw;
+            E("skillEditorMode").textContent = "编辑技能：" + skill.folder;
+            E("skillEditor").hidden = false;
+            E("skillEditor").scrollIntoView({ block: "nearest" });
+          } catch (error) { setNotice("adminMessage", "读取技能失败：" + error.message, "bad"); }
+        });
+        actions.appendChild(editButton);
+        var deleteButton = document.createElement("button");
+        deleteButton.type = "button";
+        deleteButton.className = "secondary";
+        deleteButton.textContent = "删除";
+        deleteButton.addEventListener("click", async function () {
+          if (!window.confirm("删除用户技能 " + skill.folder + "？删除前会备份到 CC-Purge 状态目录。")) return;
+          try {
+            await apiPost("/__cc_purge/api/skills/delete", { name: skill.folder });
+            setNotice("adminMessage", "技能已删除并备份：" + skill.folder, "ok");
+            closeSkillEditor();
+            adminLoaded = false;
+            await load();
+          } catch (error) { setNotice("adminMessage", "删除技能失败：" + error.message, "bad"); }
+        });
+        actions.appendChild(deleteButton);
+        row.appendChild(actions);
+      }
+      list.appendChild(row);
+    });
+  }
   function renderDoctor(report) {
     var list = E("doctorResult");
     list.textContent = "";
@@ -905,6 +1006,8 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
     renderRelayForm();
     renderBackups(admin.backups || []);
     renderAudit(admin.audit || []);
+    renderUserSkills(admin.userSkills || { items: [] });
+    closeSkillEditor();
     E("saveConfigBtn").hidden = !can("writeConfig");
     E("configDiff").hidden = !can("writeConfig");
     E("saveRelayBtn").hidden = !can("writeRelay");
@@ -915,6 +1018,7 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
     E("backupAuto").disabled = !can("writeBackup");
     E("runDoctorBtn").hidden = !can("doctor");
     E("restartRelayBtn").hidden = !can("restart");
+    E("newSkillBtn").hidden = !can("writeSkills");
     if (admin.backupPolicy) {
       E("backupKeep").value = admin.backupPolicy.keep;
       E("backupAuto").checked = admin.backupPolicy.autoPrune !== false;
@@ -1110,6 +1214,27 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
       adminLoaded = false;
       await load();
     } catch (error) { setNotice("adminMessage", "清理失败：" + error.message, "bad"); }
+  });
+  E("newSkillBtn").addEventListener("click", function () {
+    skillEditingCreate = true;
+    E("skillNameInput").disabled = false;
+    E("skillNameInput").value = "new-skill";
+    E("skillRawInput").value = skillTemplate("new-skill");
+    E("skillEditorMode").textContent = "新建用户技能";
+    E("skillEditor").hidden = false;
+    E("skillEditor").scrollIntoView({ block: "nearest" });
+  });
+  E("cancelSkillBtn").addEventListener("click", closeSkillEditor);
+  E("saveSkillBtn").addEventListener("click", async function () {
+    var name = String(E("skillNameInput").value || "").trim();
+    var raw = String(E("skillRawInput").value || "");
+    try {
+      var result = await apiPost("/__cc_purge/api/skills/save", { name: name, raw: raw, create: skillEditingCreate });
+      setNotice("adminMessage", (result.created ? "技能已创建：" : "技能已更新：") + name, "ok");
+      closeSkillEditor();
+      adminLoaded = false;
+      await load();
+    } catch (error) { setNotice("adminMessage", "保存技能失败：" + error.message, "bad"); }
   });
   E("runDoctorBtn").addEventListener("click", async function () {
     setNotice("adminMessage", "正在运行 Relay 自检…", "");

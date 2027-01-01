@@ -52,9 +52,9 @@ cc-purge
 
 启动器每次执行时：
 
-1. 读取 `~/.claude/plugins/installed_plugins.json` 中 `cc-purge@*` 的当前 `installPath` 与 `version`。
+1. 优先读取 `CLAUDE_CONFIG_DIR/plugins/installed_plugins.json`（未设置 `CLAUDE_CONFIG_DIR` 时使用 `~/.claude/plugins/installed_plugins.json`）中 `cc-purge@*` 的当前 `installPath` 与 `version`。
 2. 验证当前版本 CLI 存在。
-3. 元数据缺失或损坏时，回退扫描 `~/.claude/plugins/cache/cc-purge/cc-purge/*` 并按 semver 选择最高版本。
+3. 元数据缺失或损坏时，回退扫描同一个 Claude 配置目录下的 `plugins/cache/cc-purge/cc-purge/*` 并按 semver 选择最高版本。
 4. 将参数原样传给当前版本 CLI。
 
 因此升级插件后无需重新安装启动器。测试中已在同一 runner 上模拟元数据从 0.22.0 切换到 0.23.0，成功解析到新版本。

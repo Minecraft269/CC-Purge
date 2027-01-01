@@ -15,12 +15,14 @@ import { RETRY_NUDGE } from "./refusal.mjs";
 import {
   DASHBOARD_AUTH_PATH, DASHBOARD_BACKUP_DELETE_PATH, DASHBOARD_BACKUP_DOWNLOAD_PATH, DASHBOARD_BACKUP_PATH, DASHBOARD_BACKUP_POLICY_PATH,
   DASHBOARD_BACKUP_PRUNE_PATH, DASHBOARD_CONFIG_PATH, DASHBOARD_DATA_PATH, DASHBOARD_DOCTOR_PATH, DASHBOARD_LOGOUT_PATH,
-  DASHBOARD_PATH, DASHBOARD_RELAY_PATH, DASHBOARD_RESTORE_PATH, DASHBOARD_RESTART_PATH, buildDashboardSnapshot, isLoopbackDashboardHost,
+  DASHBOARD_PATH, DASHBOARD_RELAY_PATH, DASHBOARD_RESTORE_PATH, DASHBOARD_RESTART_PATH, DASHBOARD_SKILLS_DELETE_PATH,
+  DASHBOARD_SKILLS_READ_PATH, DASHBOARD_SKILLS_SAVE_PATH, buildDashboardSnapshot, isLoopbackDashboardHost,
   sendDashboardHtml, sendDashboardJson
 } from "./dashboard.mjs";
 import { createDashboardAuth } from "./dashboard-auth.mjs";
 import { appendDashboardAudit, applyDashboardConfigUpdates, createDashboardBackup, dashboardAdminConfig, dashboardBackupPolicy, dashboardBackups, deleteDashboardBackup, pruneDashboardBackups, readDashboardBackupBundle, recentDashboardAudit, restoreDashboardBackup, setDashboardBackupPolicy } from "./dashboard-admin.mjs";
 import { relayDoctor } from "./relay-doctor.mjs";
+import { deleteUserSkill, listUserSkills, readUserSkill, resolveUserSkillsDir, saveUserSkill } from "./user-skills.mjs";
 
 export class RelayConfigError extends Error {
   constructor(message) { super(message); this.name = "RelayConfigError"; }
@@ -32,7 +34,8 @@ const HOP_BY_HOP = new Set(["connection", "keep-alive", "proxy-authenticate", "p
 const DASHBOARD_API_PATHS = new Set([
   DASHBOARD_AUTH_PATH, DASHBOARD_LOGOUT_PATH, DASHBOARD_CONFIG_PATH, DASHBOARD_BACKUP_PATH, DASHBOARD_BACKUP_DELETE_PATH,
   DASHBOARD_BACKUP_DOWNLOAD_PATH, DASHBOARD_BACKUP_POLICY_PATH, DASHBOARD_BACKUP_PRUNE_PATH, DASHBOARD_RESTORE_PATH,
-  DASHBOARD_RELAY_PATH, DASHBOARD_DOCTOR_PATH, DASHBOARD_RESTART_PATH
+  DASHBOARD_RELAY_PATH, DASHBOARD_DOCTOR_PATH, DASHBOARD_RESTART_PATH, DASHBOARD_SKILLS_READ_PATH,
+  DASHBOARD_SKILLS_SAVE_PATH, DASHBOARD_SKILLS_DELETE_PATH
 ]);
 const RELAY_CLI_BIN = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "bin", "cc-purge.mjs");
 
@@ -342,10 +345,11 @@ async function serveEarlyRetry({ res, target, transport, method, headers, baseBo
   }
 }
 
-export function createRelayServer(rawConfig, { logger = () => {}, stateRoot = null, relayConfigPath = null } = {}) {
+export function createRelayServer(rawConfig, { logger = () => {}, stateRoot = null, relayConfigPath = null, skillsDir = null } = {}) {
   let config = normalizeRelayConfig(rawConfig);
   const serverStartedAt = Date.now();
   let restartScheduled = false;
+  const userSkillsDir = skillsDir || (stateRoot ? resolveUserSkillsDir({ stateRoot, env: process.env }) : null);
   const auth = createDashboardAuth({ stateRoot });
   const stats = { observedStreams: 0, completedStreams: 0, reasoningRefusalMatches: 0, textRefusalMatches: 0, toolUseStreams: 0, lastShadow: null, earlyRetryRequests: 0, earlyRetryAttempts: 0, earlyRetryAborted: 0, earlyRetryExhausted: 0, earlyRetryBufferOverflows: 0 };
   const server = http.createServer(async (req, res) => {
@@ -377,9 +381,10 @@ export function createRelayServer(rawConfig, { logger = () => {}, stateRoot = nu
           let admin = null;
           if (authenticated && stateRoot) {
             const view = dashboardAdminConfig(stateRoot);
+            const userSkills = userSkillsDir ? listUserSkills(userSkillsDir) : { ok: false, count: 0, items: [] };
             admin = view.ok
-              ? { config: view.config, mtimeMs: view.mtimeMs, backups: dashboardBackups(stateRoot), backupPolicy: dashboardBackupPolicy(stateRoot), audit: recentDashboardAudit(stateRoot) }
-              : { error: view.error, mtimeMs: null, backups: dashboardBackups(stateRoot), backupPolicy: dashboardBackupPolicy(stateRoot), audit: recentDashboardAudit(stateRoot) };
+              ? { config: view.config, mtimeMs: view.mtimeMs, backups: dashboardBackups(stateRoot), backupPolicy: dashboardBackupPolicy(stateRoot), audit: recentDashboardAudit(stateRoot), userSkills }
+              : { error: view.error, mtimeMs: null, backups: dashboardBackups(stateRoot), backupPolicy: dashboardBackupPolicy(stateRoot), audit: recentDashboardAudit(stateRoot), userSkills };
           }
           sendDashboardJson(res, buildDashboardSnapshot({
             config, stats, stateRoot, serverStartedAt,
@@ -519,6 +524,36 @@ export function createRelayServer(rawConfig, { logger = () => {}, stateRoot = nu
             appendDashboardAudit(stateRoot, { action: "backup.prune", role: session.role, count: result.removed.length });
             sendAdminJson(200, { ok: true, ...result, backups: dashboardBackups(stateRoot), backupPolicy: dashboardBackupPolicy(stateRoot) });
           } catch (error) { jsonError(res, 400, "backup_error", String(error?.message || error)); }
+          return;
+        }
+        if (incoming.pathname === DASHBOARD_SKILLS_READ_PATH) {
+          if (!allow(session, "readAdmin")) return;
+          if (!userSkillsDir) { jsonError(res, 503, "skills_unavailable", "user skills directory is unavailable"); return; }
+          try {
+            const skill = readUserSkill(userSkillsDir, body.name);
+            appendDashboardAudit(stateRoot, { action: "skill.read", role: session.role, skill: body.name });
+            sendAdminJson(200, { ok: true, skill });
+          } catch (error) { jsonError(res, 400, "skill_error", String(error?.message || error)); }
+          return;
+        }
+        if (incoming.pathname === DASHBOARD_SKILLS_SAVE_PATH) {
+          if (!allow(session, "writeSkills")) return;
+          if (!userSkillsDir) { jsonError(res, 503, "skills_unavailable", "user skills directory is unavailable"); return; }
+          try {
+            const result = saveUserSkill({ stateRoot, skillsDir: userSkillsDir, name: body.name, raw: body.raw, create: body.create === true });
+            appendDashboardAudit(stateRoot, { action: "skill.save", role: session.role, skill: body.name, result: result.created ? "created" : "updated" });
+            sendAdminJson(200, { ...result, userSkills: listUserSkills(userSkillsDir) });
+          } catch (error) { jsonError(res, 400, "skill_error", String(error?.message || error)); }
+          return;
+        }
+        if (incoming.pathname === DASHBOARD_SKILLS_DELETE_PATH) {
+          if (!allow(session, "writeSkills")) return;
+          if (!userSkillsDir) { jsonError(res, 503, "skills_unavailable", "user skills directory is unavailable"); return; }
+          try {
+            const result = deleteUserSkill({ stateRoot, skillsDir: userSkillsDir, name: body.name });
+            appendDashboardAudit(stateRoot, { action: "skill.delete", role: session.role, skill: body.name });
+            sendAdminJson(200, { ...result, userSkills: listUserSkills(userSkillsDir) });
+          } catch (error) { jsonError(res, 400, "skill_error", String(error?.message || error)); }
           return;
         }
         if (incoming.pathname === DASHBOARD_RESTORE_PATH) {

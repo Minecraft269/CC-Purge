@@ -16,7 +16,7 @@ async function inSandbox(fn) {
 test("version, status and doctor work without touching global settings", () => inSandbox((root) => {
   const version = jsonCli(["version"], { home: root });
   assert.equal(version.status, 0);
-  assert.deepEqual(version.json, { plugin: "cc-purge", version: "0.29.0" });
+  assert.deepEqual(version.json, { plugin: "cc-purge", version: "0.30.0" });
   const status = jsonCli(["status"], { home: root });
   assert.equal(status.status, 0);
   assert.equal(status.json.plugin.id, "cc-purge");
@@ -146,7 +146,8 @@ test("import-dsh preview is read-only and real import preserves DSH source", () 
 test("stable launcher resolves the current installed version without changing PATH variables", () => inSandbox((root) => {
   const home = path.join(root, "home");
   const customBin = path.join(root, "custom-bin");
-  const cache = path.join(home, ".claude", "plugins", "cache", "cc-purge", "cc-purge");
+  const configDir = path.join(home, "custom-config");
+  const cache = path.join(configDir, "plugins", "cache", "cc-purge", "cc-purge");
   const versions = ["0.22.0", "0.23.0"];
   for (const version of versions) {
     const installPath = path.join(cache, version);
@@ -154,7 +155,7 @@ test("stable launcher resolves the current installed version without changing PA
     fs.mkdirSync(path.dirname(cliPath), { recursive: true });
     fs.writeFileSync(cliPath, `process.stdout.write(${JSON.stringify(`FAKE-${version} `)} + process.argv.slice(2).join(" ") + "\\n");\n`, "utf8");
   }
-  const metadataPath = path.join(home, ".claude", "plugins", "installed_plugins.json");
+  const metadataPath = path.join(configDir, "plugins", "installed_plugins.json");
   const writeMetadata = (version) => fs.writeFileSync(metadataPath, JSON.stringify({
     version: 2,
     plugins: { "cc-purge@cc-purge": { scope: "user", installPath: path.join(cache, version), version } }
@@ -163,6 +164,7 @@ test("stable launcher resolves the current installed version without changing PA
   const env = {
     USERPROFILE: home,
     HOME: home,
+    CLAUDE_CONFIG_DIR: configDir,
     LOCALAPPDATA: path.join(home, "AppData", "Local"),
     PATH: process.env.PATH || ""
   };

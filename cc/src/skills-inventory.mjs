@@ -3,7 +3,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-function parseFrontmatter(text) {
+export function parseSkillFrontmatter(text) {
   const fields = {};
   if (!text.startsWith("---")) return fields;
   const end = text.indexOf("\n---", 3);
@@ -34,7 +34,7 @@ export function listPluginSkills(pluginRoot) {
     let content;
     try { content = fs.readFileSync(path.join(dir, "SKILL.md"), "utf8"); }
     catch { continue; }
-    const meta = parseFrontmatter(content);
+    const meta = parseSkillFrontmatter(content);
     items.push({
       name: String(meta.name || path.basename(dir)),
       description: String(meta.description || ""),
