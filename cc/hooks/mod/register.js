@@ -4,7 +4,7 @@
 import { BUILTIN_PROMPTS } from "../../src/builtin-prompts.mjs";
 import { looksLikeReasoningRefusal } from "../../src/refusal.mjs";
 
-const MOD_VERSION = "0.32.0";
+const MOD_VERSION = "0.32.1";
 
 const DEFAULTS = {
   enabled: true,
@@ -79,6 +79,7 @@ async function markNativeReady($, root) {
     await $.fs.write(temporary, `${JSON.stringify({ schemaVersion: 1, lastSeenAt: Date.now() })}\n`);
     await $.fs.rename(temporary, target);
   } catch {
+    try { await $.fs.remove(temporary); } catch { /* best effort */ }
     try { await $.fs.write(target, `${JSON.stringify({ schemaVersion: 1, lastSeenAt: Date.now() })}\n`); } catch { /* readiness is best effort */ }
   }
 }
@@ -125,12 +126,30 @@ async function publishModStatus($, loaded) {
     await $.fs.write(temporary, text);
     await $.fs.rename(temporary, target);
   } catch {
+    try { await $.fs.remove(temporary); } catch { /* best effort */ }
     try { await $.fs.write(target, text); } catch { /* heartbeat is best effort */ }
   }
 }
 
 function active(loaded) {
   return loaded.ok && loaded.config.enabled === true && loaded.config.mod.enabled === true;
+}
+
+// A process killed between the write and the rename of an atomic heartbeat
+// leaves a .tmp behind; sweep those once per session so they never accumulate.
+const STALE_TEMP_PATTERN = /^\.(?:mod-status|native-auto-ready)\.[^/\\]*\.tmp$/;
+let staleTempSweepDone = false;
+
+async function sweepStaleTempFiles($, root) {
+  if (staleTempSweepDone) return;
+  staleTempSweepDone = true;
+  try {
+    for (const entry of await $.fs.list(root)) {
+      const name = String(entry?.name || "");
+      if (!STALE_TEMP_PATTERN.test(name)) continue;
+      try { await $.fs.remove(`${root}/${name}`); } catch { /* best effort */ }
+    }
+  } catch { /* best effort */ }
 }
 
 function wildcard(value, pattern) {
@@ -251,6 +270,7 @@ export function register(on) {
 
   on("session.start", async ($, e, next) => {
     const loaded = await loadState($);
+    await sweepStaleTempFiles($, loaded.root);
     if (active(loaded)) {
       try {
         const saved = await $.store.get("toolCalls");
