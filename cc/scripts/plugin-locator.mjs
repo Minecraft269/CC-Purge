@@ -27,13 +27,14 @@ function candidate(installPath, version, source) {
   return { cliPath, installPath, version: String(version || path.basename(installPath)), source };
 }
 
-function pluginHome(env, homeDir) {
-  return homeDir || env.USERPROFILE || env.HOME || os.homedir();
+function claudeConfigDir(env, homeDir) {
+  if (env.CLAUDE_CONFIG_DIR && env.CLAUDE_CONFIG_DIR.trim()) return path.resolve(env.CLAUDE_CONFIG_DIR.trim());
+  const home = homeDir || env.USERPROFILE || env.HOME || os.homedir();
+  return path.join(home, ".claude");
 }
 
 export function readInstalledPluginCli({ env = process.env, homeDir } = {}) {
-  const home = pluginHome(env, homeDir);
-  const metadataPath = path.join(home, ".claude", "plugins", "installed_plugins.json");
+  const metadataPath = path.join(claudeConfigDir(env, homeDir), "plugins", "installed_plugins.json");
   let metadata;
   try { metadata = JSON.parse(fs.readFileSync(metadataPath, "utf8")); }
   catch { return null; }
@@ -54,8 +55,7 @@ export function readInstalledPluginCli({ env = process.env, homeDir } = {}) {
 }
 
 export function scanPluginCache({ env = process.env, homeDir } = {}) {
-  const home = pluginHome(env, homeDir);
-  const cache = path.join(home, ".claude", "plugins", "cache", "cc-purge", "cc-purge");
+  const cache = path.join(claudeConfigDir(env, homeDir), "plugins", "cache", "cc-purge", "cc-purge");
   let entries;
   try { entries = fs.readdirSync(cache, { withFileTypes: true }); }
   catch { return null; }

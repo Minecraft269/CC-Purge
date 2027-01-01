@@ -12,8 +12,8 @@ export const ROLE_TOKEN_FILES = Object.freeze({
   viewer: "dashboard-viewer.key"
 });
 export const ROLE_PERMISSIONS = Object.freeze({
-  admin: Object.freeze(["readAdmin", "writeConfig", "writeRelay", "writeBackup", "doctor", "restart"]),
-  operator: Object.freeze(["readAdmin", "writeConfig", "writeRelay", "writeBackup", "doctor"]),
+  admin: Object.freeze(["readAdmin", "writeConfig", "writeRelay", "writeBackup", "writeSkills", "doctor", "restart"]),
+  operator: Object.freeze(["readAdmin", "writeConfig", "writeRelay", "writeBackup", "writeSkills", "doctor"]),
   viewer: Object.freeze(["readAdmin"])
 });
 const SESSION_TTL_MS = 8 * 60 * 60 * 1000;
