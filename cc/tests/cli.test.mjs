@@ -6,6 +6,7 @@ import { spawnSync } from "node:child_process";
 import { makeTempRoot, cleanupTempRoot, runCli, jsonCli } from "./helpers.mjs";
 import { statePaths } from "../src/paths.mjs";
 import { atomicWrite } from "../src/fs-utils.mjs";
+import { mergePathEntries } from "../src/launcher.mjs";
 
 async function inSandbox(fn) {
   const root = makeTempRoot("cli");
@@ -15,7 +16,7 @@ async function inSandbox(fn) {
 test("version, status and doctor work without touching global settings", () => inSandbox((root) => {
   const version = jsonCli(["version"], { home: root });
   assert.equal(version.status, 0);
-  assert.deepEqual(version.json, { plugin: "cc-purge", version: "0.23.0" });
+  assert.deepEqual(version.json, { plugin: "cc-purge", version: "0.24.0" });
   const status = jsonCli(["status"], { home: root });
   assert.equal(status.status, 0);
   assert.equal(status.json.plugin.id, "cc-purge");
@@ -144,8 +145,7 @@ test("import-dsh preview is read-only and real import preserves DSH source", () 
 
 test("stable launcher resolves the current installed version without changing PATH variables", () => inSandbox((root) => {
   const home = path.join(root, "home");
-  const pathbin = path.join(root, "pathbin");
-  fs.mkdirSync(pathbin, { recursive: true });
+  const customBin = path.join(root, "custom-bin");
   const cache = path.join(home, ".claude", "plugins", "cache", "cc-purge", "cc-purge");
   const versions = ["0.22.0", "0.23.0"];
   for (const version of versions) {
@@ -163,14 +163,22 @@ test("stable launcher resolves the current installed version without changing PA
   const env = {
     USERPROFILE: home,
     HOME: home,
-    PATH: `${pathbin}${path.delimiter}${process.env.PATH || ""}`
+    LOCALAPPDATA: path.join(home, "AppData", "Local"),
+    PATH: process.env.PATH || ""
   };
-  const install = runCli(["launcher", "install", "--json"], { home: root, env });
+  const install = runCli(["launcher", "install", "--bin-dir", customBin, "--json"], { home: root, env });
   assert.equal(install.status, 0, install.stderr);
   const report = JSON.parse(install.stdout);
   assert.equal(report.resolved.version, "0.22.0");
-  assert.equal(report.pathShim.installed, true);
-  assert.equal(fs.existsSync(report.pathShim.path), true);
+  assert.equal(report.stableDir, path.resolve(customBin));
+  assert.equal(report.pathUpdate.added, false);
+  assert.equal(report.pathUpdate.changed, false);
+  const cmdWrapper = fs.readFileSync(report.launchers.cmd, "utf8");
+  assert.match(cmdWrapper, /where node >nul 2>nul/);
+  assert.ok(cmdWrapper.includes(process.execPath));
+  const merged = mergePathEntries(path.join(root, "a"), path.join(root, "b"));
+  assert.equal(merged.changed, true);
+  assert.equal(mergePathEntries(merged.value, path.join(root, "a")).changed, false);
   const runnerEnv = { ...process.env, ...env };
   const first = spawnSync(process.execPath, [report.runner, "version", "--json"], { encoding: "utf8", env: runnerEnv });
   assert.equal(first.status, 0, first.stderr);
@@ -179,12 +187,12 @@ test("stable launcher resolves the current installed version without changing PA
   const second = spawnSync(process.execPath, [report.runner, "version", "--json"], { encoding: "utf8", env: runnerEnv });
   assert.equal(second.status, 0, second.stderr);
   assert.match(second.stdout, /^FAKE-0\.23\.0 version --json/);
-  const status = jsonCli(["launcher", "status"], { home: root, env });
+  const status = jsonCli(["launcher", "status", "--bin-dir", customBin], { home: root, env });
   assert.equal(status.status, 0, status.stderr);
   assert.equal(status.json.resolved.version, "0.23.0");
-  assert.equal(status.json.commandOnPath, true);
-  const remove = jsonCli(["launcher", "remove"], { home: root, env });
+  assert.equal(status.json.commandOnPath, false);
+  assert.equal(status.json.inUserPath, false);
+  const remove = jsonCli(["launcher", "remove", "--bin-dir", customBin], { home: root, env });
   assert.equal(remove.status, 0, remove.stderr);
   assert.equal(fs.existsSync(report.runner), false);
-  assert.equal(fs.existsSync(report.pathShim.path), false);
 }));
