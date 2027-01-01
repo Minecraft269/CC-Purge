@@ -521,6 +521,34 @@ test("relay CLI manages a detached background process and redacted logs", async 
     assert.equal(diagnosis.checks.find((check) => check.name === "health").ok, true);
     assert.equal(diagnosis.checks.find((check) => check.name === "shadow-stats").ok, true);
     assert.equal(diagnosis.checks.find((check) => check.name === "autostart").warning, true);
+    const login = await request({ port, method: "POST", path: "/__cc_purge/api/auth", headers: { "content-type": "application/json", "x-cc-purge-admin": "1" }, body: JSON.stringify({ token: rotated.adminToken }) });
+    assert.equal(login.status, 200, login.text);
+    const rawLoginCookie = login.headers["set-cookie"];
+    const loginCookie = (Array.isArray(rawLoginCookie) ? rawLoginCookie[0] : String(rawLoginCookie || "")).split(";")[0];
+    const adminPost = (targetPath, body = {}) => request({ port, method: "POST", path: targetPath, headers: { "content-type": "application/json", "x-cc-purge-admin": "1", cookie: loginCookie }, body: JSON.stringify(body) });
+    const apiDoctor = await adminPost("/__cc_purge/api/relay/doctor");
+    assert.equal(apiDoctor.status, 200, apiDoctor.text);
+    const apiDoctorReport = JSON.parse(apiDoctor.text).report;
+    assert.equal(apiDoctorReport.checks.find((check) => check.name === "config").ok, true);
+    assert.equal(apiDoctorReport.checks.find((check) => check.name === "health").ok, true);
+    assert.equal(apiDoctorReport.checks.find((check) => check.name === "pid-record").ok, true);
+    assert.equal(apiDoctorReport.checks.find((check) => check.name === "shadow-stats").ok, true);
+    const apiRestart = await adminPost("/__cc_purge/api/relay/restart");
+    assert.equal(apiRestart.status, 202, apiRestart.text);
+    let dashboardRestartPid = null;
+    for (let i = 0; i < 60; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      try {
+        const health = await request({ port, method: "GET", path: "/__cc_purge/health" });
+        if (health.status === 200) {
+          const payload = JSON.parse(health.text);
+          if (payload.pid && payload.pid !== started.pid) { dashboardRestartPid = payload.pid; break; }
+        }
+      } catch { /* relay restarting */ }
+    }
+    assert.ok(dashboardRestartPid, "dashboard restart did not bring up a new relay process");
+    const afterDashboardRestart = JSON.parse((await request({ port, method: "GET", path: "/__cc_purge/dashboard.json", headers: { cookie: loginCookie } })).text);
+    assert.equal(afterDashboardRestart.auth.authenticated, false);
     const routeAdd = runCli(["relay", "route", "add", "hot", "--upstream", "http://127.0.0.1:9", "--format", "openai", "--json"], { home: root });
     assert.equal(routeAdd.status, 0, routeAdd.stderr);
     assert.equal(JSON.parse(routeAdd.stdout).hotReload, true);

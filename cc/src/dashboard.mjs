@@ -13,6 +13,8 @@ export const DASHBOARD_CONFIG_PATH = "/__cc_purge/api/config";
 export const DASHBOARD_BACKUP_PATH = "/__cc_purge/api/backup";
 export const DASHBOARD_RESTORE_PATH = "/__cc_purge/api/restore";
 export const DASHBOARD_RELAY_PATH = "/__cc_purge/api/relay";
+export const DASHBOARD_DOCTOR_PATH = "/__cc_purge/api/relay/doctor";
+export const DASHBOARD_RESTART_PATH = "/__cc_purge/api/relay/restart";
 
 const READINESS_TTL_MS = 300000;
 const integer = (value, fallback = 0) => Number.isInteger(value) && value >= 0 ? value : fallback;
@@ -398,6 +400,14 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
       <div id="auditList"></div>
       <div class="muted" style="font-size:13px;margin-top:8px">仅记录时间、动作、字段名和结果，不记录配置值、密钥或请求内容。</div>
     </details>
+    <details>
+      <summary>Relay 维护</summary>
+      <div class="button-row">
+        <button id="runDoctorBtn" type="button" class="secondary">运行 Relay 自检</button>
+        <button id="restartRelayBtn" type="button">安全重启 Relay</button>
+      </div>
+      <div id="doctorResult" class="backup-list"></div>
+    </details>
   </div>
 </section>
 <section class="card">
@@ -736,6 +746,45 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
       list.appendChild(row);
     });
   }
+  function renderDoctor(report) {
+    var list = E("doctorResult");
+    list.textContent = "";
+    if (!report || !Array.isArray(report.checks)) {
+      list.textContent = "自检没有返回结果";
+      return;
+    }
+    report.checks.forEach(function (check) {
+      var row = document.createElement("div");
+      row.className = "backup-row";
+      var meta = document.createElement("div");
+      meta.className = "backup-meta";
+      var title = document.createElement("strong");
+      title.textContent = (check.ok ? (check.warning ? "WARN" : "OK") : "FAIL") + " · " + String(check.name || "");
+      var detail = document.createElement("span");
+      detail.textContent = String(check.detail || "");
+      meta.appendChild(title);
+      meta.appendChild(detail);
+      row.appendChild(meta);
+      list.appendChild(row);
+    });
+  }
+  async function waitForRelayRestart(oldPid) {
+    for (var i = 0; i < 40; i += 1) {
+      await new Promise(function (resolve) { setTimeout(resolve, 700); });
+      try {
+        var response = await fetch("/__cc_purge/dashboard.json", { cache: "no-store" });
+        if (!response.ok) continue;
+        var data = await response.json();
+        if (data.relay && data.relay.pid && data.relay.pid !== oldPid) {
+          adminLoaded = false;
+          await load();
+          setNotice("unlockMessage", "Relay 已安全重启（新 PID " + data.relay.pid + "），管理员会话已失效，请重新解锁。", "ok");
+          return;
+        }
+      } catch (error) { /* relay is between processes */ }
+    }
+    setNotice("adminMessage", "重启等待超时，请检查终端或执行 cc-purge relay status。", "bad");
+  }
   function renderAdmin(admin, auth) {
     var unlocked = Boolean(auth && auth.authenticated);
     E("adminLocked").hidden = unlocked;
@@ -927,6 +976,23 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
       adminLoaded = false;
       await load();
     } catch (error) { setNotice("adminMessage", "创建备份失败：" + error.message, "bad"); }
+  });
+  E("runDoctorBtn").addEventListener("click", async function () {
+    setNotice("adminMessage", "正在运行 Relay 自检…", "");
+    try {
+      var result = await apiPost("/__cc_purge/api/relay/doctor", {});
+      renderDoctor(result.report);
+      setNotice("adminMessage", result.report && result.report.ok ? "Relay 自检通过。" : "Relay 自检发现问题，请查看结果。", result.report && result.report.ok ? "ok" : "bad");
+    } catch (error) { setNotice("adminMessage", "Relay 自检失败：" + error.message, "bad"); }
+  });
+  E("restartRelayBtn").addEventListener("click", async function () {
+    if (!window.confirm("安全重启 Relay？重启期间连接会短暂中断，当前管理员会话会失效。")) return;
+    var oldPid = lastData && lastData.relay ? lastData.relay.pid : null;
+    setNotice("adminMessage", "已请求重启，等待新进程启动…", "");
+    try {
+      await apiPost("/__cc_purge/api/relay/restart", {});
+      await waitForRelayRestart(oldPid);
+    } catch (error) { setNotice("adminMessage", "Relay 重启失败：" + error.message, "bad"); }
   });
   schedule();
   load();

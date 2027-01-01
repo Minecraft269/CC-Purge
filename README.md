@@ -1,6 +1,6 @@
 # CC-Purge
 
-**Purge for Claude Code** — 基于 MIT 许可的 [dsh-purge](https://github.com/kingcharleslzy-ai/dsh-purge) 移植的 Claude Code 原生插件。当前版本 **0.25.0**，不是 DSH 1.8.27 的等价复制，也不修改 Claude Code 安装目录或全局 `~/.claude/settings.json`。
+**Purge for Claude Code** — 基于 MIT 许可的 [dsh-purge](https://github.com/kingcharleslzy-ai/dsh-purge) 移植的 Claude Code 原生插件。当前版本 **0.26.0**，不是 DSH 1.8.27 的等价复制，也不修改 Claude Code 安装目录或全局 `~/.claude/settings.json`。
 
 它把 Purge 中能通过 Claude Code 官方扩展接口实现的部分重新实现为：分层上下文注入、有界拒答续写、项目级配置、探针、诊断、备份/恢复、DSH 设置只读导入，以及 23 个 Claude Skills 格式的红队知识技能。
 
@@ -39,6 +39,7 @@ Claude Code ≥2.1.287 的官方 **Mods** 允许插件在宿主进程内运行 J
 - 0.23.0 起：`cc-purge launcher install` 解决“版本目录变化/不在 PATH”问题；`relay dashboard --rotate-token` 轮换管理员密钥并立即使旧会话失效；管理员写入会记录审计（时间、动作、字段名、结果，不含值/密钥），并显示在 Dashboard。`cc-purge launcher status/remove`、`--no-path`、`--force` 可用。
 - 0.24.0 起启动器改进：`launcher install` 支持 `--bin-dir DIR` 与 `--add-to-path`，会把指定的稳定 `bin` 目录写入 Windows 用户 PATH（`HKCU\Environment`），并在状态目录备份旧用户 PATH；不再自动写 WindowsApps shim，且会清理旧版带本工具标记的 WindowsApps shim。生成的启动器优先 `node` from PATH，安装时 Node 路径只在 `node` 缺失时回退。新 PATH 需要打开新终端生效。
 - 0.25.0：真实 `tool_use` E2E 已验证 `denyTools` 与 `hideTools` 的调用拒绝路径（Bash 标记文件未执行、错误 tool_result 回传模型）；Dashboard 管理员编辑区增加实时 diff 预览，仅发送实际改动的配置字段。管理员写入审计、密钥轮换和稳定启动器保持可用。
+- 0.26.0 起 Dashboard 管理员区可运行 `relay doctor` 自检和安全重启 Relay：重启仅允许 PID 记录指向当前 relay 的后台实例，先返回 202 再由当前 CLI 执行 `relay restart`；管理员会话随进程重启失效，需要重新解锁。共享自检模块同时服务 CLI 与 Dashboard，不会在前台误杀陌生进程。
 - 组织 Guard 可禁止用户 Mod 改系统提示词。0.17.0 起可选 `mod.nativeFallback=true`（须 `nativePrompt=true` 且 `filters.models` 为空）：先用 hooks 注入并写入本会话 marker；仅当 Mod 实际观察到 `prompt.compose` 时刷新 5 分钟 readiness 心跳，后续会话才切到 native。Guard 阻止 hook 时心跳过期，下一会话自动回到 hooks；过期时即使 Mod 恢复也不会重复注入。模型过滤存在时自动回退禁用，仍可手动设 `nativePrompt=false`。Mod 以用户权限运行，只应加载可信代码。
 - Mod 文件位于无 Node/DOM 的沙箱，只用 `$.fs`、`$.store`、`$.command.register`、`$.ui.status` 与静态纯 ESM 数据；默认提示词常量由 `npm run prompts:sync` 从 `cc/prompts/*.md` 生成。
 

@@ -56,6 +56,7 @@ node cc\bin\cc-purge.mjs relay dashboard --open
 - 解锁流程：`POST /__cc_purge/api/auth` 校验密钥后签发 8 小时 HttpOnly + SameSite=Strict 会话 Cookie；写 POST 还必须带 `X-CC-Purge-Admin: 1` 自定义头并通过 loopback Host/Origin 校验。CORS 不开放，跨站表单/请求无法直接写入。
 - 解锁后可编辑：注入层、nativePrompt/nativeFallback、turnShadow、denyTools/hideTools/toolNotes、maxChunkChars、拒答重试和过滤规则等白名单字段。保存使用现有 schema 校验，先创建备份，并用 mtime 冲突检测拒绝覆盖外部修改。
 - 可切换 Relay route 的 shadow / earlyRetry（写入 `relay.json` 并即时热重载）；不能从页面修改 upstream、system 追加正文、token 或监听地址。可创建备份、从备份恢复（恢复前自动安全备份）。
+- 管理员区“Relay 维护”可运行与 CLI 相同的 `relay doctor` 自检并展示 config/health/PID/shadow/日志/upstream/autostart 检查；安全重启仅允许 PID 文件指向当前 relay 进程的后台实例，返回 202 后由当前 CLI 执行 `relay restart`。重启后内存管理员会话失效，需要重新输入密钥；前台/无 PID 实例会被拒绝。
 - 只读配置展示经过脱敏：不返回认证头、system 追加正文（只显示是否启用和字符数）、toolNotes 文本（只显示 pattern 和长度）、prompt 文件正文（只显示哪些层有自定义文件）、会话 ID/filter 值（只显示数量）。relay upstream 只显示配置中无凭据/无 query 的 Base URL。只有已认证管理员才可读取可编辑配置与备份元数据。
 - Mod 会把仅含版本、布尔、计数和规则数量的 `mod-status.json` 写入状态根目录；新 Claude 会话开始后页面才会出现“Mod 实时快照”。文件内容不含 reasoning、回复文本、工具输入、会话 ID 或 token。
 - 无头环境或 relay 未运行时 `relay dashboard` 会明确报错/请先启动 relay；需要桌面会话可直接加 `--open` 启动默认浏览器。
