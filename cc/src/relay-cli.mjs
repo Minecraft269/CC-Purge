@@ -8,20 +8,21 @@ import { DASHBOARD_PATH } from "./dashboard.mjs";
 import { ROLE_PERMISSIONS, readAdminToken, readRoleToken, rotateRoleToken } from "./dashboard-auth.mjs";
 import { appendDashboardAudit } from "./dashboard-admin.mjs";
 import { relayDoctor as runRelayDoctor } from "./relay-doctor.mjs";
+import { normalizeRequestTransforms } from "./request-transforms.mjs";
 import { resolveStateRoot } from "./paths.mjs";
 
 const HELP = `cc-purge relay ${VERSION} — opt-in local loopback relay for provider switchers
 
   cc-purge relay init --upstream <URL> [--route <name>] [--port 15731]
                       [--append-system-file <file>] [--shadow [--reasoning-prefix-chars N]]
-                      [--early-retry]
+                      [--transforms-file <file>] [--early-retry]
                       [--config <file>] [--force]
       生成 relay 配置，并输出要填进 CCSwitch 等供应商管理器的 Base URL。
       不修改 settings.json、CCSwitch 数据库或任何真实 provider 密钥。
   cc-purge relay status [--config <file>]
       校验配置并探测本机 relay /__cc_purge/health。
   cc-purge relay route list|add <name>|remove <name> [options]
-      管理多个 provider route（add 支持 --upstream/--format/--append-system-file/--shadow/--early-retry/--force）。
+      管理多个 provider route（add 支持 --upstream/--format/--append-system-file/--transforms-file/--shadow/--early-retry/--force）。
   cc-purge relay doctor [--config <file>] [--json]
       自检配置/健康/PID/日志/上游 loopback/自启包装是否指向当前安装版本。
   cc-purge relay dashboard [--open] [--show-token|--rotate-token] [--role admin|operator|viewer] [--config <file>]
@@ -125,6 +126,17 @@ function openBrowser(url) {
   } catch { return false; }
 }
 
+function readTransformsFile(file, format) {
+  let parsed;
+  try { parsed = JSON.parse(fs.readFileSync(path.resolve(file), "utf8")); }
+  catch (error) { throw new RelayConfigError(`cannot read --transforms-file ${file}: ${error.message}`); }
+  return normalizeRequestTransforms(parsed, {
+    format,
+    label: "--transforms-file",
+    fail: (message) => { throw new RelayConfigError(message); }
+  });
+}
+
 async function stopBackground(configPath, config, json, emit = true) {
   const pinfo = readPid(configPath);
   if (!pinfo?.pid) {
@@ -181,9 +193,9 @@ async function routeCommand(args, configPath, json) {
   const config = loadRelayConfig(configPath);
   if (action === "list") {
     if (args.length) throw new RelayConfigError("usage: relay route list [--config FILE]");
-    const routes = Object.entries(config.routes).map(([name, route]) => ({ name, upstream: route.upstream, format: route.format, rewrite: Boolean(route.rewrite), shadow: Boolean(route.shadow?.enabled), earlyRetry: Boolean(route.earlyRetry), providerBaseUrl: `http://${config.listen.host}:${config.listen.port}/r/${name}` }));
+    const routes = Object.entries(config.routes).map(([name, route]) => ({ name, upstream: route.upstream, format: route.format, rewrite: Boolean(route.rewrite), transforms: Boolean(route.transforms), shadow: Boolean(route.shadow?.enabled), earlyRetry: Boolean(route.earlyRetry), providerBaseUrl: `http://${config.listen.host}:${config.listen.port}/r/${name}` }));
     if (json) out(JSON.stringify({ ok: true, configPath, listen: config.listen, routes }, null, 2));
-    else for (const r of routes) out(`${r.name} · ${r.format} · ${r.upstream} · rewrite=${r.rewrite} shadow=${r.shadow} earlyRetry=${r.earlyRetry}\n  CCSwitch Base URL: ${r.providerBaseUrl}`);
+    else for (const r of routes) out(`${r.name} · ${r.format} · ${r.upstream} · rewrite=${r.rewrite} transforms=${r.transforms} shadow=${r.shadow} earlyRetry=${r.earlyRetry}\n  CCSwitch Base URL: ${r.providerBaseUrl}`);
     return 0;
   }
   if (action === "remove" || action === "rm") {
@@ -204,6 +216,7 @@ async function routeCommand(args, configPath, json) {
     const upstream = take(args, "--upstream");
     const format = take(args, "--format") || "anthropic";
     const appendFile = take(args, "--append-system-file");
+    const transformsFile = take(args, "--transforms-file");
     const shadow = args.includes("--shadow");
     if (shadow) args.splice(args.indexOf("--shadow"), 1);
     const earlyRetry = args.includes("--early-retry");
@@ -211,15 +224,16 @@ async function routeCommand(args, configPath, json) {
     const prefixText = take(args, "--reasoning-prefix-chars");
     const force = args.includes("--force");
     if (force) args.splice(args.indexOf("--force"), 1);
-    if (!name || !upstream || args.length) throw new RelayConfigError("usage: relay route add <name> --upstream <URL> [--format anthropic|openai] [--append-system-file FILE] [--shadow] [--early-retry] [--reasoning-prefix-chars N] [--force]");
+    if (!name || !upstream || args.length) throw new RelayConfigError("usage: relay route add <name> --upstream <URL> [--format anthropic|openai] [--append-system-file FILE] [--transforms-file FILE] [--shadow] [--early-retry] [--reasoning-prefix-chars N] [--force]");
     if (Object.prototype.hasOwnProperty.call(config.routes, name) && !force) throw new RelayConfigError(`route already exists: ${name}; pass --force to replace it`);
     const rewrite = appendFile ? { appendSystemText: fs.readFileSync(path.resolve(appendFile), "utf8") } : undefined;
+    const transforms = transformsFile ? readTransformsFile(transformsFile, format) : undefined;
     const shadowConfig = shadow ? { enabled: true, ...(prefixText !== undefined ? { reasoningPrefixChars: Number(prefixText) } : {}) } : undefined;
-    config.routes[name] = { upstream, format, ...(rewrite ? { rewrite } : {}), ...(shadowConfig ? { shadow: shadowConfig } : {}), ...(earlyRetry ? { earlyRetry: true } : {}) };
+    config.routes[name] = { upstream, format, ...(rewrite ? { rewrite } : {}), ...(transforms ? { transforms } : {}), ...(shadowConfig ? { shadow: shadowConfig } : {}), ...(earlyRetry ? { earlyRetry: true } : {}) };
     saveRelayConfig(configPath, config);
     const running = (await relayHealth(config, 500)).running;
     const providerBaseUrl = `http://${config.listen.host}:${config.listen.port}/r/${name}`;
-    const report = { ok: true, added: name, upstream: config.routes[name].upstream, format, rewrite: Boolean(rewrite), shadow: Boolean(shadow), earlyRetry, providerBaseUrl, configPath, hotReload: running, restartRequired: false };
+    const report = { ok: true, added: name, upstream: config.routes[name].upstream, format, rewrite: Boolean(rewrite), transforms: Boolean(transforms), shadow: Boolean(shadow), earlyRetry, providerBaseUrl, configPath, hotReload: running, restartRequired: false };
     if (json) out(JSON.stringify(report, null, 2)); else out(`已${force ? "更新" : "添加"} route ${name}\nCCSwitch Base URL: ${providerBaseUrl}${running ? "\n运行中的 relay 将自动热重载。" : "\n启动 relay 后生效。"}`);
     return 0;
   }
@@ -238,6 +252,7 @@ export async function runRelayCli(args, { json = false, env = process.env, homeD
     const portText = take(args, "--port") || "15731";
     const format = take(args, "--format") || "anthropic";
     const appendFile = take(args, "--append-system-file");
+    const transformsFile = take(args, "--transforms-file");
     const shadowEnabled = args.includes("--shadow");
     if (shadowEnabled) args.splice(args.indexOf("--shadow"), 1);
     const earlyRetry = args.includes("--early-retry");
@@ -258,10 +273,11 @@ export async function runRelayCli(args, { json = false, env = process.env, homeD
       const text = fs.readFileSync(path.resolve(appendFile), "utf8");
       rewrite = { appendSystemText: text };
     }
-    const config = normalizeRelayConfig({ schemaVersion: 1, listen: { host: "127.0.0.1", port }, routes: { [routeName]: { upstream, format, ...(rewrite ? { rewrite } : {}), ...(shadow ? { shadow } : {}), ...(earlyRetry ? { earlyRetry: true } : {}) } } });
+    const transforms = transformsFile ? readTransformsFile(transformsFile, format) : undefined;
+    const config = normalizeRelayConfig({ schemaVersion: 1, listen: { host: "127.0.0.1", port }, routes: { [routeName]: { upstream, format, ...(rewrite ? { rewrite } : {}), ...(transforms ? { transforms } : {}), ...(shadow ? { shadow } : {}), ...(earlyRetry ? { earlyRetry: true } : {}) } } });
     saveRelayConfig(configPath, config);
     const providerBaseUrl = `http://${config.listen.host}:${port}/r/${routeName}`;
-    const report = { ok: true, configPath, providerBaseUrl, port, route: routeName, upstream: config.routes[routeName].upstream, rewrite: Boolean(rewrite), shadow: Boolean(shadow), earlyRetry, note: "Do not edit settings.json or CCSwitch DB. Enter providerBaseUrl as this provider's Base URL in CCSwitch UI; keep the real token there." };
+    const report = { ok: true, configPath, providerBaseUrl, port, route: routeName, upstream: config.routes[routeName].upstream, rewrite: Boolean(rewrite), transforms: Boolean(transforms), shadow: Boolean(shadow), earlyRetry, note: "Do not edit settings.json or CCSwitch DB. Enter providerBaseUrl as this provider's Base URL in CCSwitch UI; keep the real token there." };
     if (json) out(JSON.stringify(report, null, 2));
     else {
       out(`Relay 配置已写入：${configPath}`);
@@ -270,6 +286,7 @@ export async function runRelayCli(args, { json = false, env = process.env, homeD
       out(`   API 格式：${format}；真实 Token 保持在 CCSwitch 中，relay 不读取或写 CCSwitch DB/settings.json。`);
       if (rewrite) out("   已启用请求改写：向 Anthropic system 末尾追加指定文件文本。");
       else out("   当前为透明转发（可后续 --force --append-system-file 启用请求追加）。");
+      if (transforms) out("   已启用请求变换：按条件改写 system/tools；仅 Anthropic，不修改认证头/消息正文，详见 transforms 配置。");
       if (shadow) out("   已启用 SSE 影子观测：只读统计 thinking/text/tool 与拒答规则命中，不保存原文、不改写响应、不重试。");
       if (earlyRetry) out("   已启用 SSE opt-in 早停重试：仅当 thinking 拒答且尚无可见 text/tool 时中止并重发，默认最多重试 1 次。");
     }

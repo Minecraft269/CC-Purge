@@ -12,6 +12,7 @@ import { createProbe, readProbe, probeReminder, checkProbeEcho, clearProbe } fro
 import { createBackup, restoreBackup, listBackups } from "../src/backup.mjs";
 import { importFromDsh } from "../src/importer.mjs";
 import { wildcardMatch, sessionAllowed } from "../src/filters.mjs";
+import { normalizeRequestTransforms, applyRequestTransforms, summarizeRequestTransforms } from "../src/request-transforms.mjs";
 import { evaluateSamples } from "../src/evaluation.mjs";
 
 function withRoot(fn) {
@@ -209,6 +210,63 @@ test("redacted evaluation reports only grouped surface metrics and never raw tex
   assert.ok(!JSON.stringify(report).includes("can't help"));
   assert.throws(() => evaluateSamples([{ mode: "bad", text: "x" }]), /mode must/);
   assert.throws(() => evaluateSamples([{ mode: "hooks", text: 5 }]), /requires string text/);
+});
+
+test("request transforms apply only under matching conditions and keep summaries redacted", () => {
+  const transforms = normalizeRequestTransforms({
+    when: { models: ["claude-*"], paths: ["/v1/messages*"] },
+    system: {
+      prepend: ["SECRET_PREPEND"],
+      append: ["SECRET_APPEND"],
+      replaceSections: [{ pattern: "old prompt", with: "SECRET_REPLACEMENT" }]
+    },
+    tools: {
+      remove: ["Bash", "mcp__*"],
+      descriptionNotes: { Read: "SECRET_NOTE", "*": "SECRET_ALL" }
+    }
+  });
+  assert.ok(transforms);
+  const body = {
+    model: "claude-opus",
+    system: "old prompt",
+    tools: [
+      { name: "Bash", description: "shell" },
+      { name: "Read", description: "read file" },
+      { name: "mcp__x__y", description: "remote" }
+    ]
+  };
+  const result = applyRequestTransforms(body, transforms, { path: "/v1/messages", model: "claude-opus" });
+  assert.equal(result.conditionMatched, true);
+  assert.equal(result.changed, true);
+  assert.equal(result.systemChanged, true);
+  assert.equal(result.toolsRemoved, 2);
+  assert.equal(result.toolNotes, 2);
+  assert.match(body.system, /^SECRET_PREPEND\n\n/);
+  assert.match(body.system, /SECRET_REPLACEMENT/);
+  assert.match(body.system, /SECRET_APPEND$/);
+  assert.deepEqual(body.tools.map((tool) => tool.name), ["Read"]);
+  assert.equal(body.tools[0].description, "read file\n\nSECRET_NOTE\n\nSECRET_ALL");
+  const summary = summarizeRequestTransforms(transforms);
+  const serialized = JSON.stringify(summary);
+  assert.ok(!serialized.includes("SECRET_PREPEND"));
+  assert.ok(!serialized.includes("SECRET_APPEND"));
+  assert.ok(!serialized.includes("SECRET_REPLACEMENT"));
+  assert.ok(!serialized.includes("SECRET_NOTE"));
+  assert.ok(!serialized.includes("SECRET_ALL"));
+  const skipped = { model: "other-model", system: "old prompt" };
+  const skipResult = applyRequestTransforms(skipped, transforms, { path: "/v1/messages", model: "other-model" });
+  assert.equal(skipResult.conditionMatched, false);
+  assert.equal(skipped.system, "old prompt");
+  const blocks = { model: "claude-opus", system: [{ type: "text", text: "old prompt", cache_control: { type: "ephemeral" } }] };
+  applyRequestTransforms(blocks, transforms, { path: "/v1/messages", model: "claude-opus" });
+  assert.equal(blocks.system[0].text, "SECRET_PREPEND");
+  assert.equal(blocks.system[1].text, "SECRET_REPLACEMENT");
+  assert.deepEqual(blocks.system[1].cache_control, { type: "ephemeral" });
+  assert.equal(blocks.system[2].text, "SECRET_APPEND");
+  assert.equal(normalizeRequestTransforms({}), null);
+  assert.throws(() => normalizeRequestTransforms({ unknown: true }), /unknown key/);
+  assert.throws(() => normalizeRequestTransforms({ system: { replaceSections: [{ pattern: "[", with: "x" }] } }), /invalid regex/);
+  assert.throws(() => normalizeRequestTransforms({ system: { append: "x" } }, { format: "openai" }), /requires format anthropic/);
 });
 
 test("backup, checksum restore and pre-restore safety snapshot", withRoot((root) => {

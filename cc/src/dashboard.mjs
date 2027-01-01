@@ -6,6 +6,7 @@ import { loadConfig } from "./config.mjs";
 import { VERSION } from "./constants.mjs";
 import { REPO_ROOT } from "./paths.mjs";
 import { listPluginSkills } from "./skills-inventory.mjs";
+import { summarizeRequestTransforms } from "./request-transforms.mjs";
 
 export const DASHBOARD_PATH = "/__cc_purge/dashboard";
 export const DASHBOARD_DATA_PATH = "/__cc_purge/dashboard.json";
@@ -189,6 +190,7 @@ function sanitizeRelayConfig(config) {
       upstream: route.upstream,
       format: route.format,
       rewrite: { enabled: Boolean(route.rewrite), chars: route.rewrite ? [...route.rewrite.appendSystemText].length : 0 },
+      transforms: summarizeRequestTransforms(route.transforms),
       shadow: route.shadow ? { enabled: boolean(route.shadow.enabled), reasoningPrefixChars: integer(route.shadow.reasoningPrefixChars) } : null,
       earlyRetry: route.earlyRetry ? {
         maxRetries: integer(route.earlyRetry.maxRetries),
@@ -211,6 +213,12 @@ function sanitizeStats(stats) {
     earlyRetryAborted: integer(stats.earlyRetryAborted),
     earlyRetryExhausted: integer(stats.earlyRetryExhausted),
     earlyRetryBufferOverflows: integer(stats.earlyRetryBufferOverflows),
+    transformRequests: integer(stats.transformRequests),
+    transformApplied: integer(stats.transformApplied),
+    transformConditionSkipped: integer(stats.transformConditionSkipped),
+    transformSystemChanges: integer(stats.transformSystemChanges),
+    transformToolsRemoved: integer(stats.transformToolsRemoved),
+    transformToolNotes: integer(stats.transformToolNotes),
     lastShadow: sanitizeShadow(stats.lastShadow)
   };
 }
@@ -400,6 +408,11 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
       </div>
     </details>
     <details>
+      <summary>请求变换（system / tools，管理员 JSON）</summary>
+      <div class="muted" style="font-size:13px">仅 Anthropic 路由；配置 system prepend/append/replaceSections、tools remove/descriptionNotes 与 when.models/paths。保存后热重载；留空表示关闭该 route 变换。</div>
+      <div id="transformForm"></div>
+    </details>
+    <details>
       <summary>备份与恢复</summary>
       <div id="backupList"></div>
       <div class="button-row" style="align-items:flex-end">
@@ -483,6 +496,7 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
   var adminAuditEntries = [];
   var auditFilterValue = "";
   var skillEditingCreate = false;
+  var adminRouteTransforms = {};
   function E(id) { return document.getElementById(id); }
   function val(v) {
     if (v === true) return "ON";
@@ -736,6 +750,50 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
       routes[route][key] = input.checked;
     }
     return routes;
+  }
+  function renderTransformsForm() {
+    var form = E("transformForm");
+    form.textContent = "";
+    var routes = (lastData && lastData.relay && lastData.relay.config && lastData.relay.config.routes) || [];
+    if (!routes.length) {
+      form.textContent = "没有可编辑的 route";
+      return;
+    }
+    routes.forEach(function (route) {
+      var wrap = document.createElement("div");
+      wrap.className = "form-field wide";
+      wrap.style.marginTop = "12px";
+      var label = document.createElement("label");
+      label.textContent = "route: " + route.name + " · transforms JSON";
+      var textarea = document.createElement("textarea");
+      textarea.rows = 9;
+      textarea.spellcheck = false;
+      textarea.value = JSON.stringify(adminRouteTransforms[route.name] || {}, null, 2);
+      textarea.disabled = !can("writeRelay");
+      var saveButton = document.createElement("button");
+      saveButton.type = "button";
+      saveButton.textContent = "保存变换：" + route.name;
+      saveButton.hidden = !can("writeRelay");
+      saveButton.addEventListener("click", async function () {
+        var raw = String(textarea.value || "").trim();
+        var parsed = null;
+        if (raw) {
+          try { parsed = JSON.parse(raw); } catch (error) { setNotice("adminMessage", "变换 JSON 解析失败：" + error.message, "bad"); return; }
+        }
+        var payload = {};
+        payload[route.name] = { transforms: parsed };
+        try {
+          await apiPost("/__cc_purge/api/relay", { routes: payload });
+          setNotice("adminMessage", "请求变换已保存：" + route.name, "ok");
+          adminLoaded = false;
+          await load();
+        } catch (error) { setNotice("adminMessage", "保存请求变换失败：" + error.message, "bad"); }
+      });
+      wrap.appendChild(label);
+      wrap.appendChild(textarea);
+      wrap.appendChild(saveButton);
+      form.appendChild(wrap);
+    });
   }
   function renderBackups(backups) {
     var list = E("backupList");
@@ -1001,9 +1059,11 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
     }
     adminMtime = admin.mtimeMs;
     adminBaseline = admin.config || {};
+    adminRouteTransforms = admin.routeTransforms || {};
     buildConfigForm(admin.config || {});
     updateConfigDiff();
     renderRelayForm();
+    renderTransformsForm();
     renderBackups(admin.backups || []);
     renderAudit(admin.audit || []);
     renderUserSkills(admin.userSkills || { items: [] });
@@ -1110,7 +1170,13 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
       ["earlyRetry attempts", s.earlyRetryAttempts],
       ["earlyRetry aborted", s.earlyRetryAborted],
       ["earlyRetry exhausted", s.earlyRetryExhausted],
-      ["buffer overflows", s.earlyRetryBufferOverflows]
+      ["buffer overflows", s.earlyRetryBufferOverflows],
+      ["transform requests", s.transformRequests],
+      ["transform applied", s.transformApplied],
+      ["condition skipped", s.transformConditionSkipped],
+      ["system rewrites", s.transformSystemChanges],
+      ["tools removed", s.transformToolsRemoved],
+      ["tool notes", s.transformToolNotes]
     ].forEach(function (row) { addStat(row[0], row[1]); });
     E("pluginConfig").textContent = JSON.stringify(pc, null, 2);
     E("relayConfig").textContent = JSON.stringify(rc, null, 2);

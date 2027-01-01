@@ -79,6 +79,36 @@ node cc\bin\cc-purge.mjs relay init --force `
 - 请求体上限 32 MiB；压缩请求体拒绝改写（415）；invalid JSON 返回 400，不会发半截请求。
 - 只追加 system，不修改 messages、tools、模型或认证头。
 
+## 请求变换 transforms（0.31.0，opt-in）
+
+Route 可配置 `transforms`，在请求层改写模型可见的 `system` / `tools`；仅 Anthropic 生效，未配置的 route 完全透明。
+
+```json
+"transforms": {
+  "when": { "models": ["claude-*"], "paths": ["/v1/messages*"] },
+  "system": {
+    "prepend": ["..."],
+    "append": ["..."],
+    "replaceSections": [
+      { "pattern": "旧文本", "with": "新文本", "flags": "g" }
+    ]
+  },
+  "tools": {
+    "remove": ["Bash", "mcp__example__*"],
+    "descriptionNotes": { "Read": "请优先短范围读取" }
+  }
+}
+```
+
+- 执行顺序：先 `rewrite.appendSystemText`，再 transforms，最后 `earlyRetry`（重试基于变换后的 body）。
+- 只修改模型可见的 system/tools；不修改认证头、messages 内容、实际工具执行或 Claude Code 本地权限。
+- `when.models` / `when.paths` 使用通配符 `*`；两者都存在时必须都匹配，不满足时跳过并计数。
+- tools 的 remove 只是从模型可见 tools 列表移除，不构成安全拒绝；硬拒绝使用 Mod 的 `denyTools` / 宿主权限。
+- 配置严格校验：未知字段、非法正则、非 Anthropic 格式均拒绝；system 文本/替换/注释有长度和数量上限。
+- 可用 `relay init --transforms-file FILE` 或 `relay route add ... --transforms-file FILE` 导入；管理员可在 Dashboard“请求变换”区逐 route 编辑 JSON，保存后热重载。
+- 只读 Dashboard 只展示条件、计数、长度、remove 工具名等脱敏摘要，不展示 system/替换/note 正文；管理员会话才可读取完整 transforms。
+- `/health.stats` 新增 transformRequests/Applied/ConditionSkipped/SystemChanges/ToolsRemoved/ToolNotes，仅计数，不记录正文。
+
 ## SSE opt-in 早停重试（0.18.0）
 
 仅对显式启用 `earlyRetry` 的 Anthropic route 生效；默认透明转发的 route 行为不变。
@@ -121,6 +151,7 @@ node cc\bin\cc-purge.mjs relay init --force `
 | 浏览器 Dashboard + 管理员写入 | 0.21.0 默认只读视图；0.22.0 增加密钥登录、HttpOnly 会话、结构化配置编辑、工具规则、备份恢复与 Relay shadow/earlyRetry 开关 |
 | `relay doctor [--json]` | 0.8.0 支持：配置、health、PID、日志、shadow stats、loopback upstream、Startup 包装版本自检；包装过期会提示用当前版本重新 `autostart on` |
 | SSE opt-in 早停重试 `--early-retry` / `earlyRetry` | 0.18.0 支持：仅 Anthropic、无压缩 SSE，在可见 text/tool 前的 thinking 拒答可中止并有限重发；默认关闭，默认 route 仍透明 |
+| Relay 请求变换 `--transforms-file` / `transforms` | 0.31.0 支持：Anthropic system prepend/append/replaceSections、tools remove/descriptionNotes、when.models/paths 条件；CLI 文件导入、Dashboard 管理员编辑、脱敏摘要、health 计数；opt-in |
 | 修改已释放的 text/tool、重试非 SSE/非 200/网络错误、流中任意位置截断 | 未实现；命中可见输出或达到上限后保持透明 |
 | 修改 messages/tools、多 vendor 格式转换 | 未实现 |
 | 后台 `start/stop/restart/status/logs`（独立 Node 子进程、PID 文件、健康检查、5MiB 日志轮转） | 0.6.0 已支持 |

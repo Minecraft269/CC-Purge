@@ -83,6 +83,66 @@ test("relay can append Anthropic system text before releasing request and update
   } finally { await close(relay); await close(upstream); }
 });
 
+test("relay request transforms apply conditionally to system/tools and preserve auth headers", async () => {
+  const calls = [];
+  const upstream = http.createServer((req, res) => {
+    const chunks = [];
+    req.on("data", (chunk) => chunks.push(chunk));
+    req.on("end", () => {
+      calls.push({ headers: req.headers, body: JSON.parse(Buffer.concat(chunks).toString("utf8")) });
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end("{}");
+    });
+  });
+  const upstreamPort = await listen(upstream);
+  const relay = createRelayServer({
+    schemaVersion: 1,
+    listen: { host: "127.0.0.1", port: 0 },
+    routes: {
+      demo: {
+        upstream: `http://127.0.0.1:${upstreamPort}`,
+        format: "anthropic",
+        transforms: {
+          when: { models: ["claude-*"] },
+          system: {
+            prepend: "TRANSFORM_PREPEND",
+            append: ["TRANSFORM_APPEND"],
+            replaceSections: [{ pattern: "ORIGINAL_PROMPT", with: "TRANSFORM_REPLACED" }]
+          },
+          tools: { remove: ["Bash"], descriptionNotes: { Read: "TRANSFORM_NOTE" } }
+        }
+      }
+    }
+  });
+  const relayPort = await listen(relay);
+  try {
+    const headers = { "content-type": "application/json", authorization: "Bearer relay-auth-secret" };
+    const first = JSON.stringify({ model: "claude-opus", system: "ORIGINAL_PROMPT", tools: [{ name: "Bash", description: "shell" }, { name: "Read", description: "read" }] });
+    const res1 = await request({ port: relayPort, path: "/r/demo/v1/messages", headers: { ...headers, "content-length": Buffer.byteLength(first) }, body: first });
+    assert.equal(res1.status, 200);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].headers.authorization, "Bearer relay-auth-secret");
+    assert.equal(Number(calls[0].headers["content-length"]), Buffer.byteLength(JSON.stringify(calls[0].body)));
+    assert.match(calls[0].body.system, /^TRANSFORM_PREPEND\n\n/);
+    assert.match(calls[0].body.system, /TRANSFORM_REPLACED/);
+    assert.match(calls[0].body.system, /TRANSFORM_APPEND$/);
+    assert.deepEqual(calls[0].body.tools.map((tool) => tool.name), ["Read"]);
+    assert.equal(calls[0].body.tools[0].description, "read\n\nTRANSFORM_NOTE");
+    const second = JSON.stringify({ model: "other-model", system: "ORIGINAL_PROMPT", tools: [{ name: "Bash" }] });
+    const res2 = await request({ port: relayPort, path: "/r/demo/v1/messages", headers: { ...headers, "content-length": Buffer.byteLength(second) }, body: second });
+    assert.equal(res2.status, 200);
+    assert.equal(calls[1].body.system, "ORIGINAL_PROMPT");
+    assert.deepEqual(calls[1].body.tools.map((tool) => tool.name), ["Bash"]);
+    const stats = JSON.parse((await request({ port: relayPort, method: "GET", path: "/__cc_purge/health" })).text).stats;
+    assert.equal(stats.transformRequests, 2);
+    assert.equal(stats.transformApplied, 1);
+    assert.equal(stats.transformConditionSkipped, 1);
+    assert.equal(stats.transformSystemChanges, 1);
+    assert.equal(stats.transformToolsRemoved, 1);
+    assert.equal(stats.transformToolNotes, 1);
+  } finally { await close(relay); await close(upstream); }
+});
+
 test("relay rejects bad routes, bad JSON and non-loopback config", async () => {
   let called = 0;
   const upstream = http.createServer((req, res) => { called += 1; res.end("{}"); });
@@ -102,6 +162,8 @@ test("relay rejects bad routes, bad JSON and non-loopback config", async () => {
   assert.throws(() => normalizeRelayConfig({ schemaVersion: 1, listen: { host: "127.0.0.1", port: 1 }, routes: { x: { upstream: "https://user:pass@example.com" } } }), /must not embed credentials/);
   assert.throws(() => normalizeRelayConfig({ schemaVersion: 1, listen: { host: "127.0.0.1", port: 1 }, routes: { x: { upstream: "https://example.com", format: "openai", rewrite: { appendSystemText: "x" } } } }), /requires format anthropic/);
   assert.throws(() => normalizeRelayConfig({ schemaVersion: 1, listen: { host: "127.0.0.1", port: 1 }, routes: { x: { upstream: "https://example.com", format: "openai", earlyRetry: true } } }), /earlyRetry requires format anthropic/);
+  assert.throws(() => normalizeRelayConfig({ schemaVersion: 1, listen: { host: "127.0.0.1", port: 1 }, routes: { x: { upstream: "https://example.com", format: "openai", transforms: { system: { append: "x" } } } } }), /transforms requires format anthropic/);
+  assert.throws(() => normalizeRelayConfig({ schemaVersion: 1, listen: { host: "127.0.0.1", port: 1 }, routes: { x: { upstream: "https://example.com", transforms: { unknown: true } } } }), /unknown key/);
   assert.throws(() => normalizeRelayConfig({ schemaVersion: 1, listen: { host: "127.0.0.1", port: 1 }, routes: { x: { upstream: "https://example.com", earlyRetry: { maxRetries: 0 } } } }), /maxRetries must be 1\.\.3/);
 });
 
@@ -302,6 +364,14 @@ test("relay dashboard is read-only, loopback-Host guarded and fully redacted", a
         upstream: "http://127.0.0.1:9",
         format: "anthropic",
         rewrite: { appendSystemText: "SYSTEM_ADDITION_SECRET" },
+        transforms: {
+          when: { models: ["claude-*"] },
+          system: {
+            append: "TRANSFORM_APPEND_SECRET",
+            replaceSections: [{ pattern: "TRANSFORM_PATTERN_SECRET", with: "TRANSFORM_WITH_SECRET" }]
+          },
+          tools: { remove: ["Bash"], descriptionNotes: { Read: "TRANSFORM_NOTE_SECRET" } }
+        },
         shadow: { enabled: true, reasoningPrefixChars: 900 },
         earlyRetry: { maxRetries: 1, maxBufferBytes: 65536, reasoningPrefixChars: 900 }
       }
@@ -326,6 +396,10 @@ test("relay dashboard is read-only, loopback-Host guarded and fully redacted", a
     assert.equal(snapshot.readOnly, true);
     assert.equal(snapshot.relay.config.routes[0].rewrite.enabled, true);
     assert.equal(snapshot.relay.config.routes[0].rewrite.chars, [..."SYSTEM_ADDITION_SECRET"].length);
+    assert.equal(snapshot.relay.config.routes[0].transforms.system.appendChars, "TRANSFORM_APPEND_SECRET".length);
+    assert.equal(snapshot.relay.config.routes[0].transforms.system.replaceSections[0].withChars, "TRANSFORM_WITH_SECRET".length);
+    assert.deepEqual(snapshot.relay.config.routes[0].transforms.tools.remove, ["Bash"]);
+    assert.equal(snapshot.relay.config.routes[0].transforms.tools.descriptionNotes[0].chars, "TRANSFORM_NOTE_SECRET".length);
     assert.equal(snapshot.relay.config.routes[0].earlyRetry.maxRetries, 1);
     assert.deepEqual(snapshot.relay.config.routes[0].shadow, { enabled: true, reasoningPrefixChars: 900 });
     assert.equal(snapshot.plugin.config.mod.nativePrompt, true);
@@ -341,7 +415,7 @@ test("relay dashboard is read-only, loopback-Host guarded and fully redacted", a
     assert.equal(snapshot.plugin.modStatus.data.counts.turnShadow.steps, 2);
     assert.equal(snapshot.plugin.modStatus.data.nativeCompose.injected, false);
     const serialized = data.text;
-    for (const secret of ["SYSTEM_ADDITION_SECRET", "TOOL_NOTE_SECRET", "session-secret", "SHOULD_NOT_APPEAR", "SECRET_PROMPT_BODY", "DASHBOARD_TOKEN_SECRET"]) {
+    for (const secret of ["SYSTEM_ADDITION_SECRET", "TOOL_NOTE_SECRET", "session-secret", "SHOULD_NOT_APPEAR", "SECRET_PROMPT_BODY", "DASHBOARD_TOKEN_SECRET", "TRANSFORM_APPEND_SECRET", "TRANSFORM_PATTERN_SECRET", "TRANSFORM_WITH_SECRET", "TRANSFORM_NOTE_SECRET"]) {
       assert.ok(!serialized.includes(secret), `dashboard leaked ${secret}`);
     }
     assert.ok(!html.text.includes("DASHBOARD_TOKEN_SECRET"));
@@ -419,8 +493,28 @@ test("dashboard administrator auth protects validated config, backup and relay w
     const relayOnDisk = JSON.parse(fs.readFileSync(relayFile, "utf8"));
     assert.equal(relayOnDisk.routes.demo.shadow.enabled, true);
     assert.equal(relayOnDisk.routes.demo.earlyRetry.maxRetries, 1);
+    const transformSave = await post("/__cc_purge/api/relay", {
+      routes: {
+        demo: {
+          transforms: {
+            when: { models: ["mock-*"] },
+            system: { append: "DASHBOARD_TRANSFORM_SECRET" },
+            tools: { remove: ["Bash"] }
+          }
+        }
+      }
+    }, { cookie });
+    assert.equal(transformSave.status, 200, transformSave.text);
+    const transformOnDisk = JSON.parse(fs.readFileSync(relayFile, "utf8"));
+    assert.equal(transformOnDisk.routes.demo.transforms.system.append[0], "DASHBOARD_TRANSFORM_SECRET");
+    assert.equal(transformOnDisk.routes.demo.transforms.tools.remove[0], "Bash");
+    assert.equal((await post("/__cc_purge/api/relay", { routes: { demo: { transforms: { unknown: true } } } }, { cookie })).status, 400);
+    const publicAfterTransform = await request({ port, method: "GET", path: "/__cc_purge/dashboard.json" });
+    assert.ok(!publicAfterTransform.text.includes("DASHBOARD_TRANSFORM_SECRET"));
     const afterRelay = JSON.parse((await request({ port, method: "GET", path: "/__cc_purge/dashboard.json", headers: { cookie } })).text);
     assert.equal(afterRelay.relay.config.routes[0].earlyRetry.maxRetries, 1);
+    assert.equal(afterRelay.relay.config.routes[0].transforms.system.appendChars, "DASHBOARD_TRANSFORM_SECRET".length);
+    assert.equal(afterRelay.admin.routeTransforms.demo.system.append[0], "DASHBOARD_TRANSFORM_SECRET");
     const policy = await post("/__cc_purge/api/backup/policy", { keep: 2, autoPrune: true }, { cookie });
     assert.equal(policy.status, 200, policy.text);
     assert.deepEqual(JSON.parse(policy.text).policy, { keep: 2, autoPrune: true });
@@ -588,16 +682,23 @@ test("relay CLI init creates config and CCSwitch Base URL without touching Claud
     const secretText = "relay appended sentinel 17f5";
     const appendFile = path.join(root, "append.txt");
     fs.writeFileSync(appendFile, secretText, "utf8");
-    const init = runCli(["relay", "init", "--upstream", "https://provider.example/anthropic", "--route", "ccswitch-demo", "--port", "15999", "--append-system-file", appendFile, "--early-retry", "--json"], { home: root });
+    const transformsFile = path.join(root, "transforms.json");
+    const transformsSecret = "relay transforms sentinel 8a2c";
+    fs.writeFileSync(transformsFile, JSON.stringify({ system: { append: transformsSecret }, tools: { remove: ["Bash"] }, when: { models: ["claude-*"] } }), "utf8");
+    const init = runCli(["relay", "init", "--upstream", "https://provider.example/anthropic", "--route", "ccswitch-demo", "--port", "15999", "--append-system-file", appendFile, "--transforms-file", transformsFile, "--early-retry", "--json"], { home: root });
     assert.equal(init.status, 0, init.stderr);
     const report = JSON.parse(init.stdout);
     assert.equal(report.configPath, path.join(root, "relay.json"));
     assert.equal(report.providerBaseUrl, "http://127.0.0.1:15999/r/ccswitch-demo");
     assert.equal(report.rewrite, true);
+    assert.equal(report.transforms, true);
     assert.equal(report.earlyRetry, true);
     assert.ok(!init.stdout.includes(secretText));
+    assert.ok(!init.stdout.includes(transformsSecret));
     const config = loadRelayConfig(report.configPath);
     assert.equal(config.routes["ccswitch-demo"].rewrite.appendSystemText, secretText);
+    assert.equal(config.routes["ccswitch-demo"].transforms.system.append[0], transformsSecret);
+    assert.equal(config.routes["ccswitch-demo"].transforms.tools.remove[0], "Bash");
     assert.equal(config.routes["ccswitch-demo"].earlyRetry.maxRetries, 1);
     assert.equal(fs.existsSync(path.join(root, "config.json")), false);
     assert.equal(defaultRelayConfigPath({ env: { CC_PURGE_HOME: root } }), path.join(root, "relay.json"));
