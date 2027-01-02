@@ -439,7 +439,7 @@ details.admin-section > :not(summary):last-child { margin-bottom:14px; }
     <div class="mark" aria-hidden="true">CP</div>
     <div>
       <h1>CC-Purge <span id="ver" class="muted"></span></h1>
-      <div class="muted">${t("dash.localDashboardReadOnlyByDefaultRelayStatusPluginConfigAndLiveModSnapshot")}</div>
+      <div class="muted">${t("dash.header.subtitle")}</div>
     </div>
   </div>
   <div class="bar">
@@ -464,7 +464,7 @@ details.admin-section > :not(summary):last-child { margin-bottom:14px; }
   <h2>${t("dash.adminControls")}</h2>
   <div id="adminLocked">
     <div class="admin-gate">
-      <div class="muted">${t("dash.readOnlyViewEnterAnAdminKeyToEditPluginConfigToolRulesRelaySettingsAndBackups")}</div>
+      <div class="muted">${t("dash.admin.lockedIntro")}</div>
       <div class="admin-gate-row">
         <div class="form-field">
           <label for="adminToken">${t("dash.adminKey")}</label>
@@ -472,7 +472,7 @@ details.admin-section > :not(summary):last-child { margin-bottom:14px; }
         </div>
         <button id="unlockBtn" type="button">${t("dash.unlockEditing")}</button>
       </div>
-      <div class="admin-hint">${t("dash.getAKey")}<code>cc-purge relay dashboard --show-token</code>${t("dash.adminByDefaultOptionallyAdd")} <code>--role operator|viewer</code>${t("dash.neverStoredInLocalstorageOrShownInTheUrl")}</div>
+      <div class="admin-hint">${t("dash.getAKey")}<code>cc-purge relay dashboard --show-token</code>${t("dash.adminByDefaultOptionallyAdd")} <code>--role operator|viewer</code>${t("dash.admin.keyHintTail")}</div>
       <div id="unlockMessage" class="notice"></div>
     </div>
   </div>
@@ -489,31 +489,31 @@ details.admin-section > :not(summary):last-child { margin-bottom:14px; }
       <div id="configDiff" class="diff-box">${t("dash.noChangesYet2")}</div>
       <div class="button-row">
         <button id="saveConfigBtn" type="button">${t("dash.saveConfig")}</button>
-        <span class="muted" style="font-size:13px">${t("dash.aBackupIsCreatedBeforeSavingFieldsAreValidatedByTheExistingSchemaAndRejectedOnFailure")}</span>
+        <span class="muted" style="font-size:13px">${t("dash.cfg.saveHint")}</span>
       </div>
     </details>
     <details class="admin-section">
-      <summary>${t("dash.relaySettingsRoutesTimeoutListen")}</summary>
-      <div class="hint">${t("dash.savedToRelayJsonAndHotReloadedAListenPortChangeNeedsARelayRestartUpstreamChangesAffectLaterRequestsEarlyretryMayAddUpstreamRequestsAndCost")}</div>
+      <summary>${t("dash.relay.settingsTitle")}</summary>
+      <div class="hint">${t("dash.relay.settingsHint")}</div>
       <div id="relayForm"></div>
       <div class="button-row">
         <button id="saveRelayBtn" type="button">${t("dash.applyRelaySettings")}</button>
       </div>
     </details>
     <details class="admin-section">
-      <summary>${t("dash.requestTransformsSystemToolsAdminJson")}</summary>
-      <div class="hint">${t("dash.anthropicRoutesOnlyConfigureSystemPrependAppendReplacesectionsToolsRemoveDescriptionnotesAndWhenModelsPathsHotReloadedAfterSavingLeaveEmptyToDisableTransformsForThatRoute")}</div>
+      <summary>${t("dash.transforms.title")}</summary>
+      <div class="hint">${t("dash.transforms.hint")}</div>
       <div id="transformForm"></div>
     </details>
     <details id="captureSection" class="admin-section" hidden>
-      <summary>${t("dash.realRequestCaptureAdminOnlyOffByDefaultMemoryOnly")}</summary>
-      <div class="hint">${t("dash.whenEnabledRealRequestsAuthLikeHeadersRedactedAndBodyPreviewsAreKeptOnlyInTheCurrentRelayMemoryDisablingExpiryOrRelayRestartClearsThemImmediatelyNothingIsWrittenToLogsOrDiskBodiesMayContainSensitiveConversationDataAndKeyPasswordLikeTextIsNotAutoRedactedKeepItOnBrieflyForDebuggingOnly")}</div>
+      <summary>${t("dash.capture.title")}</summary>
+      <div class="hint">${t("dash.capture.intro")}</div>
       <div class="form-grid" style="margin-top:10px">
         <div class="form-field"><label for="captureTtl">${t("dash.ttlSeconds603600")}</label><input id="captureTtl" type="number" min="60" max="3600" step="60" value="600"></div>
         <div class="form-field"><label for="captureMaxEntries">${t("dash.maxEntries150")}</label><input id="captureMaxEntries" type="number" min="1" max="50" step="1" value="20"></div>
-        <div class="form-field"><label for="captureMaxBodyBytes">${t("dash.maxBodySizePerEntryBytes40961048576")}</label><input id="captureMaxBodyBytes" type="number" min="4096" max="1048576" step="1024" value="524288"></div>
+        <div class="form-field"><label for="captureMaxBodyBytes">${t("dash.capture.maxBodyLabel")}</label><input id="captureMaxBodyBytes" type="number" min="4096" max="1048576" step="1024" value="524288"></div>
       </div>
-      <div class="hint" style="font-size:12px">${t("dash.memoryBudgetIs64MbAnOversizedEntriesXBodySizeCombinationIsRejectedBodiesAboveThePerEntryLimitAreTruncatedAndMarked")}</div>
+      <div class="hint" style="font-size:12px">${t("dash.capture.budgetHint")}</div>
       <div class="button-row">
         <button id="enableCaptureBtn" type="button">${t("dash.enableCapture")}</button>
         <button id="disableCaptureBtn" type="button" class="secondary">${t("dash.disableAndClear")}</button>
@@ -545,14 +545,14 @@ details.admin-section > :not(summary):last-child { margin-bottom:14px; }
       </div>
       <div class="button-row">
         <button id="createBackupBtn" type="button">${t("dash.createBackup")}</button>
-        <span class="muted" style="font-size:13px">${t("dash.aSafetyBackupIsCreatedAutomaticallyBeforeRestoring2")}</span>
+        <span class="muted" style="font-size:13px">${t("dash.backup.safetyNote")}</span>
       </div>
     </details>
     <details class="admin-section">
       <summary>${t("dash.adminActionAudit")}</summary>
-      <div class="bar"><input id="auditFilter" type="text" placeholder="${t("dash.filterByActionRoleFieldBackupId")}" style="max-width:380px"></div>
+      <div class="bar"><input id="auditFilter" type="text" placeholder="${t("dash.audit.filterPlaceholder")}" style="max-width:380px"></div>
       <div id="auditList"></div>
-      <div class="muted" style="font-size:13px;margin-top:8px">${t("dash.recordsOnlyTimeActionFieldNamesAndResultNeverConfigValuesKeysOrRequestContent")}</div>
+      <div class="muted" style="font-size:13px;margin-top:8px">${t("dash.audit.hint")}</div>
     </details>
     <details class="admin-section">
       <summary>${t("dash.relayMaintenance")}</summary>
@@ -564,7 +564,7 @@ details.admin-section > :not(summary):last-child { margin-bottom:14px; }
     </details>
     <details class="admin-section">
       <summary>${t("dash.userSkillManagement")}<span id="userSkillCount">0</span>${t("dash.closingParen")}</summary>
-      <div class="hint">${t("dash.manage")} <code>CLAUDE_CONFIG_DIR/skills</code> ${t("dash.topLevelSkillsSymlinkedSkillsAreReadOnlyEditsDeletesAreBackedUpToTheCcPurgeStateDirectoryFirst")}</div>
+      <div class="hint">${t("dash.manage")} <code>CLAUDE_CONFIG_DIR/skills</code> ${t("dash.skills.hint")}</div>
       <div id="userSkillList"></div>
       <div class="button-row">
         <button id="newSkillBtn" type="button">${t("dash.newSkill")}</button>
@@ -572,12 +572,12 @@ details.admin-section > :not(summary):last-child { margin-bottom:14px; }
       <div id="skillEditor" hidden>
         <div class="form-grid">
           <div class="form-field">
-            <label for="skillNameInput">${t("dash.skillFolderNameLettersDigits164")}</label>
+            <label for="skillNameInput">${t("dash.skills.nameLabel")}</label>
             <input id="skillNameInput" type="text" autocomplete="off" spellcheck="false" placeholder="my-skill">
           </div>
         </div>
         <div class="form-field wide" style="margin-top:12px">
-          <label for="skillRawInput">${t("dash.skillMdMustHaveYamlFrontmatterNameMustEqualTheFolderName")}</label>
+          <label for="skillRawInput">${t("dash.skills.rawLabel")}</label>
           <textarea id="skillRawInput" rows="14" spellcheck="false"></textarea>
         </div>
         <div class="button-row">
@@ -591,14 +591,14 @@ details.admin-section > :not(summary):last-child { margin-bottom:14px; }
 </section>
 <section class="card">
   <h2>${t("dash.readOnlyConfigPreviewRedacted")}</h2>
-  <div class="hint">${t("dash.showsOnlyStructureSwitchesRuleNamesAndLengthsNeverSystemAppendTextToolnotesTextTokensOrSessionIds")}</div>
+  <div class="hint">${t("dash.preview.hint")}</div>
   <details open><summary>${t("dash.pluginConfigRedacted")}</summary><pre id="pluginConfig"></pre></details>
   <details open><summary>${t("dash.relayRouteConfigRedacted")}</summary><pre id="relayConfig"></pre></details>
 </section>
 <details class="card"><summary>${t("dash.rawJsonRedacted")}</summary><pre id="raw"></pre></details>
 <footer>
-  ${t("dash.binds127001OnlyTheReadOnlyPageNeedsNoKeyAndWritesAreAvailableOnlyAfterUnlockingWithAnAdminKeyDataComesFromTheCurrentRelayProcessThePluginConfigFileAndTheCountsOnlySnapshotWrittenByTheMod")}<br>
-  ${t("dash.theReadOnlySnapshotNeverIncludesTokensSystemAppendTextReasoningModelRepliesToolArgumentsOrRawRequestResponseContentOnlyAnAdminSessionCanReadEditableConfigAndBackupMetadataAdminsCanExplicitlyEnableMemoryOnlyRealRequestCaptureBodiesAreReadOneEntryAtATimeViaTheAdminDetailEndpoint")}
+  ${t("dash.footer.bindNote")}<br>
+  ${t("dash.footer.redactionNote")}
 </footer>
 </main>
 <script>
@@ -744,8 +744,8 @@ function T(key, params) { var v = Object.prototype.hasOwnProperty.call(I18N.pack
     ["mod.hideTools", T("dash.hidetoolsCommaSeparated"), "list"],
     ["filters.models", T("dash.modelFilterCommaSeparated"), "list"],
     ["filters.agents", T("dash.agentFilterCommaSeparated"), "list"],
-    ["filters.excludeSessions", T("dash.excludedSessionsCommaSeparated"), "list"],
-    ["mod.toolNotes", T("dash.toolnotesJsonPatternAppendedText"), "json"],
+    ["filters.excludeSessions", T("dash.cfg.excludedSessions"), "list"],
+    ["mod.toolNotes", T("dash.cfg.toolNotes"), "json"],
     ["diagnostics.verbose", T("dash.diagnosticsVerbose"), "bool"],
     ["locale", T("dash.interfaceLanguage"), "locale"]
   ];
@@ -899,8 +899,8 @@ function T(key, params) { var v = Object.prototype.hasOwnProperty.call(I18N.pack
     }
     var globals = document.createElement("div");
     globals.className = "form-grid";
-    addField(globals, T("dash.requestTimeoutTimeoutms10001800000"), inputOf("number", rc.timeoutMs, { "data-relay-global": "timeoutMs" }));
-    addField(globals, T("dash.listenPortListenPortHostFixedTo127001ChangingThePortRequiresARelayRestart"), inputOf("number", rc.listen ? rc.listen.port : "", { "data-relay-global": "listen.port" }));
+    addField(globals, T("dash.relay.timeoutLabel"), inputOf("number", rc.timeoutMs, { "data-relay-global": "timeoutMs" }));
+    addField(globals, T("dash.relay.listenPortLabel"), inputOf("number", rc.listen ? rc.listen.port : "", { "data-relay-global": "listen.port" }));
     form.appendChild(globals);
     if (!routes.length) {
       var empty = document.createElement("div");
@@ -918,14 +918,14 @@ function T(key, params) { var v = Object.prototype.hasOwnProperty.call(I18N.pack
       box.appendChild(title);
       var grid = document.createElement("div");
       grid.className = "form-grid";
-      addField(grid, T("dash.upstreamHttpHttpsNoCredentialsOrQuery"), inputOf("text", route.upstream, attrs("upstream")), { wide: true });
+      addField(grid, T("dash.relay.upstreamLabel"), inputOf("text", route.upstream, attrs("upstream")), { wide: true });
       addField(grid, "format", inputOf("select", route.format, attrs("format")));
-      addField(grid, T("dash.rewriteAppendsystemtextAnthropicOnlyEmptyOff"), inputOf("textarea", adminRouteRewrites[route.name] || "", attrs("rewrite")), { wide: true });
+      addField(grid, T("dash.relay.rewriteLabel"), inputOf("textarea", adminRouteRewrites[route.name] || "", attrs("rewrite")), { wide: true });
       addField(grid, T("dash.shadowObservation"), inputOf("checkbox", Boolean(route.shadow && route.shadow.enabled), attrs("shadow.enabled")), { check: true });
-      addField(grid, T("dash.shadowReasoningPrefixCharsRange"), inputOf("number", route.shadow ? route.shadow.reasoningPrefixChars : 900, attrs("shadow.reasoningPrefixChars")));
+      addField(grid, T("dash.relay.shadowPrefixLabel"), inputOf("number", route.shadow ? route.shadow.reasoningPrefixChars : 900, attrs("shadow.reasoningPrefixChars")));
       addField(grid, T("dash.earlyretryEarlyStopRetry"), inputOf("checkbox", Boolean(route.earlyRetry), attrs("earlyRetry.enabled")), { check: true });
       addField(grid, T("dash.earlyRetryMaxRetriesRange"), inputOf("number", route.earlyRetry ? route.earlyRetry.maxRetries : 1, attrs("earlyRetry.maxRetries")));
-      addField(grid, T("dash.earlyRetryReasoningPrefixCharsRange"), inputOf("number", route.earlyRetry ? route.earlyRetry.reasoningPrefixChars : (route.shadow ? route.shadow.reasoningPrefixChars : 900), attrs("earlyRetry.reasoningPrefixChars")));
+      addField(grid, T("dash.relay.earlyRetryPrefixLabel"), inputOf("number", route.earlyRetry ? route.earlyRetry.reasoningPrefixChars : (route.shadow ? route.shadow.reasoningPrefixChars : 900), attrs("earlyRetry.reasoningPrefixChars")));
       addField(grid, T("dash.earlyRetryMaxBufferBytesRange"), inputOf("number", route.earlyRetry ? route.earlyRetry.maxBufferBytes : 4194304, attrs("earlyRetry.maxBufferBytes")));
       box.appendChild(grid);
       form.appendChild(box);
@@ -1042,16 +1042,16 @@ function T(key, params) { var v = Object.prototype.hasOwnProperty.call(I18N.pack
     summary.style.fontSize = "12px";
     summary.textContent = bits.join(" · ");
     body.appendChild(summary);
-    appendCaptureBlock(body, T("dash.requestHeadersAuthLikeFieldsRedacted"), JSON.stringify(record.headers || {}, null, 2));
+    appendCaptureBlock(body, T("dash.capture.reqHeaders"), JSON.stringify(record.headers || {}, null, 2));
     if (inbound.omittedReason) {
       appendCaptureBlock(body, T("dash.inboundRequestBodyNotCaptured"), inbound.omittedReason);
     } else if (inbound.body === null || inbound.body === undefined) {
       appendCaptureBlock(body, T("dash.inboundRequestBody"), T("dash.noBody"));
     } else {
-      appendCaptureBlock(body, T("dash.inboundRequestBodySentByClaudeCode") + (inbound.truncated ? T("dash.truncated") : "") + T("dash.closingParen"), prettyMaybe(inbound.body));
+      appendCaptureBlock(body, T("dash.capture.inboundTitleSuffix") + (inbound.truncated ? T("dash.truncated") : "") + T("dash.closingParen"), prettyMaybe(inbound.body));
     }
     if (upstream && upstream.changed) {
-      appendCaptureBlock(body, T("dash.requestBodySentUpstreamAfterRelayRewrite") + (upstream.truncated ? T("dash.truncated") : "") + T("dash.closingParen"), prettyMaybe(upstream.body || ""));
+      appendCaptureBlock(body, T("dash.capture.upstreamTitleSuffix") + (upstream.truncated ? T("dash.truncated") : "") + T("dash.closingParen"), prettyMaybe(upstream.body || ""));
     }
   }
   async function openCapture(id) {
@@ -1069,13 +1069,13 @@ function T(key, params) { var v = Object.prototype.hasOwnProperty.call(I18N.pack
     captureState = state || { enabled: false, entries: [], count: 0, maxEntries: 0, maxBodyBytes: 0 };
     var status = captureState.enabled
       ? T("dash.capturingRemaining") + Math.ceil((captureState.remainingMs || 0) / 1000) + T("dash.sSaved") + (captureState.count || 0) + " / " + captureState.maxEntries + T("dash.entriesPerEntryLimit") + captureState.maxBodyBytes + T("dash.bytes")
-      : T("dash.offDefaultOffDisablingExpiryOrRelayRestartClearsItImmediately");
+      : T("dash.capture.offHint");
     E("captureStatus").textContent = status;
     var list = E("captureList");
     list.textContent = "";
     var entries = Array.isArray(captureState.entries) ? captureState.entries : [];
     if (!entries.length) {
-      list.textContent = captureState.enabled ? T("dash.noCapturedEntriesYetSendOneRealRequestAndItWillShowUpHere") : T("dash.captureIsOff");
+      list.textContent = captureState.enabled ? T("dash.capture.emptyList") : T("dash.captureIsOff");
     }
     entries.forEach(function (entry) {
       var row = document.createElement("div");
@@ -1152,7 +1152,7 @@ function T(key, params) { var v = Object.prototype.hasOwnProperty.call(I18N.pack
         button.className = "secondary";
         button.textContent = T("dash.restore");
         button.addEventListener("click", async function () {
-          if (!window.confirm(T("dash.restoreBackup") + backup.id + T("dash.aSafetyBackupIsCreatedAutomaticallyBeforeRestoring"))) return;
+          if (!window.confirm(T("dash.restoreBackup") + backup.id + T("dash.backup.confirmRestoreSuffix"))) return;
           try {
             var result = await apiPost("/__cc_purge/api/restore", { id: backup.id });
             setNotice("adminMessage", T("dash.restored") + result.restored + T("dash.safetyBackup") + result.safety, "ok");
@@ -1314,7 +1314,7 @@ function T(key, params) { var v = Object.prototype.hasOwnProperty.call(I18N.pack
         deleteButton.className = "secondary";
         deleteButton.textContent = T("dash.delete");
         deleteButton.addEventListener("click", async function () {
-          if (!window.confirm(T("dash.deleteUserSkill") + skill.folder + T("dash.itIsBackedUpToTheCcPurgeStateDirectoryFirst"))) return;
+          if (!window.confirm(T("dash.deleteUserSkill") + skill.folder + T("dash.skills.confirmDeleteSuffix"))) return;
           try {
             await apiPost("/__cc_purge/api/skills/delete", { name: skill.folder });
             setNotice("adminMessage", T("dash.skillDeletedAndBackedUp") + skill.folder, "ok");
@@ -1361,12 +1361,12 @@ function T(key, params) { var v = Object.prototype.hasOwnProperty.call(I18N.pack
         if (data.relay && data.relay.pid && data.relay.pid !== oldPid) {
           adminLoaded = false;
           await load();
-          setNotice("unlockMessage", T("dash.relaySafelyRestartedNewPid") + data.relay.pid + T("dash.adminSessionExpiredUnlockAgain"), "ok");
+          setNotice("unlockMessage", T("dash.relaySafelyRestartedNewPid") + data.relay.pid + T("dash.restart.expiredSuffix"), "ok");
           return;
         }
       } catch (error) { /* relay is between processes */ }
     }
-    setNotice("adminMessage", T("dash.restartWaitTimedOutCheckTheTerminalOrRunCcPurgeRelayStatus"), "bad");
+    setNotice("adminMessage", T("dash.restart.timeout"), "bad");
   }
   function renderAdmin(admin, auth) {
     var unlocked = Boolean(auth && auth.authenticated);
@@ -1505,7 +1505,7 @@ function T(key, params) { var v = Object.prototype.hasOwnProperty.call(I18N.pack
     } else {
       renderKv("modKv", [
         [T("dash.status"), T("dash.noSnapshotYet")],
-        [T("dash.note"), T("dash.startANewClaudeSessionAfterUpgradingTheModWritesACountsBooleansOnlySnapshot")]
+        [T("dash.note"), T("dash.mod.snapshotNote")]
       ]);
     }
     E("stats").textContent = "";
@@ -1601,11 +1601,11 @@ function T(key, params) { var v = Object.prototype.hasOwnProperty.call(I18N.pack
       var next = payload.routes[route.name];
       return !route.earlyRetry && next && next.earlyRetry && next.earlyRetry.enabled === true;
     });
-    if (enabling && !window.confirm(T("dash.enablingEarlyretryMayAddUpstreamRequestsFirstByteLatencyAndCostContinue"))) return;
+    if (enabling && !window.confirm(T("dash.relay.confirmEarlyRetry"))) return;
     try {
       var result = await apiPost("/__cc_purge/api/relay", payload);
-      if (result && result.restartRequired) setNotice("adminMessage", T("dash.relaySettingsSavedAListenPortChangeTakesEffectAfterCcPurgeRelayRestart"), "warn");
-      else setNotice("adminMessage", T("dash.relaySettingsAppliedFileHotReloaded"), "ok");
+      if (result && result.restartRequired) setNotice("adminMessage", T("dash.relay.savedRestartRequired"), "warn");
+      else setNotice("adminMessage", T("dash.relay.savedHotReloaded"), "ok");
       adminLoaded = false;
       await load();
     } catch (error) { setNotice("adminMessage", T("dash.relaySettingsFailed") + error.message, "bad"); }
@@ -1627,7 +1627,7 @@ function T(key, params) { var v = Object.prototype.hasOwnProperty.call(I18N.pack
     } catch (error) { setNotice("adminMessage", T("dash.failedToSaveRetentionPolicy") + error.message, "bad"); }
   });
   E("pruneBackupsBtn").addEventListener("click", async function () {
-    if (!window.confirm(T("dash.pruneOldBackupsUsingTheCurrentRetentionPolicy"))) return;
+    if (!window.confirm(T("dash.backup.confirmPrune"))) return;
     try {
       var result = await apiPost("/__cc_purge/api/backup/prune", {});
       setNotice("adminMessage", T("dash.pruneDoneRemoved") + (result.removed ? result.removed.length : 0) + T("dash.oldBackups"), "ok");
@@ -1661,13 +1661,13 @@ function T(key, params) { var v = Object.prototype.hasOwnProperty.call(I18N.pack
     try {
       var result = await apiPost("/__cc_purge/api/relay/doctor", {});
       renderDoctor(result.report);
-      setNotice("adminMessage", result.report && result.report.ok ? T("dash.relayDoctorPassed") : T("dash.relayDoctorFoundIssuesSeeTheResults"), result.report && result.report.ok ? "ok" : "bad");
+      setNotice("adminMessage", result.report && result.report.ok ? T("dash.relayDoctorPassed") : T("dash.doctor.foundIssues"), result.report && result.report.ok ? "ok" : "bad");
     } catch (error) { setNotice("adminMessage", T("dash.relayDoctorFailed") + error.message, "bad"); }
   });
   E("restartRelayBtn").addEventListener("click", async function () {
-    if (!window.confirm(T("dash.safelyRestartTheRelayConnectionsDropBrieflyAndTheCurrentAdminSessionExpires"))) return;
+    if (!window.confirm(T("dash.restart.confirm"))) return;
     var oldPid = lastData && lastData.relay ? lastData.relay.pid : null;
-    setNotice("adminMessage", T("dash.restartRequestedWaitingForTheNewProcess"), "");
+    setNotice("adminMessage", T("dash.restart.requested"), "");
     try {
       await apiPost("/__cc_purge/api/relay/restart", {});
       await waitForRelayRestart(oldPid);
@@ -1677,10 +1677,10 @@ function T(key, params) { var v = Object.prototype.hasOwnProperty.call(I18N.pack
     var ttlSeconds = Number(E("captureTtl").value);
     var maxEntries = Number(E("captureMaxEntries").value);
     var maxBodyBytes = Number(E("captureMaxBodyBytes").value);
-    if (!window.confirm(T("dash.enableRealRequestCaptureItStaysInTheCurrentRelayMemoryOnlyAuthLikeHeadersAreRedactedButBodiesMayContainSensitiveConversationDisablingExpiryOrRestartClearsIt"))) return;
+    if (!window.confirm(T("dash.capture.confirmEnable"))) return;
     try {
       var result = await apiPost("/__cc_purge/api/capture", { action: "enable", ttlSeconds: ttlSeconds, maxEntries: maxEntries, maxBodyBytes: maxBodyBytes });
-      setNotice("adminMessage", T("dash.realRequestCaptureEnabledStoredInCurrentRelayMemoryOnly"), "ok");
+      setNotice("adminMessage", T("dash.capture.enabledNotice"), "ok");
       renderCapture(result.capture);
     } catch (error) { setNotice("adminMessage", T("dash.failedToEnableCapture") + error.message, "bad"); }
   });
@@ -1688,7 +1688,7 @@ function T(key, params) { var v = Object.prototype.hasOwnProperty.call(I18N.pack
     try {
       var result = await apiPost("/__cc_purge/api/capture", { action: "disable" });
       closeCaptureViewer();
-      setNotice("adminMessage", T("dash.realRequestCaptureDisabledAndCleared"), "ok");
+      setNotice("adminMessage", T("dash.capture.disabledNotice"), "ok");
       renderCapture(result.capture);
     } catch (error) { setNotice("adminMessage", T("dash.failedToDisableCapture") + error.message, "bad"); }
   });
