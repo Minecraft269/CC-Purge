@@ -317,6 +317,72 @@ test("earlyRetry stops at the bound and returns the final upstream response", as
   } finally { await close(relay); await close(upstream); }
 });
 
+test("earlyRetry releases buffered thinking once it passes the refusal prefix window", async () => {
+  const ev = (type, payload) => `event: ${type}\ndata: ${JSON.stringify({ type, ...payload })}\n\n`;
+  const longThinking = "thought ".repeat(200); // 1600 chars > reasoningPrefixChars + 64
+  const first = [
+    ev("message_start", { message: { model: "mock", usage: {} } }),
+    ev("content_block_start", { index: 0, content_block: { type: "thinking", thinking: "" } }),
+    ev("content_block_delta", { index: 0, delta: { type: "thinking_delta", thinking: longThinking } })
+  ].join("");
+  const rest = [
+    ev("content_block_stop", { index: 0 }),
+    ev("content_block_start", { index: 1, content_block: { type: "text", text: "" } }),
+    ev("content_block_delta", { index: 1, delta: { type: "text_delta", text: "STREAMED_AFTER_THINKING" } }),
+    ev("content_block_stop", { index: 1 }),
+    ev("message_stop", {})
+  ].join("");
+  let openGate;
+  const gate = new Promise((resolve) => { openGate = resolve; });
+  const upstream = http.createServer((req, res) => {
+    req.resume();
+    req.on("end", () => {
+      res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8" });
+      res.write(first);
+      gate.then(() => res.end(rest));
+    });
+  });
+  const upstreamPort = await listen(upstream);
+  const relay = createRelayServer({ schemaVersion: 1, listen: { host: "127.0.0.1", port: 0 }, routes: { demo: { upstream: `http://127.0.0.1:${upstreamPort}`, format: "anthropic", earlyRetry: { maxRetries: 1, reasoningPrefixChars: 900 } } } });
+  const relayPort = await listen(relay);
+  let clientReq = null;
+  try {
+    const sent = JSON.stringify({ model: "mock", messages: [{ role: "user", content: "x" }] });
+    let resolveFirst;
+    const gotFirst = new Promise((resolve) => { resolveFirst = resolve; });
+    let resolveDone;
+    const done = new Promise((resolve) => { resolveDone = resolve; });
+    let collected = "";
+    clientReq = http.request({ host: "127.0.0.1", port: relayPort, method: "POST", path: "/r/demo/v1/messages", headers: { "content-type": "application/json", "content-length": Buffer.byteLength(sent) } }, (res) => {
+      res.on("data", (chunk) => { collected += chunk.toString("utf8"); resolveFirst(); });
+      res.on("end", () => resolveDone());
+    });
+    clientReq.on("error", () => resolveDone());
+    clientReq.end(sent);
+    // The stream must reach the client while the upstream response is still open;
+    // before the fix this only happened after the first visible text block.
+    const winner = await Promise.race([
+      gotFirst.then(() => "released"),
+      new Promise((resolve) => setTimeout(() => resolve("buffered"), 1000))
+    ]);
+    assert.equal(winner, "released");
+    assert.ok(collected.includes("thought thought"));
+    openGate();
+    await done;
+    assert.ok(collected.includes("STREAMED_AFTER_THINKING"));
+    const stats = JSON.parse((await request({ port: relayPort, method: "GET", path: "/__cc_purge/health" })).text).stats;
+    assert.equal(stats.earlyRetryAttempts, 1);
+    assert.equal(stats.earlyRetryAborted, 0);
+  } finally {
+    openGate();
+    if (clientReq) clientReq.destroy();
+    relay.closeAllConnections?.();
+    upstream.closeAllConnections?.();
+    await close(relay);
+    await close(upstream);
+  }
+});
+
 test("relay dashboard is read-only, loopback-Host guarded and fully redacted", async () => {
   const root = makeTempRoot("dashboard");
   const stateRoot = path.join(root, "state");

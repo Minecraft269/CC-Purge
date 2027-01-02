@@ -144,10 +144,10 @@ node cc\bin\cc-purge.mjs relay init --force `
 ```
 
 - 仅处理 `POST` + JSON 身份编码的 Anthropic 请求；请求体最多 32 MiB（压缩请求返回 415）。
-- 仅处理上游 `200`、`text/event-stream`、无压缩的响应；此时先缓冲响应字节，不立即向客户端发 header。
+- 仅处理上游 `200`、`text/event-stream`、无压缩的响应；此时先缓冲响应字节，不立即向客户端发 header。thinking 判定一旦终结即释放：命中推理拒答规则→中止重试；或 thinking 已超过 `reasoningPrefixChars + 64` 个字符仍未命中→立即放行并转为流式直通（0.32.2 起；此前要等到第一段可见 text/tool）。
 - 只在 thinking 中命中 reasoning 拒答规则，且此前**尚无任何 text/tool 可见内容**时中止本次上游请求并重发。重试请求在原 `system` 末尾追加固定纠正指令，`messages/tools`、工具输入与认证头不改。
 - 默认最多重试 1 次、最多缓冲 4 MiB、reasoning 前缀最多检查 8000 字符；`maxRetries` 范围 1..3。达到上限时不再吞掉最终响应，而是把最后一次原始 SSE 完整交给客户端。
-- 一旦出现可见 text/tool、上游错误事件或缓冲超限，就立即释放全部已缓冲字节并切换为透明直通；已经释放后不会再中止或重试。可重试尝试被中止时客户端不会收到该次任何字节，也不会产生重复工具调用。
+- 一旦出现可见 text/tool、上游错误事件、缓冲超限，或 thinking 已超过 `reasoningPrefixChars + 64` 个字符仍未命中拒答规则（0.32.2 起），就立即释放全部已缓冲字节并切换为透明直通；已经释放后不会再中止或重试。可重试尝试被中止时客户端不会收到该次任何字节，也不会产生重复工具调用。
 - 成功响应来自最后一次尝试；被中止的上游请求仍可能被 provider 计费，重试也可能产生额外请求。`/health.stats` 增加 `earlyRetryRequests/Attempts/Aborted/Exhausted/BufferOverflows`，日志只记 route 与尝试次数，不记 body/header/token。
 - 这是有限的前置重试，不是通用错误重试；网络错误、非 200、非 SSE、可见输出之后的拒答不会重发。
 
