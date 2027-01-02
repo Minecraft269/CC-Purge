@@ -22,7 +22,6 @@ jobs:
   sync-upstream:
     runs-on: ubuntu-latest
     env:
-      GH_TOKEN: ${{ secrets.UPSTREAM_SYNC_TOKEN || github.token }}
       GH_PROMPT_DISABLED: "1"
       UPSTREAM_REPOSITORY: ${{ vars.UPSTREAM_REPOSITORY || 'kingcharleslzy-ai/dsh-purge' }}
       UPSTREAM_BRANCH: ${{ vars.UPSTREAM_BRANCH || 'master' }}
@@ -36,7 +35,7 @@ jobs:
           ref: ${{ github.event.repository.default_branch }}
           fetch-depth: 0
           token: ${{ secrets.UPSTREAM_SYNC_TOKEN || github.token }}
-          persist-credentials: true
+          persist-credentials: false
 
       - name: Use Node.js 24
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
@@ -46,6 +45,8 @@ jobs:
       - name: Assess upstream and any open sync PR
         id: assess
         shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.UPSTREAM_SYNC_TOKEN || github.token }}
         run: |
           set -euo pipefail
           git remote add upstream "https://github.com/${UPSTREAM_REPOSITORY}.git"
@@ -57,7 +58,7 @@ jobs:
           echo "upstream_sha=${UPSTREAM_SHA}" >> "${GITHUB_OUTPUT}"
           echo "base_sha=${BASE_SHA}" >> "${GITHUB_OUTPUT}"
           echo "behind=${BEHIND}" >> "${GITHUB_OUTPUT}"
-          OPEN_PR="$(gh pr list --repo "${GITHUB_REPOSITORY}" --head "${SYNC_BRANCH}" --base "${BASE_BRANCH}" --state open --json number,isDraft,mergeable,headRefOid --jq '.[0] // empty')"
+          OPEN_PR="$(gh pr list --repo "${GITHUB_REPOSITORY}" --head "${SYNC_BRANCH}" --base "${BASE_BRANCH}" --state open --json number,isDraft,mergeable,headRefOid,body --jq '.[0] // empty')"
           MODE="none"
           PR_NUMBER=""
           PR_HEAD=""
@@ -69,7 +70,10 @@ jobs:
             PR_MERGEABLE="$(printf '%s' "${OPEN_PR}" | jq -r '.mergeable')"
             PR_HEAD="$(printf '%s' "${OPEN_PR}" | jq -r '.headRefOid')"
             echo "Open sync PR #${PR_NUMBER}: draft=${PR_DRAFT} mergeable=${PR_MERGEABLE} head=${PR_HEAD}."
-            if [[ "${PR_DRAFT}" == "true" || "${PR_MERGEABLE}" == "CONFLICTING" ]]; then
+            PR_BODY="$(printf '%s' "${OPEN_PR}" | jq -r '.body // ""')"
+            if [[ "${PR_BODY}" == *"Conflicts remain outside fork-owned"* ]]; then
+              echo "::notice title=Open upstream sync PR waits for a maintainer::PR #${PR_NUMBER} carries resolved conflicts (conflict PR); left for manual merge."
+            elif [[ "${PR_DRAFT}" == "true" || "${PR_MERGEABLE}" == "CONFLICTING" ]]; then
               echo "::notice title=Open upstream sync PR waits for a maintainer::PR #${PR_NUMBER} is a draft or conflicting; it is left untouched until resolved."
             elif git merge-base --is-ancestor "${UPSTREAM_SHA}" "${PR_HEAD}"; then
               MODE="merge"
@@ -158,6 +162,7 @@ jobs:
         if: steps.assess.outputs.mode != 'none' && steps.build.outputs.skip != 'true'
         shell: bash
         env:
+          GH_TOKEN: ${{ secrets.UPSTREAM_SYNC_TOKEN || github.token }}
           MODE: ${{ steps.assess.outputs.mode }}
           UPSTREAM_SHA: ${{ steps.assess.outputs.upstream_sha }}
           SYNC_SHA: ${{ steps.build.outputs.sync_sha }}
@@ -173,7 +178,12 @@ jobs:
             exit 0
           fi
           # This workflow owns only automation/upstream-sync. Never force-push master or a feature branch.
-          git push --force origin "HEAD:refs/heads/${SYNC_BRANCH}"
+          REMOTE_URL="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          if [[ "${MODE}" == "create" ]]; then
+            git push --force "${REMOTE_URL}" "HEAD:refs/heads/${SYNC_BRANCH}"
+          else
+            git push "${REMOTE_URL}" "HEAD:refs/heads/${SYNC_BRANCH}"
+          fi
           UPSTREAM_SHORT="${UPSTREAM_SHA:0:12}"
           TITLE="chore: sync upstream ${UPSTREAM_SHORT}"
           if [[ "${HAS_CONFLICTS}" == "true" ]]; then
@@ -213,6 +223,7 @@ jobs:
         if: steps.assess.outputs.mode != 'none' && steps.build.outputs.skip != 'true' && steps.build.outputs.has_conflicts != 'true'
         shell: bash
         env:
+          GH_TOKEN: ${{ secrets.UPSTREAM_SYNC_TOKEN || github.token }}
           SYNC_SHA: ${{ steps.build.outputs.sync_sha }}
         run: |
           set -euo pipefail
@@ -244,6 +255,7 @@ jobs:
         if: steps.assess.outputs.mode != 'none' && steps.build.outputs.skip != 'true' && steps.build.outputs.has_conflicts != 'true'
         shell: bash
         env:
+          GH_TOKEN: ${{ secrets.UPSTREAM_SYNC_TOKEN || github.token }}
           PR_NUMBER: ${{ steps.pr.outputs.pr_number }}
           SYNC_SHA: ${{ steps.build.outputs.sync_sha }}
         run: |
