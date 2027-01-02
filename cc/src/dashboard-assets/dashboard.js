@@ -272,7 +272,7 @@ function T(key, params) { var v = Object.prototype.hasOwnProperty.call(I18N.pack
       function onMove(moveEvent) {
         var dx = moveEvent.clientX - startX;
         if (Math.abs(dx) > 2) moved = true;
-        var next = (startChecked ? 1 : 0) + dx / 18;
+        var next = (startChecked ? 1 : 0) + dx / 15;
         progress = Math.max(0, Math.min(1, next));
         input.style.setProperty("--drag", String(progress));
       }
