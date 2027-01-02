@@ -21,6 +21,7 @@ function T(key, params) { var v = Object.prototype.hasOwnProperty.call(I18N.pack
   var lastCaptureSig = "";
   var lastCaptureOpenId = null;
   var captureForceRender = false;
+  var captureCatState = {};
   var captureViewId = null;
   var captureViewerData = null;
   var backupDiffId = null;
@@ -116,7 +117,6 @@ function T(key, params) { var v = Object.prototype.hasOwnProperty.call(I18N.pack
     var menu = document.createElement("div");
     menu.className = "vselect-menu";
     menu.setAttribute("role", "listbox");
-    menu.hidden = true;
     wrap.appendChild(btn);
     wrap.appendChild(menu);
     select.parentNode.insertBefore(wrap, select.nextSibling);
@@ -144,7 +144,7 @@ function T(key, params) { var v = Object.prototype.hasOwnProperty.call(I18N.pack
       btn.disabled = Boolean(select.disabled);
       wrap.classList.toggle("disabled", Boolean(select.disabled));
     }
-    function isOpen() { return !menu.hidden; }
+    function isOpen() { return wrap.classList.contains("open"); }
     function highlight(index) {
       var items = Array.prototype.slice.call(menu.children);
       if (!items.length) return;
@@ -154,7 +154,6 @@ function T(key, params) { var v = Object.prototype.hasOwnProperty.call(I18N.pack
     }
     function close(focusBack) {
       if (!isOpen()) return;
-      menu.hidden = true;
       wrap.classList.remove("open");
       btn.setAttribute("aria-expanded", "false");
       activeIndex = -1;
@@ -163,7 +162,6 @@ function T(key, params) { var v = Object.prototype.hasOwnProperty.call(I18N.pack
     function openList() {
       if (select.disabled) return;
       closeVSelects(wrap);
-      menu.hidden = false;
       wrap.classList.add("open");
       btn.setAttribute("aria-expanded", "true");
       menu.classList.remove("up");
@@ -249,13 +247,62 @@ function T(key, params) { var v = Object.prototype.hasOwnProperty.call(I18N.pack
     up.addEventListener("click", function (event) { event.preventDefault(); event.stopPropagation(); step(1); });
     down.addEventListener("click", function (event) { event.preventDefault(); event.stopPropagation(); step(-1); });
   }
+  function upgradeSwitch(input) {
+    if (!input || input.getAttribute("data-switch") === "1") return;
+    if (!input.closest || !input.closest(".form-field.check, .check-inline")) return;
+    input.setAttribute("data-switch", "1");
+    function emit() {
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+    input.addEventListener("pointerdown", function (event) {
+      if (event.button !== undefined && event.button !== 0) return;
+      if (input.disabled) return;
+      event.preventDefault();
+      var startX = event.clientX;
+      var startChecked = input.checked;
+      var moved = false;
+      var progress = startChecked ? 1 : 0;
+      input.classList.add("dragging");
+      input.style.setProperty("--drag", String(progress));
+      try { input.setPointerCapture(event.pointerId); } catch (error) { /* synthetic or unsupported */ }
+      function onMove(moveEvent) {
+        var dx = moveEvent.clientX - startX;
+        if (Math.abs(dx) > 2) moved = true;
+        var next = startChecked ? 1 - dx / 18 : dx / 18;
+        progress = Math.max(0, Math.min(1, next));
+        input.style.setProperty("--drag", String(progress));
+      }
+      function onUp() {
+        input.classList.remove("dragging");
+        input.style.removeProperty("--drag");
+        input.removeEventListener("pointermove", onMove);
+        input.removeEventListener("pointerup", onUp);
+        input.removeEventListener("pointercancel", onUp);
+        try { input.releasePointerCapture(event.pointerId); } catch (error) { /* ignore */ }
+        var target = moved ? progress >= 0.5 : !startChecked;
+        if (input.checked !== target) {
+          input.checked = target;
+          emit();
+        }
+        var swallow = function (clickEvent) { clickEvent.preventDefault(); clickEvent.stopPropagation(); input.removeEventListener("click", swallow, true); };
+        input.addEventListener("click", swallow, true);
+        setTimeout(function () { input.removeEventListener("click", swallow, true); }, 0);
+      }
+      input.addEventListener("pointermove", onMove);
+      input.addEventListener("pointerup", onUp);
+      input.addEventListener("pointercancel", onUp);
+    });
+  }
   function upgradeWithin(node) {
     if (!node || node.nodeType !== 1) return;
     if (node.tagName === "SELECT") upgradeSelect(node);
     if (node.tagName === "INPUT" && node.type === "number") upgradeNumberInput(node);
+    if (node.tagName === "INPUT" && node.type === "checkbox") upgradeSwitch(node);
     if (node.querySelectorAll) {
       Array.prototype.forEach.call(node.querySelectorAll("select"), upgradeSelect);
       Array.prototype.forEach.call(node.querySelectorAll('input[type="number"]'), upgradeNumberInput);
+      Array.prototype.forEach.call(node.querySelectorAll('input[type="checkbox"]'), upgradeSwitch);
     }
   }
   var upgradesInstalled = false;
@@ -276,6 +323,13 @@ function T(key, params) { var v = Object.prototype.hasOwnProperty.call(I18N.pack
       if (!target || target === document) closeVSelects(null);
     });
     window.addEventListener("resize", function () { closeVSelects(null); });
+    document.addEventListener("toggle", function (event) {
+      var target = event.target;
+      if (!target || !target.getAttribute || !target.getAttribute("data-cap-key")) return;
+      var item = target.closest ? target.closest("#captureList") : null;
+      if (!item) return;
+      captureCatState[target.getAttribute("data-cap-key")] = target.open === true;
+    }, true);
   }
   var toastTimer = null;
   function showToast(text, kind) {
@@ -684,24 +738,19 @@ function T(key, params) { var v = Object.prototype.hasOwnProperty.call(I18N.pack
     if (type === "image") return "[image]";
     return "[" + type + "] " + JSON.stringify(block);
   }
-  function renderBodyCategories(container, label, bodyText, defaultOpenMessages) {
+  function renderBodyCategories(container, label, bodyText, keyPrefix, truncated) {
     var wrap = document.createElement("div");
     wrap.className = "cap-cats";
     var header = document.createElement("div");
     header.className = "cap-cats-title";
     header.textContent = label;
     wrap.appendChild(header);
-    var parsed = null;
-    try { parsed = JSON.parse(String(bodyText)); } catch (error) { parsed = null; }
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-      wrap.appendChild(capCategory(T("dash.cap.raw"), clipText(bodyText, 20000), false));
-      container.appendChild(wrap);
-      return;
-    }
-    function capCategory(title, text, open) {
+    function capCategory(key, title, text, open) {
       var det = document.createElement("details");
       det.className = "cap-cat";
-      if (open) det.open = true;
+      var fullKey = keyPrefix + ":" + key;
+      det.setAttribute("data-cap-key", fullKey);
+      det.open = Object.prototype.hasOwnProperty.call(captureCatState, fullKey) ? captureCatState[fullKey] : Boolean(open);
       var sum = document.createElement("summary");
       sum.textContent = title;
       var pre = document.createElement("pre");
@@ -711,10 +760,23 @@ function T(key, params) { var v = Object.prototype.hasOwnProperty.call(I18N.pack
       det.appendChild(pre);
       return det;
     }
+    var parsed = null;
+    try { parsed = JSON.parse(String(bodyText)); } catch (error) { parsed = null; }
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      if (truncated) {
+        var note = document.createElement("div");
+        note.className = "hint";
+        note.textContent = T("dash.cap.parseFailed");
+        wrap.appendChild(note);
+      }
+      wrap.appendChild(capCategory("raw", T("dash.cap.raw"), clipText(bodyText, 20000), true));
+      container.appendChild(wrap);
+      return;
+    }
     if (Object.prototype.hasOwnProperty.call(parsed, "system")) {
       var sys = parsed.system;
       var sysText = typeof sys === "string" ? sys : (Array.isArray(sys) ? sys.map(summarizeBlock).join("\n\n") : JSON.stringify(sys));
-      wrap.appendChild(capCategory(T("dash.cap.systemPrompt") + " · " + sysText.length + T("dash.cap.chars"), clipText(sysText, 30000), false));
+      wrap.appendChild(capCategory("system", T("dash.cap.systemPrompt") + " · " + sysText.length + T("dash.cap.chars"), clipText(sysText, 30000), false));
     }
     if (Array.isArray(parsed.tools)) {
       var tools = parsed.tools;
@@ -725,40 +787,28 @@ function T(key, params) { var v = Object.prototype.hasOwnProperty.call(I18N.pack
       toolsDet.appendChild(toolsSum);
       var toolsBox = document.createElement("div");
       toolsBox.className = "cap-cat-children";
-      tools.forEach(function (tool) {
+      tools.forEach(function (tool, index) {
         var name = tool && tool.name ? String(tool.name) : "(unnamed)";
-        var det = capCategory(name + " · " + JSON.stringify(tool || {}).length + T("dash.cap.chars"), clipText(prettyMaybe(JSON.stringify(tool || {})), 8000), false);
+        var det = capCategory("tool:" + index + ":" + name, name + " · " + JSON.stringify(tool || {}).length + T("dash.cap.chars"), clipText(prettyMaybe(JSON.stringify(tool || {})), 8000), false);
         toolsBox.appendChild(det);
       });
       toolsDet.appendChild(toolsBox);
       wrap.appendChild(toolsDet);
     }
     if (Array.isArray(parsed.messages)) {
-      var messages = parsed.messages;
-      var messagesDet = document.createElement("details");
-      messagesDet.className = "cap-cat cap-cat-group";
-      if (defaultOpenMessages) messagesDet.open = true;
-      var mSum = document.createElement("summary");
-      mSum.textContent = T("dash.cap.messages") + " · " + messages.length;
-      messagesDet.appendChild(mSum);
-      var mBox = document.createElement("div");
-      mBox.className = "cap-cat-children";
-      messages.forEach(function (message, index) {
+      parsed.messages.forEach(function (message, index) {
         var role = message && message.role ? String(message.role) : "?";
         var content = message ? message.content : null;
         var lines = Array.isArray(content) ? content.map(summarizeBlock) : [summarizeBlock(content)];
         var text = lines.join("\n");
-        var det = capCategory("#" + (index + 1) + " " + role + " · " + text.length + T("dash.cap.chars"), clipText(text, 8000), false);
-        mBox.appendChild(det);
+        wrap.appendChild(capCategory("prompt:" + index, T("dash.cap.prompt") + " #" + (index + 1) + " · " + role + " · " + text.length + T("dash.cap.chars"), clipText(text, 8000), false));
       });
-      messagesDet.appendChild(mBox);
-      wrap.appendChild(messagesDet);
     }
     var consumed = { system: true, tools: true, messages: true };
     var others = {};
     Object.keys(parsed).forEach(function (key) { if (!consumed[key]) others[key] = parsed[key]; });
-    if (Object.keys(others).length) wrap.appendChild(capCategory(T("dash.cap.other"), clipText(prettyMaybe(JSON.stringify(others)), 12000), false));
-    wrap.appendChild(capCategory(T("dash.cap.raw"), clipText(prettyMaybe(bodyText), 20000), false));
+    if (Object.keys(others).length) wrap.appendChild(capCategory("other", T("dash.cap.other"), clipText(prettyMaybe(JSON.stringify(others)), 12000), false));
+    wrap.appendChild(capCategory("raw", T("dash.cap.raw"), clipText(prettyMaybe(bodyText), 20000), false));
     container.appendChild(wrap);
   }
   function fillCaptureDetail(container, record) {
@@ -804,10 +854,10 @@ function T(key, params) { var v = Object.prototype.hasOwnProperty.call(I18N.pack
     } else if (inbound.body === null || inbound.body === undefined) {
       appendCaptureBlock(container, T("dash.inboundRequestBody"), T("dash.noBody"));
     } else {
-      renderBodyCategories(container, T("dash.capture.inboundTitleSuffix") + (inbound.truncated ? T("dash.truncated") : "") + T("dash.closingParen"), inbound.body, true);
+      renderBodyCategories(container, T("dash.capture.inboundTitleSuffix") + (inbound.truncated ? T("dash.truncated") : "") + T("dash.closingParen"), inbound.body, "inbound", Boolean(inbound.truncated));
     }
     if (upstream && upstream.changed) {
-      renderBodyCategories(container, T("dash.capture.upstreamTitleSuffix") + (upstream.truncated ? T("dash.truncated") : "") + T("dash.closingParen"), upstream.body || "", true);
+      renderBodyCategories(container, T("dash.capture.upstreamTitleSuffix") + (upstream.truncated ? T("dash.truncated") : "") + T("dash.closingParen"), upstream.body || "", "upstream", Boolean(upstream.truncated));
     }
   }
   function scrollToCaptureItem(id) {

@@ -6,8 +6,28 @@ const VALID_EVENTS = new Set(["SessionStart", "SubagentStart", "UserPromptSubmit
 
 async function readStdin() {
   const chunks = [];
-  for await (const chunk of process.stdin) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-  return Buffer.concat(chunks).toString("utf8");
+  return await new Promise((resolve) => {
+    let settled = false;
+    let idleTimer = null;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      if (idleTimer) clearTimeout(idleTimer);
+      try { process.stdin.pause(); process.stdin.destroy(); } catch { /* already closed */ }
+      resolve(Buffer.concat(chunks).toString("utf8"));
+    };
+    const arm = () => {
+      if (idleTimer) clearTimeout(idleTimer);
+      // Some host hook runners keep stdin open after writing the JSON payload;
+      // waiting for EOF would stall until the hook timeout. Finish shortly after
+      // the last chunk instead.
+      idleTimer = setTimeout(finish, 1500);
+    };
+    arm();
+    process.stdin.on("data", (chunk) => { chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)); arm(); });
+    process.stdin.on("end", finish);
+    process.stdin.on("error", finish);
+  });
 }
 
 async function main() {

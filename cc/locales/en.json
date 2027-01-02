@@ -422,8 +422,8 @@
   "dash.capture.intro": "When enabled, real requests (auth-like headers redacted) and body previews are kept only in the current Relay memory; disabling, expiry or Relay restart clears them immediately, nothing is written to logs or disk. Bodies may contain sensitive conversation data, and key/password-like text is not auto-redacted; keep it on briefly for debugging only.",
   "dash.ttlSeconds603600": "TTL (seconds, 60-3600)",
   "dash.maxEntries150": "Max entries (1-50)",
-  "dash.capture.maxBodyLabel": "Max body size per entry (bytes, 4096-16777216)",
-  "dash.capture.budgetHint": "Memory budget is 256 MB; an oversized entries x body-size combination is rejected; bodies above the per-entry limit are truncated and marked.",
+  "dash.capture.maxBodyLabel": "Max body size per entry (bytes, 4096-33554432)",
+  "dash.capture.budgetHint": "Memory budget is 512 MB; an oversized entries x body-size combination is rejected; bodies above the per-entry limit are truncated and marked.",
   "dash.enableCapture": "Enable capture",
   "dash.disableAndClear": "Disable and clear",
   "dash.clearEntries": "Clear entries",
@@ -512,5 +512,7 @@
   "dash.cap.other": "Other parameters",
   "dash.cap.raw": "Raw JSON",
   "dash.cap.chars": " chars",
-  "dash.cap.more": " … ({n} more chars)"
+  "dash.cap.more": " … ({n} more chars)",
+  "dash.cap.parseFailed": "Body could not be parsed as JSON (likely truncated); raise the per-entry limit, then disable and re-enable capture to record it fully. Raw text below.",
+  "dash.cap.prompt": "Prompt"
 }

@@ -8,14 +8,14 @@ import { randomBytes } from "node:crypto";
 export const CAPTURE_DEFAULTS = Object.freeze({
   ttlSeconds: 600,
   maxEntries: 20,
-  maxBodyBytes: 4 * 1024 * 1024
+  maxBodyBytes: 8 * 1024 * 1024
 });
 
 export const CAPTURE_LIMITS = Object.freeze({
   ttlSeconds: Object.freeze({ min: 60, max: 3600 }),
   maxEntries: Object.freeze({ min: 1, max: 50 }),
-  maxBodyBytes: Object.freeze({ min: 4096, max: 16 * 1024 * 1024 }),
-  totalBytes: 256 * 1024 * 1024
+  maxBodyBytes: Object.freeze({ min: 4096, max: 32 * 1024 * 1024 }),
+  totalBytes: 512 * 1024 * 1024
 });
 
 const SENSITIVE_HEADER = /(authorization|proxy-authorization|api[-_]?key|token|cookie|secret|password|credential)/i;
