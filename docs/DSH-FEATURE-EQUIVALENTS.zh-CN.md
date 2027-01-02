@@ -1,4 +1,4 @@
-# DSH 专属功能与 CC-Purge 等价能力评估（截至 0.32.5）
+# DSH 专属功能与 CC-Purge 等价能力评估（截至 0.33.1）
 
 上游 `dsh-purge` 的部分功能依赖 DSH 的宿主源码、桌面插件槽位、Web 服务或本地 SQLite。CC-Purge 运行在 Claude Code 的官方插件/Mod/Relay 边界内，不能也不会通过修改 Claude Code 安装目录或宿主源码来复刻这些能力。本文件逐项说明哪些已有等价、哪些只能部分等价、哪些暂不实现。
 
@@ -17,6 +17,7 @@
 | 身份分离 / minimal 人设清洗 / LiangShen 预置补丁 | 属于 DSH 二进制/提示词源码补丁，和 Claude Code 提示词来源及许可不同 | 不移植 |
 | 社区更新 / 版本自检 / 维护面板 | CC-Purge 已有 `doctor`、`backup`、Relay doctor、Dashboard 自检与管理员维护；插件安装/更新走 Claude Code 官方 CLI 与 GitHub Fork PR | 以 CC-Purge 自有维护链路替代社区更新器 |
 | 独立的本地浏览器界面 | 已实现自定义现代 Dashboard（非照搬原版），带角色权限、审计、配置/规则/备份/Relay 管理 | 已实现 |
+| 界面本地化（i18n） | 上游仅在 DSH 面板 UI 内有 zh/en 字典（`locale.js`）；CC-Purge 自建更通用的翻译键内核：CLI、`relay` 子命令、DSH 导入报告与 Dashboard 全部走语义键（`help.*` / `status.*` / `relay.*` / `dash.*` 等），`cc/locales/*.json` 动态发现语言（不写死数量），`--lang` / `CC_PURGE_LANG` / 配置 `locale` / `?lang=` / `Accept-Language` 选语言 | 已等价并扩展 |
 
 > 0.31.0 补充：Relay 现支持可配置请求变换（`system` 的 prepend/append/replaceSections、`tools` 的 remove/descriptionNotes、`when.models/paths` 条件）。这意味着 DSH 补丁里“纯提示词/模型可见工具描述”的一部分能力可以在请求层做等价实现，不需要修改宿主安装目录；但工具权限、审批、sandbox 执行、读取/深度上限、UI、rewind、安装器等客户端行为仍不能通过 Relay 复刻。
 

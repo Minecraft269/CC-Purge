@@ -612,6 +612,16 @@ test("relay dashboard is read-only, loopback-Host guarded and fully redacted", a
     const script = /<script>([\s\S]*?)<\/script>/.exec(html.text);
     assert.ok(script);
     assert.doesNotThrow(() => new Function(script[1]));
+    const htmlEn = await request({ port: relayPort, method: "GET", path: "/__cc_purge/dashboard?lang=en", headers: authHeaders });
+    assert.equal(htmlEn.status, 200);
+    assert.match(htmlEn.text, /<html lang="en">/);
+    assert.match(htmlEn.text, /Plugin status/);
+    assert.ok(!/[\u4e00-\u9fff]/.test(htmlEn.text), "English dashboard still contains CJK text");
+    const htmlZh = await request({ port: relayPort, method: "GET", path: "/__cc_purge/dashboard?lang=zh-CN", headers: authHeaders });
+    assert.match(htmlZh.text, /<html lang="zh-CN">/);
+    assert.match(htmlZh.text, /插件状态/);
+    const htmlAccept = await request({ port: relayPort, method: "GET", path: "/__cc_purge/dashboard", headers: { ...authHeaders, "accept-language": "en-US,en;q=0.9" } });
+    assert.match(htmlAccept.text, /<html lang="en">/);
     const data = await request({ port: relayPort, method: "GET", path: "/__cc_purge/dashboard.json", headers: authHeaders });
     assert.equal(data.status, 200);
     const snapshot = JSON.parse(data.text);
@@ -635,6 +645,8 @@ test("relay dashboard is read-only, loopback-Host guarded and fully redacted", a
     assert.equal(snapshot.plugin.promptBudget.layers[0].layer, "main");
     assert.equal(snapshot.plugin.promptBudget.layers[0].source, "custom");
     assert.ok(snapshot.plugin.promptBudget.totalChars > snapshot.plugin.promptBudget.layers[0].chars);
+    assert.equal(snapshot.plugin.config.locale, "auto");
+    assert.deepEqual(snapshot.plugin.locales.map((entry) => entry.code).sort(), ["en", "zh-CN"]);
     assert.ok(snapshot.plugin.skills.count >= 20);
     assert.ok(snapshot.plugin.skills.items.some((skill) => skill.name === "cc-purge-redteam-active-scan"));
     assert.ok(!("content" in snapshot.plugin.skills.items[0]));
@@ -697,7 +709,7 @@ test("dashboard administrator auth protects validated config, backup and relay w
     assert.equal(snapshot.admin.config.mod.nativePrompt, true);
     const originalMtime = snapshot.admin.mtimeMs;
     const saved = await post("/__cc_purge/api/config", {
-      updates: { "injection.main": false, "mod.turnShadow": true, "mod.hideTools": ["Bash", "Write"], "mod.toolNotes": { Bash: "NOTE_DASH" }, "filters.excludeSessions": ["sess-a", "sess-b"], "diagnostics.verbose": true },
+      updates: { "injection.main": false, "mod.turnShadow": true, "mod.hideTools": ["Bash", "Write"], "mod.toolNotes": { Bash: "NOTE_DASH" }, "filters.excludeSessions": ["sess-a", "sess-b"], "diagnostics.verbose": true, "locale": "en" },
       expectedMtimeMs: originalMtime
     }, { cookie });
     assert.equal(saved.status, 200, saved.text);
@@ -710,7 +722,11 @@ test("dashboard administrator auth protects validated config, backup and relay w
     assert.equal(onDisk.mod.toolNotes.Bash, "NOTE_DASH");
     assert.deepEqual(onDisk.filters.excludeSessions, ["sess-a", "sess-b"]);
     assert.equal(onDisk.diagnostics.verbose, true);
+    assert.equal(onDisk.locale, "en");
+    assert.equal(savedBody.config.locale, "en");
     assert.deepEqual(savedBody.config.filters.excludeSessions, ["sess-a", "sess-b"]);
+    const htmlConfigEn = await request({ port, method: "GET", path: "/__cc_purge/dashboard", headers: { "accept-language": "zh-CN" } });
+    assert.match(htmlConfigEn.text, /<html lang="en">/);
     assert.equal((await post("/__cc_purge/api/config", { updates: { "injection.main": true }, expectedMtimeMs: originalMtime }, { cookie })).status, 409);
     assert.equal((await post("/__cc_purge/api/config", { updates: { "mod.toolNotes": "not-object" }, expectedMtimeMs: savedBody.mtimeMs }, { cookie })).status, 400);
     assert.equal((await post("/__cc_purge/api/config", { updates: { "injection.main": true }, expectedMtimeMs: savedBody.mtimeMs }, { cookie, origin: "http://evil.example" })).status, 403);

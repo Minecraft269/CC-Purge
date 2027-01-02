@@ -11,13 +11,14 @@ import { fileURLToPath } from "node:url";
 import { writeJsonAtomic } from "./fs-utils.mjs";
 import { createSseShadow } from "./sse-shadow.mjs";
 import { VERSION } from "./constants.mjs";
+import { loadConfig } from "./config.mjs";
 import { RETRY_NUDGE } from "./refusal.mjs";
 import {
   DASHBOARD_AUTH_PATH, DASHBOARD_BACKUP_DELETE_PATH, DASHBOARD_BACKUP_DOWNLOAD_PATH, DASHBOARD_BACKUP_PATH, DASHBOARD_BACKUP_POLICY_PATH,
   DASHBOARD_BACKUP_PRUNE_PATH, DASHBOARD_CONFIG_PATH, DASHBOARD_DATA_PATH, DASHBOARD_DOCTOR_PATH, DASHBOARD_LOGOUT_PATH,
   DASHBOARD_PATH, DASHBOARD_RELAY_PATH, DASHBOARD_RESTORE_PATH, DASHBOARD_RESTART_PATH, DASHBOARD_SKILLS_DELETE_PATH,
   DASHBOARD_SKILLS_READ_PATH, DASHBOARD_SKILLS_SAVE_PATH, DASHBOARD_CAPTURE_PATH, buildDashboardSnapshot, isLoopbackDashboardHost,
-  sendDashboardHtml, sendDashboardJson
+  sendDashboardHtml, sendDashboardJson, dashboardLocale
 } from "./dashboard.mjs";
 import { createDashboardAuth } from "./dashboard-auth.mjs";
 import { appendDashboardAudit, applyDashboardConfigUpdates, createDashboardBackup, dashboardAdminConfig, dashboardBackupPolicy, dashboardBackups, deleteDashboardBackup, pruneDashboardBackups, readDashboardBackupBundle, recentDashboardAudit, restoreDashboardBackup, setDashboardBackupPolicy } from "./dashboard-admin.mjs";
@@ -413,7 +414,11 @@ export function createRelayServer(rawConfig, { logger = () => {}, stateRoot = nu
           jsonError(res, 405, "method_not_allowed", "cc-purge dashboard is read-only and accepts GET only");
           return;
         }
-        if (incoming.pathname === DASHBOARD_PATH) sendDashboardHtml(res);
+        if (incoming.pathname === DASHBOARD_PATH) {
+          let pluginLocale = "auto";
+          try { if (stateRoot) { const dashConfig = loadConfig(stateRoot); if (dashConfig.ok) pluginLocale = dashConfig.config.locale || "auto"; } } catch { /* defaults */ }
+          sendDashboardHtml(res, { locale: dashboardLocale({ url: req.url, headers: req.headers, config: { locale: pluginLocale }, env: process.env }) });
+        }
         else {
           const session = auth.session(req);
           const authenticated = Boolean(session);
