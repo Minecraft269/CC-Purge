@@ -150,7 +150,7 @@ node cc\bin\cc-purge.mjs relay init --force `
 - 一旦出现可见 text/tool、上游错误事件、缓冲超限，或 thinking 已超过 `reasoningPrefixChars + 64` 个字符仍未命中拒答规则（0.32.2 起），就立即释放全部已缓冲字节并切换为透明直通；已经释放后不会再中止或重试。可重试尝试被中止时客户端不会收到该次任何字节，也不会产生重复工具调用。
 - 0.32.3 起 earlyRetry 释放后 shadow 观测继续覆盖整条流（释放前已缓冲的字节与之后透传的字节都计入统计）。成功响应来自最后一次尝试；被中止的上游请求仍可能被 provider 计费，重试也可能产生额外请求。`/health.stats` 增加 `earlyRetryRequests/Attempts/Aborted/Exhausted/BufferOverflows`，日志只记 route 与尝试次数，不记 body/header/token。
 - 这是有限的前置重试，不是通用错误重试；网络错误、非 200、非 SSE、可见输出之后的拒答不会重发。
-- 0.32.4：Relay 的 upstream 请求使用自带的 http/https Agent，socket 空闲超时按 `timeoutMs`（默认 180000）而非 Node 全局 Agent 的 5 秒；`/health` 的 `stats.upstream.<route>`（Dashboard 同）记录 `lastStatus`、`lastError`（`http_5xx` / `timeout` / `error`）、`consecutiveFailures`、`lastOkAt`、`lastErrorAt`；`relay doctor` 增加 `upstream:<route>` 检查（上游 5xx 或最近连续失败时为 warning）。
+- 0.32.4：Relay 的 upstream 请求使用自带的 http/https Agent，socket 空闲超时按 `timeoutMs`（默认 180000）而非 Node 全局 Agent 的 5 秒；`/health` 的 `stats.upstream.<route>`（Dashboard 同）记录 `lastStatus`、`lastError`（`http_<status>` / `timeout` / `error`）、`consecutiveFailures`、`lastOkAt`、`lastErrorAt`；`relay doctor` 增加 `upstream-status:<route>` 检查（上游 5xx 或最近连续失败时为 warning）。
 
 ## 已支持 / 尚未支持
 

@@ -490,29 +490,30 @@ test("earlyRetry keeps buffering while thinking stays inside the prefix window",
   }
 });
 
-test("earlyRetry survives an upstream socket error after the response starts and records it", async () => {
+test("earlyRetry survives an upstream timeout after the response starts and records it", async () => {
   const ev = (type, payload) => `event: ${type}\ndata: ${JSON.stringify({ type, ...payload })}\n\n`;
   const upstream = http.createServer((req, res) => {
     req.resume();
     req.on("end", () => {
       res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8" });
       res.write(ev("message_start", { message: { model: "mock", usage: {} } }));
-      setTimeout(() => res.destroy(), 20);
+      // Never ends: the relay timeout fires while the response is still buffered,
+      // which is the path where a missing `released` binding crashed the relay.
     });
   });
   const upstreamPort = await listen(upstream);
-  const relay = createRelayServer({ schemaVersion: 1, listen: { host: "127.0.0.1", port: 0 }, routes: { demo: { upstream: `http://127.0.0.1:${upstreamPort}`, format: "anthropic", earlyRetry: { maxRetries: 1 } } } });
+  const relay = createRelayServer({ schemaVersion: 1, listen: { host: "127.0.0.1", port: 0 }, timeoutMs: 1000, routes: { demo: { upstream: `http://127.0.0.1:${upstreamPort}`, format: "anthropic", earlyRetry: { maxRetries: 1 } } } });
   const relayPort = await listen(relay);
   try {
     const sent = JSON.stringify({ model: "mock", messages: [{ role: "user", content: "x" }] });
     const res = await request({ port: relayPort, path: "/r/demo/v1/messages", headers: { "content-type": "application/json", "content-length": Buffer.byteLength(sent) }, body: sent });
-    assert.equal(res.status, 502);
+    assert.equal(res.status, 504);
     const health = JSON.parse((await request({ port: relayPort, method: "GET", path: "/__cc_purge/health" })).text);
     assert.equal(health.ok, true);
     const u = health.stats.upstream.demo;
     assert.equal(u.lastStatus, 200);
-    assert.equal(u.lastError, "error");
-    assert.ok(u.consecutiveFailures >= 1);
+    assert.equal(u.lastError, "timeout");
+    assert.equal(u.consecutiveFailures, 1);
   } finally { await close(relay); await close(upstream); }
 });
 
