@@ -24,6 +24,7 @@
     "prompts:sync": "node scripts/sync-builtin-prompts.mjs",
     "prompts:upstream": "node scripts/sync-upstream-default-prompt.mjs",
     "version:bump": "node scripts/bump-version.mjs",
+    "check:docs": "node scripts/check-docs.mjs",
     "upstream:status": "node scripts/upstream-sync.mjs"
   }
 }
