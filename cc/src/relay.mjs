@@ -298,6 +298,11 @@ async function serveEarlyRetry({ res, target, transport, method, headers, baseBo
               return;
             }
             if (snapshot.visibleStarted || snapshot.upstreamError) release();
+            // The reasoning refusal rule only reads the first reasoningPrefixChars+64
+            // reasoning characters. Once thinking passes that window with no match, no
+            // retry can be decided any more: release instead of waiting for the first
+            // visible block, so clients keep streaming during long thinking.
+            else if (snapshot.thinkingChars > policy.reasoningPrefixChars + 64) release();
           });
           response.on("end", () => {
             if (settled) return;

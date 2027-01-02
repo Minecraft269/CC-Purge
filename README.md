@@ -1,6 +1,6 @@
 # CC-Purge
 
-**Purge for Claude Code** — 基于 MIT 许可的 [dsh-purge](https://github.com/kingcharleslzy-ai/dsh-purge) 移植的 Claude Code 原生插件。当前版本 **0.32.1**，不是 DSH 1.8.27 的等价复制，也不修改 Claude Code 安装目录或全局 `~/.claude/settings.json`。
+**Purge for Claude Code** — 基于 MIT 许可的 [dsh-purge](https://github.com/kingcharleslzy-ai/dsh-purge) 移植的 Claude Code 原生插件。当前版本 **0.32.2**，不是 DSH 1.8.27 的等价复制，也不修改 Claude Code 安装目录或全局 `~/.claude/settings.json`。
 
 它把 Purge 中能通过 Claude Code 官方扩展接口实现的部分重新实现为：分层上下文注入、有界拒答续写、项目级配置、探针、诊断、备份/恢复、DSH 设置只读导入，以及 23 个 Claude Skills 格式的红队知识技能。
 
@@ -47,6 +47,7 @@ Claude Code ≥2.1.287 的官方 **Mods** 允许插件在宿主进程内运行 J
 - 0.31.0 Relay 请求变换引擎：为 route 增加 opt-in `transforms`，支持 `system.prepend/append/replaceSections`、`tools.remove/descriptionNotes`、`when.models/paths` 条件匹配；仅 Anthropic、仅改写模型可见的 system/tools，不修改认证头、messages、宿主权限或本地工具执行。支持 `--transforms-file` CLI 导入、Dashboard 管理员 JSON 编辑、只读摘要脱敏和 health 统计（requests/applied/skipped/system/tools/notes），默认关闭，未配置 route 仍透明。
 - 0.32.0 真实请求捕获（仅 admin、默认关闭、仅内存）：Dashboard 管理员区可短暂开启调试捕获，查看 Claude Code 发出的请求与 Relay 改写后发往上游的请求体；认证类请求头和敏感查询参数自动脱敏，正文不自动脱敏。支持 TTL、条数、单条正文上限和 64 MiB 内存预算；关闭、过期或 Relay 重启立即清空，不写磁盘/日志/health/只读快照，operator/viewer 无权访问。另修复 Dashboard 备份与审计时间戳显示：存储仍为 UTC ISO，界面按浏览器本地时区并附 UTC 偏移显示。
 - 0.32.1 Mod 心跳临时文件清理：`publishModStatus` / `markNativeReady` 的原子写在 rename 失败时先删除自己刚写的 `.tmp` 再回退直写；每次会话开始（`session.start`）扫描一次状态根，清掉被中断写入遗留的 `.mod-status.*.tmp` 与 `.native-auto-ready.*.tmp`，其它文件不受影响。
+- 0.32.2 earlyRetry 流式提前放行：开启 `earlyRetry` 的 route 在 thinking 超过 `reasoningPrefixChars + 64` 且未命中推理拒答规则后立即释放缓冲并转为流式直通（此前要等第一段可见 text/tool 才放行，长 thinking 期间客户端收不到字节、CC 的 Token 计数不动）；早停重试判定不变（规则只看前缀窗口）。
 - 组织 Guard 可禁止用户 Mod 改系统提示词。0.17.0 起可选 `mod.nativeFallback=true`（须 `nativePrompt=true` 且 `filters.models` 为空）：先用 hooks 注入并写入本会话 marker；仅当 Mod 实际观察到 `prompt.compose` 时刷新 5 分钟 readiness 心跳，后续会话才切到 native。Guard 阻止 hook 时心跳过期，下一会话自动回到 hooks；过期时即使 Mod 恢复也不会重复注入。模型过滤存在时自动回退禁用，仍可手动设 `nativePrompt=false`。Mod 以用户权限运行，只应加载可信代码。
 - Mod 文件位于无 Node/DOM 的沙箱，只用 `$.fs`、`$.store`、`$.command.register`、`$.ui.status` 与静态纯 ESM 数据；默认提示词常量由 `npm run prompts:sync` 从 `cc/prompts/*.md` 生成。
 
