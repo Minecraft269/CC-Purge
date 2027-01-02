@@ -625,8 +625,10 @@ export function createRelayServer(rawConfig, { logger = () => {}, stateRoot = nu
           const hasRoutes = Object.prototype.hasOwnProperty.call(body, "routes");
           const hasTimeout = Object.prototype.hasOwnProperty.call(body, "timeoutMs");
           const hasListen = Object.prototype.hasOwnProperty.call(body, "listen");
-          if (!hasRoutes && !hasTimeout && !hasListen) {
-            jsonError(res, 400, "relay_config_error", "routes, timeoutMs or listen required");
+          const hasAdd = Object.prototype.hasOwnProperty.call(body, "addRoutes");
+          const hasRemove = Object.prototype.hasOwnProperty.call(body, "removeRoutes");
+          if (!hasRoutes && !hasTimeout && !hasListen && !hasAdd && !hasRemove) {
+            jsonError(res, 400, "relay_config_error", "routes, addRoutes, removeRoutes, timeoutMs or listen required");
             return;
           }
           if (hasRoutes && (!body.routes || typeof body.routes !== "object" || Array.isArray(body.routes))) {
@@ -717,10 +719,34 @@ export function createRelayServer(rawConfig, { logger = () => {}, stateRoot = nu
                 changedFields.push(`${name}.transforms`);
               }
             }
+            if (hasAdd) {
+              if (!body.addRoutes || typeof body.addRoutes !== "object" || Array.isArray(body.addRoutes)) throw new Error("addRoutes must be an object");
+              for (const [name, spec] of Object.entries(body.addRoutes)) {
+                if (Object.prototype.hasOwnProperty.call(next.routes, name)) throw new Error(`route already exists: ${name}`);
+                if (!spec || typeof spec !== "object" || Array.isArray(spec)) throw new Error(`route ${name} must be an object`);
+                for (const key of Object.keys(spec)) if (!["upstream", "format", "rewrite", "transforms", "shadow", "earlyRetry"].includes(key)) throw new Error(`route setting is not editable: ${key}`);
+                next.routes[name] = { ...spec };
+                changedFields.push(`add:${name}`);
+              }
+            }
+            if (hasRemove) {
+              if (!Array.isArray(body.removeRoutes) || body.removeRoutes.some((name) => typeof name !== "string")) throw new Error("removeRoutes must be an array of route names");
+              for (const name of body.removeRoutes) {
+                if (!Object.prototype.hasOwnProperty.call(next.routes, name)) throw new Error(`unknown route: ${name}`);
+                delete next.routes[name];
+                changedFields.push(`remove:${name}`);
+              }
+              if (!Object.keys(next.routes).length) throw new Error("relay config requires at least one route");
+            }
             const saved = saveRelayConfig(relayConfigPath, next);
             const listenChanged = saved.listen.host !== config.listen.host || saved.listen.port !== config.listen.port;
             if (!listenChanged) server.relayUpdateConfig(saved);
-            appendDashboardAudit(stateRoot, { action: "relay.update", role: session.role, routes: Object.keys(hasRoutes ? body.routes : {}), fields: changedFields });
+            const touchedRoutes = [...new Set([
+              ...Object.keys(hasRoutes ? body.routes : {}),
+              ...Object.keys(hasAdd && body.addRoutes && typeof body.addRoutes === "object" ? body.addRoutes : {}),
+              ...(hasRemove && Array.isArray(body.removeRoutes) ? body.removeRoutes : [])
+            ])];
+            appendDashboardAudit(stateRoot, { action: "relay.update", role: session.role, routes: touchedRoutes, fields: changedFields });
             sendAdminJson(200, { ok: true, routes: Object.keys(saved.routes), hotReload: !listenChanged, restartRequired: listenChanged });
           } catch (error) { jsonError(res, 400, "relay_config_error", String(error?.message || error)); }
           return;
