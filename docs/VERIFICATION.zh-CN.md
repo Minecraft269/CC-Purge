@@ -4,7 +4,7 @@
 
 源码目录：CC-Purge 仓库工作副本（下文命令均从仓库根目录执行）
 
-插件版本：`cc-purge@0.32.4`
+插件版本：`cc-purge@0.32.5`
 
 运行时：Node `24.22.1`，Claude Code `2.1.358`（Windows）
 
@@ -16,7 +16,7 @@
 npm --prefix cc test
 ```
 
-结果：**退出码 0，61 项全部通过，0 失败**（当前基线：unit 17 / hooks 14 / cli 8 / relay 22；各版本累计数字见文末条目）。
+结果：**退出码 0，62 项全部通过，0 失败**（当前基线：unit 18 / hooks 14 / cli 8 / relay 22；各版本累计数字见文末条目）。
 
 - `cc/tests/unit.test.mjs`：配置默认值与边界、不可读/损坏配置失败关闭且不覆盖、schema 限定调优、提示词拼装/分片/截断、过滤、拒答识别、探针、备份、DSH 导入、request transforms/capture、Mod 临时文件清扫。
 - `cc/tests/hooks.test.mjs`：settings-hook 合约（SessionStart/UserPromptSubmit/PostToolUse/Stop/PreCompact/PostCompact/SessionEnd/SubagentStart）与 native compose 回归；`runHook` 在 stderr 非空时直接失败。
@@ -179,3 +179,4 @@ node cc\scripts\upstream-sync.mjs --fetch --json
 - 0.32.2 earlyRetry 流式提前放行：`cc/src/relay.mjs` 的 `serveEarlyRetry` 在 `snapshot.thinkingChars > reasoningPrefixChars + 64` 且未命中推理拒答规则时立即 `release()`（规则只看前缀 `limit+64`，判定已终结），不再等第一段可见 text/tool——长 thinking 期间客户端可持续收到已缓冲的 thinking；新增 `relay.test.mjs` 用例（upstream 在 thinking 后挂起，断言客户端在上游结束前就收到数据；无修复时失败为 buffered）。全量 **56/56**、Relay **18/18**（smoke/Pane 本次未重跑）。
 - 0.32.3 审查修正（全量 59/59、Relay 20/20；smoke/Pane 未重跑）：`/__cc_purge/health` 与 `/r/*` 加 loopback Host 校验（`/r/*` 另加 Origin 同源校验，无 Origin 的 CLI/CCSwitch 调用放行）；earlyRetry 释放后 `observer.push` 继续（shadow 统计覆盖整条流）；`loadConfig` 先判 `!ok`（不可读配置 fail-closed）、DSH 导入读错误记为 warning、Mod `loadState` 区分缺失与读失败；`prompt.compose` 遵守 `filters.excludeSessions/agents`；`import-dsh` 拒绝未知选项且 `takeOption` 缺值报错；Windows 自启 `.vbs` 写 UTF-16LE+BOM、`.cmd` 加 `chcp 65001` 并转义 `%`；`resolveClaudeConfigDir` 不再由 state root 反推；捕获查询参数脱敏扩充 `passwd/cookie/session/jwt`；Mod 临时文件清扫改为每次 `session.start`；`relay help` 文案更新。新增测试：earlyRetry 窗口内命中优先重试、恰好窗口不提前放行、不可读配置 fail-closed、Host/Origin 403 断言；hooks `runHook` 现在 stderr 非空即失败。
 - 0.32.4 上游故障健壮性：`serveEarlyRetry` 的 `released` 改到 Promise 作用域，修复“收到响应后上游 socket error → ReferenceError 崩溃”（0.32.3 运行日志中实际发生并导致 relay 退出）；回归测试：上游发 SSE 头后 `destroy` → 客户端得 502、relay 存活、`stats.upstream.demo` 记 lastStatus=200/lastError=error。Relay 请求改用自建 http/https Agent（`timeout=timeoutMs`），避免 Node 24 全局 Agent 的 `timeout: 5000` 造成 `POST … timeout 50xx ms → 504 cc-purge relay: upstream timeout`。新增 `stats.upstream.<route>`（`lastStatus/lastError/consecutiveFailures/lastOkAt/lastErrorAt`；5xx→`http_5xx`、超时→`timeout`、连接错→`error`），`/health`、Dashboard `sanitizeStats` 与 `relay doctor` 的 `upstream:<route>` 检查（异常为 warning）可见；新增 upstream 502 记录测试。全量 **61/61**、Relay **22/22**（smoke/Pane 未重跑）。
+- 0.32.5 版本号工具：新增 `cc/scripts/bump-version.mjs`（`npm --prefix cc run version:bump -- <x.y.z>`），一次改 7 处版本落点（plugin.json / marketplace.json / cc/package.json / constants.mjs / register.js MOD_VERSION / integration-smoke.mjs ×2 / cli.test.mjs）+ README.md、README.zh-CN.md 当前版本 + docs/VERIFICATION 版本行；计数不符即拒绝（漂移检测），支持 `--dry-run` / `--force`。新增版本一致性测试（manifests / Mod / smoke / README 的 VERSION 必须一致）；全量 **62/62**、Relay **22/22**（smoke/Pane 未重跑）。

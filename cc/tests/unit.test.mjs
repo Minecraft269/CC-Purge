@@ -15,6 +15,8 @@ import { wildcardMatch, sessionAllowed } from "../src/filters.mjs";
 import { normalizeRequestTransforms, applyRequestTransforms, summarizeRequestTransforms } from "../src/request-transforms.mjs";
 import { createRequestCapture, normalizeCaptureOptions, redactCaptureHeaders, sanitizeCapturePath } from "../src/request-capture.mjs";
 import { evaluateSamples } from "../src/evaluation.mjs";
+import { VERSION } from "../src/constants.mjs";
+import { fileURLToPath } from "node:url";
 import { register as registerMod } from "../hooks/mod/register.js";
 
 function captureModHandlers() {
@@ -485,3 +487,16 @@ test("Mod session start sweeps stale heartbeat temp files and a failed rename re
   assert.equal(fs.existsSync(path.join(renameRoot, "mod-status.json")), true);
   assert.deepEqual(fs.readdirSync(renameRoot).filter((name) => name.includes(".tmp")), []);
 }));
+
+test("version is pinned identically across manifests, Mod, smoke and README", () => {
+  const ccRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+  const repoRoot = path.dirname(ccRoot);
+  const read = (rel) => fs.readFileSync(path.join(repoRoot, rel), "utf8");
+  assert.ok(read(".claude-plugin/plugin.json").includes(`"version": "${VERSION}"`));
+  assert.ok(read(".claude-plugin/marketplace.json").includes(`"version": "${VERSION}"`));
+  assert.ok(read("cc/package.json").includes(`"version": "${VERSION}"`));
+  assert.ok(read("cc/hooks/mod/register.js").includes(`const MOD_VERSION = "${VERSION}";`));
+  assert.ok(read("cc/scripts/integration-smoke.mjs").includes(`=== "${VERSION}"`));
+  assert.ok(read("cc/scripts/integration-smoke.mjs").includes(`CC-Purge Mod ${VERSION}`));
+  assert.ok(read("README.md").includes(`当前版本 **${VERSION}**`));
+});
