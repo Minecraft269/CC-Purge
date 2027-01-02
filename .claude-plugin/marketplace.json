@@ -9,7 +9,7 @@
     {
       "name": "cc-purge",
       "source": "./",
-      "version": "0.32.3",
+      "version": "0.32.4",
       "description": "Purge for Claude Code — layered prompt injection, bounded refusal recovery, in-process Mod, opt-in loopback relay with dashboard, request capture/transforms, and portable red-team skills.",
       "category": "productivity",
       "keywords": [

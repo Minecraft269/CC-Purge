@@ -1,6 +1,6 @@
 # CC-Purge
 
-**Purge for Claude Code** — 基于 MIT 许可的 [dsh-purge](https://github.com/kingcharleslzy-ai/dsh-purge) 移植的 Claude Code 原生插件。当前版本 **0.32.3**，不是 DSH 1.8.27 的等价复制，也不修改 Claude Code 安装目录或全局 `~/.claude/settings.json`。
+**Purge for Claude Code** — 基于 MIT 许可的 [dsh-purge](https://github.com/kingcharleslzy-ai/dsh-purge) 移植的 Claude Code 原生插件。当前版本 **0.32.4**，不是 DSH 1.8.27 的等价复制，也不修改 Claude Code 安装目录或全局 `~/.claude/settings.json`。
 
 它把 Purge 中能通过 Claude Code 官方扩展接口实现的部分重新实现为：分层上下文注入、有界拒答续写、项目级配置、探针、诊断、备份/恢复、DSH 设置只读导入，以及 23 个 Claude Skills 格式的红队知识技能。
 
@@ -49,6 +49,7 @@ Claude Code ≥2.1.287 的官方 **Mods** 允许插件在宿主进程内运行 J
 - 0.32.1 Mod 心跳临时文件清理：`publishModStatus` / `markNativeReady` 的原子写在 rename 失败时先删除自己刚写的 `.tmp` 再回退直写；每次会话开始（`session.start`）扫描一次状态根，清掉被中断写入遗留的 `.mod-status.*.tmp` 与 `.native-auto-ready.*.tmp`，其它文件不受影响。
 - 0.32.2 earlyRetry 流式提前放行：开启 `earlyRetry` 的 route 在 thinking 超过 `reasoningPrefixChars + 64` 且未命中推理拒答规则后立即释放缓冲并转为流式直通（此前要等第一段可见 text/tool 才放行，长 thinking 期间客户端收不到字节、CC 的 Token 计数不动）；早停重试判定不变（规则只看前缀窗口）。
 - 0.32.3 审查修正：`/__cc_purge/health` 与 `/r/*` 增加 loopback Host 校验（`/r/*` 另加同源 Origin）；`earlyRetry` 释放后 shadow 统计继续覆盖整条流；config 读取错误改 fail-closed（`loadConfig` / DSH 导入 / Mod）；`prompt.compose` 遵守 `filters.excludeSessions/agents`；`import-dsh` 拒绝未知选项、缺值报错；Windows 自启 `.vbs` 用 UTF-16LE+BOM、`.cmd` 加 `chcp 65001`；user-skills 不再从项目 state root 反推；请求捕获查询参数脱敏补 `passwd/cookie/session/jwt`；Mod 临时文件清扫改为每次会话开始；`relay help` 文案更新。全量 59/59、Relay 20/20。
+- 0.32.4 上游故障健壮性：修复 `earlyRetry` 在收到响应后上游连接中断时的 `ReferenceError` 崩溃（`released` 作用域）；Relay 的 http(s) 请求改用自带 Agent（`timeout = timeoutMs`），不再受 Node 全局 Agent 5s 空闲超时影响；新增上游状态 `stats.upstream`（`lastStatus` / `lastError` / `consecutiveFailures` / `lastOkAt` / `lastErrorAt`，按 route 记录 5xx / timeout / 连接错误），在 `/health`、Dashboard 与 `relay doctor`（`upstream:<route>` 检查，异常为 warning）可见。全量 61/61、Relay 22/22。
 - 组织 Guard 可禁止用户 Mod 改系统提示词。0.17.0 起可选 `mod.nativeFallback=true`（须 `nativePrompt=true` 且 `filters.models` 为空）：先用 hooks 注入并写入本会话 marker；仅当 Mod 实际观察到 `prompt.compose` 时刷新 5 分钟 readiness 心跳，后续会话才切到 native。Guard 阻止 hook 时心跳过期，下一会话自动回到 hooks；过期时即使 Mod 恢复也不会重复注入。模型过滤存在时自动回退禁用，仍可手动设 `nativePrompt=false`。Mod 以用户权限运行，只应加载可信代码。
 - Mod 文件位于无 Node/DOM 的沙箱，只用 `$.fs`、`$.store`、`$.command.register`、`$.ui.status` 与静态纯 ESM 数据；默认提示词常量由 `npm run prompts:sync` 从 `cc/prompts/*.md` 生成。
 

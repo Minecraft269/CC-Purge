@@ -222,8 +222,25 @@ function sanitizeStats(stats) {
     transformSystemChanges: integer(stats.transformSystemChanges),
     transformToolsRemoved: integer(stats.transformToolsRemoved),
     transformToolNotes: integer(stats.transformToolNotes),
-    lastShadow: sanitizeShadow(stats.lastShadow)
+    lastShadow: sanitizeShadow(stats.lastShadow),
+    upstream: sanitizeUpstream(stats.upstream)
   };
+}
+
+function sanitizeUpstream(upstream) {
+  const out = {};
+  if (!upstream || typeof upstream !== "object") return out;
+  for (const [name, value] of Object.entries(upstream).slice(0, 20)) {
+    if (!value || typeof value !== "object") continue;
+    out[String(name)] = {
+      lastStatus: Number.isInteger(value.lastStatus) ? value.lastStatus : null,
+      lastError: typeof value.lastError === "string" ? value.lastError.slice(0, 40) : null,
+      consecutiveFailures: integer(value.consecutiveFailures),
+      lastOkAt: Number.isFinite(value.lastOkAt) ? value.lastOkAt : null,
+      lastErrorAt: Number.isFinite(value.lastErrorAt) ? value.lastErrorAt : null
+    };
+  }
+  return out;
 }
 
 export function buildDashboardSnapshot({ config, stats, stateRoot = null, serverStartedAt = null, now = Date.now(), auth = null, admin = null }) {

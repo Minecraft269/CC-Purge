@@ -47,6 +47,13 @@ export async function relayDoctor(configPath, {
   if (health.running) {
     add("health-version", health.payload?.version === 1, `health version=${health.payload?.version ?? "missing"} routes=${(health.payload?.routes || []).join(",")}`);
     add("shadow-stats", Boolean(health.payload?.stats), `observed=${health.payload?.stats?.observedStreams ?? 0} completed=${health.payload?.stats?.completedStreams ?? 0} reasoning_refusal=${health.payload?.stats?.reasoningRefusalMatches ?? 0} text_refusal=${health.payload?.stats?.textRefusalMatches ?? 0} tool=${health.payload?.stats?.toolUseStreams ?? 0}`);
+    const upstreamStats = health.payload?.stats?.upstream;
+    if (upstreamStats && typeof upstreamStats === "object") {
+      for (const [name, u] of Object.entries(upstreamStats).slice(0, 10)) {
+        const failures = Number.isInteger(u?.consecutiveFailures) ? u.consecutiveFailures : 0;
+        add(`upstream:${name}`, failures === 0, failures > 0 ? `upstream ${name} failing: lastError=${String(u?.lastError || "error")} x${failures} (lastStatus=${u?.lastStatus ?? "-"})` : `upstream ${name} ok (lastStatus=${u?.lastStatus ?? "-"})`, "warn");
+      }
+    }
   }
   const log = logPath(configPath);
   try {
