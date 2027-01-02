@@ -183,7 +183,7 @@ docs/VERIFICATION.zh-CN.md    本次实际验证记录
 - Fork 来源：`kingcharleslzy-ai/dsh-purge`，MIT；Fork 起点 `v1.9.0`，当前同步基线 `v1.9.17`（`edf6870…`）。行为清单基于实际安装的 `1.8.27`。
 - 保留 `origin`（你的 Fork）和 `upstream`。上游更新策略见 [docs/UPSTREAM-SYNC.zh-CN.md](docs/UPSTREAM-SYNC.zh-CN.md)；自动同步只搬上游 Git 历史，不自动把 DSH 宿主改动移植到 Claude 层。
 - `.github/workflows/upstream-sync.yml` 每 6 小时轮询上游，只在落后 **≥ 10 个提交** 时自动同步（`workflow_dispatch` 手动触发无视阈值）；已有打开的非冲突 `automation/upstream-sync` PR 时，后续同步并入同一分支/PR，否则新开分支/PR。始终保留 Fork 自己的 `README.md`、`README.zh-CN.md` 与 `.github/workflows`，不接收上游对这些路径的改动。无冲突时以 workflow 内 `npm --prefix cc test` 结果为门槛，通过后按 `--match-head-commit` 自动合并（不再等待由 bot 创建的 PR 上被 GitHub 挂起待审批的 `CC-Purge checks`）；剩余冲突时创建指向 Fork `master` 的 Draft 冲突 PR 并停止自动合并，等待人工解决。
-- `.github/workflows/cc-purge-ci.yml` 在针对 `master` 的 PR、`master` push、手动触发时运行 `npm --prefix cc test`；继承自上游的 DSH 文档/发行/面板等 8 个工作流已在 Fork 的 Actions 设置中禁用，避免不适用的红叉污染信号（文件本身不删，上游仍可同步）。
+- `.github/workflows/cc-purge-ci.yml` 在针对 `master` 的 PR、`master` push、手动触发时运行 `npm --prefix cc test`：`plugin-tests`（ubuntu-latest）与 `plugin-tests-windows`（windows-latest，覆盖仅 Windows 可跑的 Startup 自启测试；根 `.gitattributes` 的 `* text=auto eol=lf` 让 Windows checkout 保持 LF）；继承自上游的 DSH 文档/发行/面板等 8 个工作流已在 Fork 的 Actions 设置中禁用，避免不适用的红叉污染信号（文件本身不删，上游仍可同步）。
 - 归属与移植说明见 [NOTICE-CC-PURGE.md](NOTICE-CC-PURGE.md)。原 `LICENSE` 保留。
 - **开发安全规则见 [CLAUDE.md](CLAUDE.md)：任何递归清理只能在经过验证的 `cc/.tmp/cc-purge-test-*` 内进行；禁止对变量拼出的用户目录执行删除。**
 - 本插件只调整模型看到的上下文与最终回复后的续写行为，不更改 Claude Code 可执行文件、服务端策略、权限核心或其他插件。
