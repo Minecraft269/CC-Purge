@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 // Bump the CC-Purge version in every pinned place at once.
 // Usage: node cc/scripts/bump-version.mjs <x.y.z> [--dry-run] [--force]
-// After bumping, add the release-note bullet to README.md / README.zh-CN.md and
-// a line to docs/VERIFICATION.zh-CN.md yourself; this script only syncs numbers.
+// After bumping, add the `## <x.y.z>` entry to docs/RELEASE-NOTES.zh-CN.md (newest
+// first), update the docs/VERIFICATION.zh-CN.md date line and run
+// `npm --prefix cc run check:docs`; this script only syncs numbers.
 import fs from "node:fs";
 import path from "node:path";
 import { PACKAGE_ROOT, REPO_ROOT } from "../src/paths.mjs";
@@ -59,4 +60,4 @@ for (const [file, text] of pending) {
   console.log(`${dryRun ? "would update" : "updated"} ${path.relative(REPO_ROOT, file)}`);
 }
 console.log(`${dryRun ? "would bump" : "bumped"} ${current} -> ${next}`);
-console.log("next: add the release-note bullet (README.md / README.zh-CN.md) and a docs/VERIFICATION.zh-CN.md line, then run npm --prefix cc test");
+console.log("next: add the `## " + next + "` entry to docs/RELEASE-NOTES.zh-CN.md, update the docs/VERIFICATION.zh-CN.md date line, run npm --prefix cc run check:docs and npm --prefix cc test");

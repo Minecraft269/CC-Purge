@@ -18,6 +18,7 @@ import { createRequestCapture, normalizeCaptureOptions, redactCaptureHeaders, sa
 import { evaluateSamples } from "../src/evaluation.mjs";
 import { VERSION } from "../src/constants.mjs";
 import { fileURLToPath } from "node:url";
+import { execFileSync } from "node:child_process";
 import { register as registerMod } from "../hooks/mod/register.js";
 import { buildPromptBudget } from "../src/dashboard.mjs";
 import { listLocales, matchLocale, resolveLocale, translator, dictionary } from "../src/i18n.mjs";
@@ -634,4 +635,10 @@ test("version is pinned identically across manifests, Mod, smoke and README", ()
   assert.ok(read("README.zh-CN.md").includes("当前 `" + VERSION + "`"));
   assert.ok(read("docs/VERIFICATION.zh-CN.md").includes("插件版本：`cc-purge@" + VERSION + "`"));
   assert.ok(read("cc/tests/cli.test.mjs").includes(`version: "${VERSION}"`));
+});
+
+test("docs consistency check passes (version lines and strictly descending release notes)", () => {
+  const ccRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+  const out = execFileSync(process.execPath, [path.join(ccRoot, "scripts", "check-docs.mjs")], { encoding: "utf8" });
+  assert.match(out, /文档版本一致/);
 });
