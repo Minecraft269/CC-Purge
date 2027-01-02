@@ -2,7 +2,7 @@
 
 完整文档请看 [README.md](README.md)。核心信息：
 
-- **定位**：基于 MIT 许可的 DSH Purge 移植的 Claude Code 原生插件，当前 `0.32.2`。v0.2 新增官方进程内 Mod 层（原生系统提示词 opt-in、tool.call 观察、`/mod-status`、状态行），默认仍由兼容的 settings hooks 注入。详见 README 的“混合 Mod（0.2.0 起）”。
+- **定位**：基于 MIT 许可的 DSH Purge 移植的 Claude Code 原生插件，当前 `0.32.3`。v0.2 新增官方进程内 Mod 层（原生系统提示词 opt-in、tool.call 观察、`/mod-status`、状态行），默认仍由兼容的 settings hooks 注入。详见 README 的“混合 Mod（0.2.0 起）”。
 - **不改宿主**：不修改 `claude.exe`、全局 `~/.claude/settings.json`、凭据或正在运行的会话。
 - **可移植**：三层提示词注入、工具后强化、过滤、白名单、有界拒答重试、探针、状态、doctor、备份/恢复、只读 DSH 导入、23 个红队 Claude Skills。v0.4.0 `main` 精确采用上游源码解密出的完整 33,390 字符默认提示词；`boost`、`protocol` 与拒答文案来自上游 v1.9.12 公开源码，仅追加能力询问、实际工具/权限与 Stop Hook 机制必需的适配。续写顺序为 normal → frame → seed → decompose，默认最多 4 次。
 - **不等价**：DSH 的 61 条宿主源码补丁、计划模式绕过、工具描述改写、内部上限、权限核心、服务端策略、DSH 更新器/桌面换包/控制台均不能通过官方插件接口移植。详见 [docs/PARITY.zh-CN.md](docs/PARITY.zh-CN.md)。
@@ -15,6 +15,7 @@
 - **真实请求捕获（0.32.0）**：仅 admin 可在 Dashboard 显式开启，仅保存于当前 Relay 内存；认证头/敏感查询参数脱敏，正文不脱敏；默认 10 分钟/20 条/单条 512 KiB 上限，关闭、到期或重启立即清空；不写日志、磁盘、health 或只读快照。
 - **0.32.1 心跳临时文件清理**：Mod 的原子心跳写（`mod-status.json` / `native-auto-ready.json`）在 rename 失败时先删除自己的 `.tmp` 再回退直写；每次会话开始扫描一次状态根，清掉被杀进程遗留的 `.mod-status.*.tmp`、`.native-auto-ready.*.tmp`，不影响其它文件。
 - **0.32.2 earlyRetry 流式提前放行**：thinking 超过 `reasoningPrefixChars + 64` 仍无推理拒答命中时立即释放缓冲、恢复流式（此前要等第一段可见 text/tool，长 thinking 期间 CC 的 Token 计数不动）；早停重试判定不变。
+- **0.32.3 审查修正**：Relay `/health`、`/r/*` 加 loopback Host（+Origin）校验；earlyRetry 释放后 shadow 统计覆盖整条流；config 读取错误 fail-closed；`prompt.compose` 遵守 excludeSessions/agents；`import-dsh` 拒绝未知选项；Windows 自启脚本编码修正；若干文档口径修正。
 - **配置范围（0.3.1 起）**：项目本地 `config.json` 优先；没有项目配置时自动回退到用户级 `~/.claude/cc-purge/config.json`，无需依赖 Windows 用户环境变量被 Claude Code 进程继承。
 
 开发前请读 [CLAUDE.md](CLAUDE.md) 中的路径安全硬规则。

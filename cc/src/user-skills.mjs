@@ -11,12 +11,8 @@ import { parseSkillFrontmatter } from "./skills-inventory.mjs";
 const SKILL_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const MAX_SKILL_BYTES = 512 * 1024;
 
-export function resolveClaudeConfigDir({ stateRoot, env = process.env, homeDir } = {}) {
+export function resolveClaudeConfigDir({ env = process.env, homeDir } = {}) {
   if (env.CLAUDE_CONFIG_DIR && env.CLAUDE_CONFIG_DIR.trim()) return path.resolve(env.CLAUDE_CONFIG_DIR.trim());
-  if (stateRoot) {
-    const root = path.resolve(stateRoot);
-    if (path.basename(root) === "cc-purge" && path.basename(path.dirname(root)) === ".claude") return path.dirname(root);
-  }
   const home = homeDir || env.USERPROFILE || env.HOME || os.homedir();
   return path.join(home, ".claude");
 }

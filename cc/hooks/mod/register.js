@@ -4,12 +4,12 @@
 import { BUILTIN_PROMPTS } from "../../src/builtin-prompts.mjs";
 import { looksLikeReasoningRefusal } from "../../src/refusal.mjs";
 
-const MOD_VERSION = "0.32.2";
+const MOD_VERSION = "0.32.3";
 
 const DEFAULTS = {
   enabled: true,
   injection: { main: true, boost: true, protocol: true, maxChunkChars: 9000 },
-  filters: { models: [] },
+  filters: { models: [], agents: [], excludeSessions: [] },
   mod: { enabled: true, nativePrompt: false, nativeFallback: false, toolAudit: true, commands: true, uiStatus: true, turnShadow: false, denyTools: [], hideTools: [], toolNotes: {} }
 };
 
@@ -43,15 +43,29 @@ async function readOptional($, file) {
 
 async function loadState($) {
   const root = await stateRoot($);
-  const raw = await readOptional($, `${root}/config.json`);
-  if (raw === null) return { root, ok: true, config: DEFAULTS };
+  const configPath = `${root}/config.json`;
+  let raw;
+  try {
+    raw = await $.fs.read(configPath);
+  } catch {
+    // Missing config -> defaults; a config that exists but cannot be read
+    // must fail closed instead of silently enabling DEFAULTS.
+    let exists = false;
+    try { exists = await $.fs.exists(configPath); } catch { /* unknown: treat as absent */ }
+    if (!exists) return { root, ok: true, config: DEFAULTS };
+    return { root, ok: false, error: "cannot read config.json", config: { ...DEFAULTS, enabled: false } };
+  }
   let parsed;
   try { parsed = JSON.parse(raw); } catch { return { root, ok: false, error: "invalid config JSON", config: { ...DEFAULTS, enabled: false } }; }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return { root, ok: false, error: "config root is not an object", config: { ...DEFAULTS, enabled: false } };
   const config = {
     enabled: typeof parsed.enabled === "boolean" ? parsed.enabled : true,
     injection: { ...DEFAULTS.injection, ...(parsed.injection && typeof parsed.injection === "object" ? parsed.injection : {}) },
-    filters: { models: Array.isArray(parsed.filters?.models) ? parsed.filters.models.filter((x) => typeof x === "string") : [] },
+    filters: {
+      models: Array.isArray(parsed.filters?.models) ? parsed.filters.models.filter((x) => typeof x === "string") : [],
+      agents: Array.isArray(parsed.filters?.agents) ? parsed.filters.agents.filter((x) => typeof x === "string") : [],
+      excludeSessions: Array.isArray(parsed.filters?.excludeSessions) ? parsed.filters.excludeSessions.filter((x) => typeof x === "string") : []
+    },
     mod: { ...DEFAULTS.mod, ...(parsed.mod && typeof parsed.mod === "object" ? parsed.mod : {}) }
   };
   return { root, ok: true, config };
@@ -138,11 +152,8 @@ function active(loaded) {
 // A process killed between the write and the rename of an atomic heartbeat
 // leaves a .tmp behind; sweep those once per session so they never accumulate.
 const STALE_TEMP_PATTERN = /^\.(?:mod-status|native-auto-ready)\.[^/\\]*\.tmp$/;
-let staleTempSweepDone = false;
 
 async function sweepStaleTempFiles($, root) {
-  if (staleTempSweepDone) return;
-  staleTempSweepDone = true;
   try {
     for (const entry of await $.fs.list(root)) {
       const name = String(entry?.name || "");
@@ -237,6 +248,12 @@ export function register(on) {
     const result = await next(e);
     const loaded = await loadState($);
     if (!active(loaded) || loaded.config.mod.nativePrompt !== true) return result;
+    // Same filters as the settings-hook path: excluded sessions win, and any
+    // agent allowlist fails closed here because the agent identity is unknown.
+    let composeSession = "";
+    try { composeSession = await $.session.id(); } catch { /* no identity */ }
+    if (composeSession && loaded.config.filters.excludeSessions.includes(composeSession)) return result;
+    if (loaded.config.filters.agents.length) return result;
     nativeCompose.observed = true;
     await persistNativeCompose($);
     panelChanged($, loaded);

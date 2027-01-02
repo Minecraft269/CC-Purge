@@ -1,6 +1,6 @@
 {
   "name": "cc-purge",
-  "version": "0.32.2",
+  "version": "0.32.3",
   "private": true,
   "description": "Claude Code native port of Purge: layered context injection, bounded refusal recovery and diagnostics.",
   "type": "module",

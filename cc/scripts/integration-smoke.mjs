@@ -243,7 +243,7 @@ try {
   const heartbeatPath = path.join(stateDir, "mod-status.json");
   let heartbeat = null;
   try { heartbeat = JSON.parse(fs.readFileSync(heartbeatPath, "utf8")); } catch { /* missing heartbeat is reported below */ }
-  check("Mod wrote redacted dashboard heartbeat", Boolean(heartbeat) && heartbeat.pluginVersion === "0.32.2" && heartbeat.counts && !fs.readFileSync(heartbeatPath, "utf8").includes("SMOKE_NATIVE_OK"), heartbeatPath);
+  check("Mod wrote redacted dashboard heartbeat", Boolean(heartbeat) && heartbeat.pluginVersion === "0.32.3" && heartbeat.counts && !fs.readFileSync(heartbeatPath, "utf8").includes("SMOKE_NATIVE_OK"), heartbeatPath);
 
   // Run 5: in-process registered slash command answers locally, without a Claude model call.
   requests.length = 0;
@@ -251,7 +251,7 @@ try {
   const run5 = await runClaude("/mod-status");
   report.runs.push({ name: "mod-command", code: run5.code, timedOut: run5.timedOut, requests: requests.length });
   check("Mod command exits zero", run5.code === 0 && !run5.timedOut, `code=${run5.code} stdout=${run5.stdout.slice(0, 600)} stderr=${run5.stderr.slice(0, 700)}`);
-  check("Mod command reached in-process handler", run5.stdout.includes("CC-Purge Mod 0.32.2") && run5.stdout.includes("native system prompt: ON"), run5.stdout.slice(0, 500));
+  check("Mod command reached in-process handler", run5.stdout.includes("CC-Purge Mod 0.32.3") && run5.stdout.includes("native system prompt: ON"), run5.stdout.slice(0, 500));
   check("Mod status reports native hook observation separately from injection", run5.stdout.includes("native hook this session: observed=") && run5.stdout.includes("injected="), run5.stdout.slice(0, 900));
   check("turn.step shadow observed only counters", run5.stdout.includes("turn shadow: ON") && run5.stdout.includes("reasoning_refusal_hits=0") && !run5.stdout.includes("SMOKE_NATIVE_OK"), run5.stdout.slice(0, 900));
   check("Mod command was local and made no model request", requests.length === 0, `requests=${requests.length}`);

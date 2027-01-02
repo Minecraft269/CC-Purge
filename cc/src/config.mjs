@@ -143,10 +143,10 @@ export function defaultConfig() {
 /** A malformed config fails closed: hooks receive enabled=false and never overwrite it. */
 export function loadConfig(root) {
   const result = readJson(statePaths(root).config);
-  if (!result.exists) return { ok: true, exists: false, config: defaultConfig(), issues: [] };
   if (!result.ok) {
     return { ok: false, exists: true, config: { ...defaultConfig(), enabled: false }, issues: [result.error] };
   }
+  if (!result.exists) return { ok: true, exists: false, config: defaultConfig(), issues: [] };
   try {
     const normalized = normalizeConfig(result.value);
     return { ok: true, exists: true, ...normalized };

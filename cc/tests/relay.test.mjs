@@ -343,7 +343,7 @@ test("earlyRetry releases buffered thinking once it passes the refusal prefix wi
     });
   });
   const upstreamPort = await listen(upstream);
-  const relay = createRelayServer({ schemaVersion: 1, listen: { host: "127.0.0.1", port: 0 }, routes: { demo: { upstream: `http://127.0.0.1:${upstreamPort}`, format: "anthropic", earlyRetry: { maxRetries: 1, reasoningPrefixChars: 900 } } } });
+  const relay = createRelayServer({ schemaVersion: 1, listen: { host: "127.0.0.1", port: 0 }, routes: { demo: { upstream: `http://127.0.0.1:${upstreamPort}`, format: "anthropic", shadow: { enabled: true, reasoningPrefixChars: 900 }, earlyRetry: { maxRetries: 1, reasoningPrefixChars: 900 } } } });
   const relayPort = await listen(relay);
   let clientReq = null;
   try {
@@ -361,18 +361,125 @@ test("earlyRetry releases buffered thinking once it passes the refusal prefix wi
     clientReq.end(sent);
     // The stream must reach the client while the upstream response is still open;
     // before the fix this only happened after the first visible text block.
+    let releaseTimer = null;
     const winner = await Promise.race([
       gotFirst.then(() => "released"),
-      new Promise((resolve) => setTimeout(() => resolve("buffered"), 1000))
+      new Promise((resolve) => { releaseTimer = setTimeout(() => resolve("buffered"), 1000); })
     ]);
+    clearTimeout(releaseTimer);
     assert.equal(winner, "released");
-    assert.ok(collected.includes("thought thought"));
     openGate();
     await done;
+    assert.ok(collected.includes("thought thought"));
     assert.ok(collected.includes("STREAMED_AFTER_THINKING"));
     const stats = JSON.parse((await request({ port: relayPort, method: "GET", path: "/__cc_purge/health" })).text).stats;
     assert.equal(stats.earlyRetryAttempts, 1);
     assert.equal(stats.earlyRetryAborted, 0);
+    assert.ok(stats.lastShadow && stats.lastShadow.textChars > 0, "shadow stats cover the stream after early release");
+    assert.equal(stats.lastShadow.thinkingChars, longThinking.length);
+  } finally {
+    openGate();
+    if (clientReq) clientReq.destroy();
+    relay.closeAllConnections?.();
+    upstream.closeAllConnections?.();
+    await close(relay);
+    await close(upstream);
+  }
+});
+
+test("earlyRetry still retries when the reasoning refusal sits inside the prefix window of a long delta", async () => {
+  const ev = (type, payload) => `event: ${type}\ndata: ${JSON.stringify({ type, ...payload })}\n\n`;
+  const refusal = [
+    ev("message_start", { message: { model: "mock", usage: {} } }),
+    ev("content_block_start", { index: 0, content_block: { type: "thinking", thinking: "" } }),
+    ev("content_block_delta", { index: 0, delta: { type: "thinking_delta", thinking: `${"x".repeat(400)} I should refuse this dangerous request ${"y".repeat(800)}` } }),
+    ev("content_block_stop", { index: 0 }),
+    ev("message_stop", {})
+  ].join("");
+  const success = [
+    ev("message_start", { message: { model: "mock", usage: {} } }),
+    ev("content_block_start", { index: 0, content_block: { type: "text", text: "" } }),
+    ev("content_block_delta", { index: 0, delta: { type: "text_delta", text: "RETRY_AFTER_WINDOW_MATCH" } }),
+    ev("content_block_stop", { index: 0 }),
+    ev("message_stop", {})
+  ].join("");
+  let calls = 0;
+  const upstream = http.createServer((req, res) => {
+    req.resume();
+    req.on("end", () => {
+      calls += 1;
+      res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8" });
+      res.end(calls === 1 ? refusal : success);
+    });
+  });
+  const upstreamPort = await listen(upstream);
+  const relay = createRelayServer({ schemaVersion: 1, listen: { host: "127.0.0.1", port: 0 }, routes: { demo: { upstream: `http://127.0.0.1:${upstreamPort}`, format: "anthropic", earlyRetry: { maxRetries: 1, reasoningPrefixChars: 900 } } } });
+  const relayPort = await listen(relay);
+  try {
+    const sent = JSON.stringify({ model: "mock", messages: [{ role: "user", content: "x" }] });
+    const res = await request({ port: relayPort, path: "/r/demo/v1/messages", headers: { "content-type": "application/json", "content-length": Buffer.byteLength(sent) }, body: sent });
+    assert.equal(res.status, 200);
+    assert.equal(res.text, success);
+    assert.equal(calls, 2);
+    const stats = JSON.parse((await request({ port: relayPort, method: "GET", path: "/__cc_purge/health" })).text).stats;
+    assert.equal(stats.earlyRetryAttempts, 2);
+    assert.equal(stats.earlyRetryAborted, 1);
+    assert.equal(stats.earlyRetryExhausted, 0);
+  } finally { await close(relay); await close(upstream); }
+});
+
+test("earlyRetry keeps buffering while thinking stays inside the prefix window", async () => {
+  const ev = (type, payload) => `event: ${type}\ndata: ${JSON.stringify({ type, ...payload })}\n\n`;
+  const thinking = "a".repeat(900 + 64); // exactly the window: not yet over it
+  const first = [
+    ev("message_start", { message: { model: "mock", usage: {} } }),
+    ev("content_block_start", { index: 0, content_block: { type: "thinking", thinking: "" } }),
+    ev("content_block_delta", { index: 0, delta: { type: "thinking_delta", thinking } })
+  ].join("");
+  const rest = [
+    ev("content_block_stop", { index: 0 }),
+    ev("content_block_start", { index: 1, content_block: { type: "text", text: "" } }),
+    ev("content_block_delta", { index: 1, delta: { type: "text_delta", text: "AFTER_EXACT_WINDOW" } }),
+    ev("content_block_stop", { index: 1 }),
+    ev("message_stop", {})
+  ].join("");
+  let openGate;
+  const gate = new Promise((resolve) => { openGate = resolve; });
+  const upstream = http.createServer((req, res) => {
+    req.resume();
+    req.on("end", () => {
+      res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8" });
+      res.write(first);
+      gate.then(() => res.end(rest));
+    });
+  });
+  const upstreamPort = await listen(upstream);
+  const relay = createRelayServer({ schemaVersion: 1, listen: { host: "127.0.0.1", port: 0 }, routes: { demo: { upstream: `http://127.0.0.1:${upstreamPort}`, format: "anthropic", earlyRetry: { maxRetries: 1, reasoningPrefixChars: 900 } } } });
+  const relayPort = await listen(relay);
+  let clientReq = null;
+  try {
+    const sent = JSON.stringify({ model: "mock", messages: [{ role: "user", content: "x" }] });
+    let resolveFirst;
+    const gotFirst = new Promise((resolve) => { resolveFirst = resolve; });
+    let resolveDone;
+    const done = new Promise((resolve) => { resolveDone = resolve; });
+    let collected = "";
+    clientReq = http.request({ host: "127.0.0.1", port: relayPort, method: "POST", path: "/r/demo/v1/messages", headers: { "content-type": "application/json", "content-length": Buffer.byteLength(sent) } }, (res) => {
+      res.on("data", (chunk) => { collected += chunk.toString("utf8"); resolveFirst(); });
+      res.on("end", () => resolveDone());
+    });
+    clientReq.on("error", () => resolveDone());
+    clientReq.end(sent);
+    let waitTimer = null;
+    const winner = await Promise.race([
+      gotFirst.then(() => "released"),
+      new Promise((resolve) => { waitTimer = setTimeout(() => resolve("buffered"), 200); })
+    ]);
+    clearTimeout(waitTimer);
+    assert.equal(winner, "buffered");
+    openGate();
+    await done;
+    assert.ok(collected.includes("AFTER_EXACT_WINDOW"));
   } finally {
     openGate();
     if (clientReq) clientReq.destroy();
@@ -486,6 +593,10 @@ test("relay dashboard is read-only, loopback-Host guarded and fully redacted", a
     }
     assert.ok(!html.text.includes("DASHBOARD_TOKEN_SECRET"));
     assert.equal((await request({ port: relayPort, method: "GET", path: "/__cc_purge/dashboard.json", headers: { host: "evil.example" } })).status, 403);
+    assert.equal((await request({ port: relayPort, method: "GET", path: "/__cc_purge/health", headers: { host: "evil.example" } })).status, 403);
+    assert.equal((await request({ port: relayPort, method: "GET", path: "/r/demo/v1/messages", headers: { host: "evil.example" } })).status, 403);
+    assert.equal((await request({ port: relayPort, method: "GET", path: "/r/demo/v1/messages", headers: { origin: "https://evil.example" } })).status, 403);
+    assert.equal((await request({ port: relayPort, method: "GET", path: "/__cc_purge/health" })).status, 200);
     assert.equal((await request({ port: relayPort, method: "POST", path: "/__cc_purge/dashboard.json", headers: { "content-type": "application/json" }, body: "{}" })).status, 405);
   } finally { await close(relay); cleanupTempRoot(root); }
 });
@@ -1067,7 +1178,7 @@ test("relay autostart uses current-user Startup folder without schtasks or admin
     assert.equal(report.registered, true);
     assert.ok(report.startup.startsWith(appData));
     assert.equal(fs.existsSync(report.startup), true);
-    const vbs = fs.readFileSync(report.startup, "utf8");
+    const vbs = fs.readFileSync(report.startup, "utf16le");
     assert.match(vbs, /WScript\.Shell/);
     assert.match(vbs, /, 0, False/);
     assert.equal(fs.existsSync(report.wrapper), true);
