@@ -1,10 +1,10 @@
 # CC-Purge 验证记录
 
-日期：初始验证 2026-12-26；最近复验 2027-01-02（0.32.5，Asia/Shanghai）
+日期：初始验证 2026-12-26；最近复验 2027-01-02（0.32.7，Asia/Shanghai）
 
 源码目录：CC-Purge 仓库工作副本（下文命令均从仓库根目录执行）
 
-插件版本：`cc-purge@0.32.6`
+插件版本：`cc-purge@0.32.7`
 
 运行时：Node `24.22.1`，Claude Code `2.1.358`（Windows）
 
@@ -16,7 +16,7 @@
 npm --prefix cc test
 ```
 
-结果：**退出码 0，62 项全部通过，0 失败**（当前基线：unit 18 / hooks 14 / cli 8 / relay 22；各版本累计数字见文末条目）。
+结果：**退出码 0，63 项全部通过，0 失败**（当前基线：unit 19 / hooks 14 / cli 8 / relay 22；各版本累计数字见文末条目）。
 
 - `cc/tests/unit.test.mjs`：配置默认值与边界、不可读/损坏配置失败关闭且不覆盖、schema 限定调优、提示词拼装/分片/截断、过滤、拒答识别、探针、备份、DSH 导入、request transforms/capture、Mod 临时文件清扫。
 - `cc/tests/hooks.test.mjs`：settings-hook 合约（SessionStart/UserPromptSubmit/PostToolUse/Stop/PreCompact/PostCompact/SessionEnd/SubagentStart）与 native compose 回归；`runHook` 在 stderr 非空时直接失败。
@@ -181,3 +181,4 @@ node cc\scripts\upstream-sync.mjs --fetch --json
 - 0.32.4 上游故障健壮性：`serveEarlyRetry` 的 `released` 改到 Promise 作用域，修复“收到响应后上游 socket error → ReferenceError 崩溃”（0.32.3 运行日志中实际发生并导致 relay 退出）；回归测试：上游发 SSE 头后 `destroy` → 客户端得 502、relay 存活、`stats.upstream.demo` 记 lastStatus=200/lastError=error。Relay 请求改用自建 http/https Agent（`timeout=timeoutMs`），避免 Node 24 全局 Agent 的 `timeout: 5000` 造成 `POST … timeout 50xx ms → 504 cc-purge relay: upstream timeout`。新增 `stats.upstream.<route>`（`lastStatus/lastError/consecutiveFailures/lastOkAt/lastErrorAt`；5xx→`http_<status>`、超时→`timeout`、连接错→`error`），`/health`、Dashboard `sanitizeStats` 与 `relay doctor` 的 `upstream-status:<route>` 检查（异常为 warning）可见；新增 upstream 502 记录测试。全量 **61/61**、Relay **22/22**（smoke/Pane 未重跑）。
 - 0.32.5 版本号工具：新增 `cc/scripts/bump-version.mjs`（`npm --prefix cc run version:bump -- <x.y.z>`），一次改 7 处版本落点（plugin.json / marketplace.json / cc/package.json / constants.mjs / register.js MOD_VERSION / integration-smoke.mjs ×2 / cli.test.mjs）+ README.md、README.zh-CN.md 当前版本 + docs/VERIFICATION 版本行；计数不符即拒绝（漂移检测），支持 `--dry-run` / `--force`。新增版本一致性测试（manifests / Mod / smoke / README 的 VERSION 必须一致）；全量 **62/62**、Relay **22/22**（smoke/Pane 未重跑）。
 - 0.32.6 二审修正：hooks.json 全部 18 条 hook timeout 5→30 秒（系统繁忙时 `spawnSync node.exe ETIMEDOUT` / `Stop hook failed`，hook 本身 65–78ms）；`prompt.compose` 的 `filters.agents` fail-closed 回退（compose 参数无 agent 身份；agents 白名单仅 SubagentStart hooks 生效）；`relay doctor` 新检查改名 `upstream-status:<route>`，autostart-wrapper 接受 `%` 转义路径；earlyRetry 超时回归测试改走 timeout 路径（timeoutMs 1000 → 504 且 lastError=timeout，覆盖旧 `released` ReferenceError）；版本一致性测试覆盖 11 个落点。全量 **62/62**、Relay **22/22**（smoke/Pane 未重跑）。
+- 0.32.7 Dashboard 提示词预算展示与配置覆盖补齐：新增 `dashboard.mjs` 导出 `buildPromptBudget(stateRoot, config)`，计算提示词总量、6 分片预算上限（`(maxChunkChars-220)×MAX_SEGMENTS`）、百分比、分片数、各层字符/来源（只输出尺寸与层名，不含正文），快照字段 `plugin.promptBudget`；插件卡片新增预算徽标、进度条（≥80% near / 截断 over）与三行 KV。配置表单 `CONFIG_FIELDS` 补 `filters.excludeSessions`、`diagnostics.verbose`；`EDITABLE_CONFIG_KEYS` 与 `editableView` 补 `filters.excludeSessions`，插件配置表单与后端可编辑白名单现为同一集合。新增单测（默认 ok / 85% near / 105% 截断 over）与 Dashboard 快照断言、管理员保存 excludeSessions/verbose 断言。全量 **63/63**、Relay **22/22**（smoke/Pane 未重跑）。

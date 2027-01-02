@@ -5,8 +5,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import { loadConfig } from "./config.mjs";
-import { VERSION } from "./constants.mjs";
+import { VERSION, MAX_SEGMENTS } from "./constants.mjs";
 import { REPO_ROOT } from "./paths.mjs";
+import { assemblePromptPack, chunkPromptPack } from "./prompts.mjs";
 import { listPluginSkills } from "./skills-inventory.mjs";
 import { summarizeRequestTransforms } from "./request-transforms.mjs";
 
@@ -144,10 +145,32 @@ function readModStatus(stateRoot) {
   };
 }
 
+/** Sizes only: never include prompt text in the public snapshot. */
+export function buildPromptBudget(stateRoot, config) {
+  const pack = assemblePromptPack(stateRoot, config);
+  const chunking = pack.text ? chunkPromptPack(pack.text, { maxChunkChars: config.injection.maxChunkChars, maxSegments: MAX_SEGMENTS }) : { chunks: [], total: 0, truncated: false };
+  const ceiling = Math.max(512, Math.min(9500, Number(config.injection.maxChunkChars) || 9000));
+  const limitChars = Math.max(64, ceiling - 220) * MAX_SEGMENTS;
+  const ratio = limitChars > 0 ? pack.chars / limitChars : 0;
+  return {
+    available: true,
+    totalChars: pack.chars,
+    totalBytes: pack.bytes,
+    limitChars,
+    percent: Math.round(ratio * 100),
+    fragments: chunking.total,
+    maxSegments: MAX_SEGMENTS,
+    maxChunkChars: ceiling,
+    truncated: Boolean(chunking.truncated),
+    state: chunking.truncated ? "over" : ratio >= 0.8 ? "near" : "ok",
+    layers: pack.layers.map((entry) => ({ layer: entry.layer, source: entry.source, chars: entry.chars, bytes: entry.bytes }))
+  };
+}
+
 function pluginSnapshot(stateRoot) {
   const skillReport = listPluginSkills(REPO_ROOT);
   const skills = { ok: skillReport.ok, count: skillReport.count, items: skillReport.items.map((skill) => ({ name: skill.name, description: skill.description, path: skill.path })) };
-  if (!stateRoot) return { available: false, reason: "state root unavailable", skills };
+  if (!stateRoot) return { available: false, reason: "state root unavailable", skills, promptBudget: { available: false } };
   let loaded;
   try { loaded = loadConfig(stateRoot); }
   catch { loaded = { ok: false, exists: false, config: null }; }
@@ -156,6 +179,7 @@ function pluginSnapshot(stateRoot) {
     available: true,
     config: sanitizePluginConfig(loaded),
     customPromptLayers,
+    promptBudget: loaded.ok ? buildPromptBudget(stateRoot, loaded.config) : { available: false },
     skills,
     readiness: readReadiness(stateRoot),
     modStatus: readModStatus(stateRoot)
@@ -329,6 +353,10 @@ dd { margin:0; overflow-wrap:anywhere; }
 .stat { border:1px solid var(--line); border-radius:10px; padding:11px 13px; background:color-mix(in srgb, var(--card) 84%, var(--bg)); }
 .stat .label { color:var(--muted); font-size:12px; }
 .stat .value { font-size:20px; font-weight:600; margin-top:2px; overflow-wrap:anywhere; }
+.meter { height:8px; border-radius:999px; background:var(--line); overflow:hidden; margin:4px 0 10px; }
+.meter > div { height:100%; width:0; background:var(--ok); transition:width .2s; }
+.meter.near > div { background:var(--warn); }
+.meter.over > div { background:var(--bad); }
 details { margin-top:12px; }
 summary { cursor:pointer; font-weight:600; }
 pre { background:color-mix(in srgb, var(--bg) 70%, var(--card)); border:1px solid var(--line); border-radius:8px; padding:12px; overflow:auto; max-height:440px; font-size:12px; line-height:1.45; }
@@ -382,7 +410,7 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
   </div>
 </header>
 <section class="grid">
-  <article class="card"><h2>插件状态</h2><div id="pluginBadges" class="badges"></div><dl id="pluginKv"></dl><details><summary id="skillSummary">技能清单（只读）</summary><div id="skillList"></div></details></article>
+  <article class="card"><h2>插件状态</h2><div id="pluginBadges" class="badges"></div><dl id="pluginKv"></dl><div id="promptBudget" class="meter" hidden title="提示词注入预算"><div id="promptBudgetFill"></div></div><details><summary id="skillSummary">技能清单（只读）</summary><div id="skillList"></div></details></article>
   <article class="card"><h2>Relay 状态</h2><div id="relayBadges" class="badges"></div><dl id="relayKv"></dl></article>
   <article class="card"><h2>Native / Fallback</h2><dl id="nativeKv"></dl></article>
   <article class="card"><h2>Mod 实时快照</h2><dl id="modKv"></dl></article>
@@ -669,7 +697,9 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
     ["mod.hideTools", "hideTools（逗号分隔）", "list"],
     ["filters.models", "模型过滤（逗号分隔）", "list"],
     ["filters.agents", "代理过滤（逗号分隔）", "list"],
-    ["mod.toolNotes", "toolNotes（JSON：pattern → 追加文本）", "json"]
+    ["filters.excludeSessions", "排除会话（逗号分隔）", "list"],
+    ["mod.toolNotes", "toolNotes（JSON：pattern → 追加文本）", "json"],
+    ["diagnostics.verbose", "诊断 verbose", "bool"]
   ];
   function buildConfigForm(config) {
     var form = E("configForm");
@@ -1283,6 +1313,9 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
     var rc = r.config || {};
     var st = p.modStatus || {};
     var data = st.available ? (st.data || {}) : null;
+    var pb = p.promptBudget || {};
+    var pbReady = pb.available === true;
+    var pbKind = pb.state === "over" ? "bad" : pb.state === "near" ? "warn" : "ok";
     var mode = pm.nativePrompt ? (pm.nativeFallback ? "native auto" : "native system prompt") : "settings hooks";
     E("ver").textContent = "v" + (d.version || "");
     E("updated").textContent = "页面更新：" + new Date(d.generatedAt).toLocaleTimeString() + " · Relay 已运行 " + fmtAge(r.uptimeMs).replace("前", "");
@@ -1290,18 +1323,28 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
       ["插件 " + val(pc.enabled), pc.enabled === true ? "ok" : "warn"],
       ["Mod " + val(pm.enabled), pm.enabled === true ? "ok" : "warn"],
       [mode, pm.nativePrompt ? "ok" : ""],
-      ["配置 " + (pc.ok === false ? "异常" : "可读"), pc.ok === false ? "bad" : "ok"]
+      ["配置 " + (pc.ok === false ? "异常" : "可读"), pc.ok === false ? "bad" : "ok"],
+      ["提示词预算 " + (pbReady ? pb.percent + "%" : "—"), pbReady ? pbKind : ""]
     ]);
     renderKv("pluginKv", [
       ["配置存在", pc.exists === false ? "否（使用默认值）" : "是"],
       ["注入层", ["main", "boost", "protocol"].filter(function (k) { return pc.injection && pc.injection[k] === true; }).join(", ") || "无"],
       ["maxChunkChars", pc.injection && pc.injection.maxChunkChars],
+      ["提示词预算", pbReady ? pb.totalChars + " / " + pb.limitChars + " 字符（" + pb.percent + "%）· " + (pb.state === "over" ? "超限，已截断" : pb.state === "near" ? "接近上限" : "充足") : "不可用"],
+      ["提示词分片", pbReady ? pb.fragments + " / " + pb.maxSegments + " 片（每片上限 " + pb.maxChunkChars + " 字符）" : "—"],
+      ["提示词各层", pbReady ? (pb.layers || []).map(function (l) { return l.layer + " " + l.chars + (l.source === "custom" ? "（自定义）" : ""); }).join(" · ") || "无" : "—"],
       ["拒答重试", pc.refusalRetry && pc.refusalRetry.enabled ? "ON · maxAttempts=" + pc.refusalRetry.maxAttempts : "OFF"],
       ["模型过滤数", pc.filters && pc.filters.models ? pc.filters.models.length : 0],
       ["工具规则", "deny=" + (pm.denyTools || []).length + " · hide=" + (pm.hideTools || []).length + " · notes=" + (pm.toolNotes || []).length],
       ["已声明技能", p.skills && p.skills.count !== undefined ? p.skills.count : "—"],
       ["自定义提示词层", (p.customPromptLayers || []).join(", ") || "无"]
     ]);
+    var meter = E("promptBudget");
+    meter.hidden = !pbReady;
+    if (pbReady) {
+      meter.className = "meter" + (pb.state === "near" ? " near" : pb.state === "over" ? " over" : "");
+      E("promptBudgetFill").style.width = Math.min(100, Math.max(0, pb.percent)) + "%";
+    }
     renderSkills(p.skills || null);
     renderBadges("relayBadges", [
       ["Relay " + (r.version || "—"), r.version ? "ok" : "bad"],

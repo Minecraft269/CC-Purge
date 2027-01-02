@@ -16,7 +16,7 @@ async function inSandbox(fn) {
 test("version, status and doctor work without touching global settings", () => inSandbox((root) => {
   const version = jsonCli(["version"], { home: root });
   assert.equal(version.status, 0);
-  assert.deepEqual(version.json, { plugin: "cc-purge", version: "0.32.6" });
+  assert.deepEqual(version.json, { plugin: "cc-purge", version: "0.32.7" });
   const status = jsonCli(["status"], { home: root });
   assert.equal(status.status, 0);
   assert.equal(status.json.plugin.id, "cc-purge");
