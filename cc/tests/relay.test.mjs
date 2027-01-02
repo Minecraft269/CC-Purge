@@ -750,6 +750,54 @@ test("dashboard administrator auth protects validated config, backup and relay w
     assert.equal(afterRelay.relay.config.routes[0].earlyRetry.maxRetries, 1);
     assert.equal(afterRelay.relay.config.routes[0].transforms.system.appendChars, "DASHBOARD_TRANSFORM_SECRET".length);
     assert.equal(afterRelay.admin.routeTransforms.demo.system.append[0], "DASHBOARD_TRANSFORM_SECRET");
+    const fullRelay = await post("/__cc_purge/api/relay", {
+      timeoutMs: 60000,
+      listen: { port: 15800 },
+      routes: {
+        demo: {
+          upstream: "http://127.0.0.1:10",
+          format: "anthropic",
+          rewrite: { appendSystemText: "REWRITE_TEXT_SECRET" },
+          shadow: { enabled: true, reasoningPrefixChars: 1024 },
+          earlyRetry: { enabled: true, maxRetries: 2, reasoningPrefixChars: 1000, maxBufferBytes: 131072 }
+        }
+      }
+    }, { cookie });
+    assert.equal(fullRelay.status, 200, fullRelay.text);
+    const fullBody = JSON.parse(fullRelay.text);
+    assert.equal(fullBody.hotReload, false);
+    assert.equal(fullBody.restartRequired, true);
+    const fullOnDisk = JSON.parse(fs.readFileSync(relayFile, "utf8"));
+    assert.equal(fullOnDisk.timeoutMs, 60000);
+    assert.equal(fullOnDisk.listen.port, 15800);
+    assert.equal(fullOnDisk.routes.demo.upstream, "http://127.0.0.1:10");
+    assert.equal(fullOnDisk.routes.demo.rewrite.appendSystemText, "REWRITE_TEXT_SECRET");
+    assert.deepEqual(fullOnDisk.routes.demo.shadow, { enabled: true, reasoningPrefixChars: 1024 });
+    assert.deepEqual(fullOnDisk.routes.demo.earlyRetry, { maxRetries: 2, reasoningPrefixChars: 1000, maxBufferBytes: 131072 });
+    const restorePort = await post("/__cc_purge/api/relay", { listen: { port: 0 } }, { cookie });
+    assert.equal(restorePort.status, 200, restorePort.text);
+    assert.equal(JSON.parse(restorePort.text).hotReload, true);
+    assert.equal(JSON.parse(restorePort.text).restartRequired, false);
+    const afterRewrite = JSON.parse((await request({ port, method: "GET", path: "/__cc_purge/dashboard.json", headers: { cookie } })).text);
+    assert.equal(afterRewrite.admin.routeRewrites.demo, "REWRITE_TEXT_SECRET");
+    const publicRewrite = await request({ port, method: "GET", path: "/__cc_purge/dashboard.json" });
+    assert.ok(!publicRewrite.text.includes("REWRITE_TEXT_SECRET"));
+    const hotSave = await post("/__cc_purge/api/relay", { timeoutMs: 45000, routes: { demo: { shadow: { enabled: true, reasoningPrefixChars: 900 }, earlyRetry: { enabled: false }, rewrite: null } } }, { cookie });
+    assert.equal(hotSave.status, 200, hotSave.text);
+    assert.equal(JSON.parse(hotSave.text).hotReload, true);
+    assert.equal(JSON.parse(hotSave.text).restartRequired, false);
+    const hotDisk = JSON.parse(fs.readFileSync(relayFile, "utf8"));
+    assert.equal(hotDisk.timeoutMs, 45000);
+    assert.equal(hotDisk.routes.demo.earlyRetry, undefined);
+    assert.equal(hotDisk.routes.demo.rewrite, undefined);
+    assert.deepEqual(hotDisk.routes.demo.shadow, { enabled: true, reasoningPrefixChars: 900 });
+    assert.equal((await post("/__cc_purge/api/relay", { routes: { demo: { format: "openai" } } }, { cookie })).status, 400);
+    assert.equal((await post("/__cc_purge/api/relay", { listen: { host: "0.0.0.0" } }, { cookie })).status, 400);
+    assert.equal((await post("/__cc_purge/api/relay", { routes: { demo: { bogus: 1 } } }, { cookie })).status, 400);
+    assert.equal((await post("/__cc_purge/api/relay", { routes: { demo: { shadow: { enabled: true, reasoningPrefixChars: 10 } } } }, { cookie })).status, 400);
+    assert.equal((await post("/__cc_purge/api/relay", { routes: { demo: { rewrite: { appendSystemText: "" } } } }, { cookie })).status, 400);
+    const afterFullRelay = JSON.parse((await request({ port, method: "GET", path: "/__cc_purge/dashboard.json", headers: { cookie } })).text);
+    assert.equal(afterFullRelay.admin.routeRewrites.demo, null);
     const policy = await post("/__cc_purge/api/backup/policy", { keep: 2, autoPrune: true }, { cookie });
     assert.equal(policy.status, 200, policy.text);
     assert.deepEqual(JSON.parse(policy.text).policy, { keep: 2, autoPrune: true });
@@ -964,7 +1012,7 @@ test("relay request capture is admin-only, memory-only, redacted and clears on d
     assert.equal(meta2.route, "rewritten");
     assert.equal(meta2.upstreamChanged, true);
     assert.ok(meta2.upstreamBytes > 0);
-    assert.ok(!JSON.stringify(snap).includes("CAPTURE_UPSTREAM_ADDITION"));
+    assert.equal(snap.admin.routeRewrites.rewritten, "CAPTURE_UPSTREAM_ADDITION");
     const read2 = await postCapture({ action: "read", id: meta2.id });
     assert.equal(read2.status, 200, read2.text);
     const record2 = JSON.parse(read2.text).record;
@@ -979,6 +1027,7 @@ test("relay request capture is admin-only, memory-only, redacted and clears on d
     assert.equal(anon.status, 200);
     assert.ok(!anon.text.includes("PLAIN_BODY_SENTINEL"));
     assert.ok(!anon.text.includes("REWRITE_AUTH_SECRET"));
+    assert.ok(!anon.text.includes("CAPTURE_UPSTREAM_ADDITION"));
     assert.ok(!anon.text.includes("readCapture"));
     assert.equal(anon.text.includes(meta2.id), false);
     assert.ok(!logs.join("\n").includes("PLAIN_BODY_SENTINEL"));

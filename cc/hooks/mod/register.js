@@ -4,7 +4,7 @@
 import { BUILTIN_PROMPTS } from "../../src/builtin-prompts.mjs";
 import { looksLikeReasoningRefusal } from "../../src/refusal.mjs";
 
-const MOD_VERSION = "0.32.7";
+const MOD_VERSION = "0.32.8";
 
 const DEFAULTS = {
   enabled: true,
