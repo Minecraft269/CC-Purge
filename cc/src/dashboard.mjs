@@ -381,8 +381,10 @@ pre { background:color-mix(in srgb, var(--bg) 70%, var(--card)); border:1px soli
 footer { margin-top:18px; font-size:13px; color:var(--muted); }
 .loading { opacity:0.5; }
 [hidden] { display:none !important; }
-input[type="text"], input[type="password"], input[type="number"], textarea { width:100%; border:1px solid var(--line); border-radius:9px; padding:8px 10px; background:color-mix(in srgb, var(--card) 70%, var(--bg)); color:var(--text); font:inherit; font-size:13px; outline:none; }
-input:focus, textarea:focus { border-color:var(--accent); box-shadow:0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent); }
+input[type="text"], input[type="password"], input[type="number"], select, textarea { width:100%; border:1px solid var(--line); border-radius:9px; padding:8px 10px; background:color-mix(in srgb, var(--card) 70%, var(--bg)); color:var(--text); font:inherit; font-size:13px; outline:none; }
+input:focus, select:focus, textarea:focus { border-color:var(--accent); box-shadow:0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent); }
+input[type="checkbox"] { accent-color:var(--accent); }
+select { cursor:pointer; }
 textarea { min-height:86px; resize:vertical; font-family:ui-monospace, SFMono-Regular, Consolas, monospace; }
 .form-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(230px, 1fr)); gap:12px 16px; margin-top:10px; }
 .form-field { display:flex; flex-direction:column; gap:5px; font-size:13px; }
@@ -404,9 +406,30 @@ button.secondary:hover { border-color:var(--accent); }
 .diff-box { margin-top:12px; padding:10px 12px; border:1px dashed var(--line); border-radius:9px; background:color-mix(in srgb, var(--bg) 65%, var(--card)); color:var(--muted); font-family:ui-monospace, SFMono-Regular, Consolas, monospace; font-size:12px; white-space:pre-wrap; max-height:220px; overflow:auto; }
 .diff-box.changed { border-color:color-mix(in srgb, var(--accent) 40%, var(--line)); color:var(--text); }
 code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5px; border-radius:5px; font-size:12px; }
-.admin-lock { display:flex; flex-wrap:wrap; align-items:flex-end; gap:10px; margin-top:10px; }
-.admin-lock .form-field { flex:1 1 280px; }
-@media (max-width: 640px) { main { padding:18px 12px 36px; } header h1 { font-size:23px; } }
+#adminCard:hover { transform:none; border-color:var(--line); box-shadow:0 6px 22px rgb(0 0 0 / 5%); }
+#adminCard > h2 { display:flex; align-items:center; gap:9px; }
+#adminCard > h2::before { content:""; width:8px; height:8px; border-radius:50%; background:var(--accent); box-shadow:0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent); }
+.admin-gate { display:flex; flex-direction:column; gap:13px; padding:16px 16px 14px; border:1px solid var(--line); border-radius:12px; background:color-mix(in srgb, var(--bg) 50%, var(--card)); }
+.admin-gate-row { display:flex; flex-wrap:wrap; align-items:flex-end; gap:10px; }
+.admin-gate-row .form-field { flex:1 1 280px; }
+.admin-gate-row button { padding:10px 18px; }
+.admin-gate .notice { margin:0; }
+.admin-hint { font-size:12.5px; line-height:1.7; color:var(--muted); border:1px dashed var(--line); border-radius:9px; padding:9px 12px; background:color-mix(in srgb, var(--card) 55%, var(--bg)); }
+.admin-toolbar { display:flex; flex-wrap:wrap; align-items:center; gap:10px; padding:9px 12px; margin-bottom:6px; border:1px solid var(--line); border-radius:11px; background:color-mix(in srgb, var(--bg) 45%, var(--card)); position:sticky; top:10px; z-index:5; backdrop-filter:blur(8px); }
+.admin-toolbar .spacer { flex:1 1 auto; }
+details.admin-section { margin-top:10px; border:1px solid var(--line); border-radius:12px; background:var(--card); overflow:hidden; transition:border-color .16s ease, box-shadow .16s ease; }
+details.admin-section[open] { border-color:color-mix(in srgb, var(--accent) 32%, var(--line)); box-shadow:0 6px 18px rgb(0 0 0 / 5%); }
+details.admin-section > summary { display:flex; align-items:center; gap:9px; padding:11px 14px; font-size:14px; list-style:none; background:color-mix(in srgb, var(--bg) 32%, var(--card)); transition:background .15s ease; }
+details.admin-section > summary::-webkit-details-marker { display:none; }
+details.admin-section > summary::before { content:""; flex:0 0 auto; width:7px; height:7px; margin:0 2px 0 1px; border-right:2px solid var(--muted); border-bottom:2px solid var(--muted); transform:rotate(-45deg); transition:transform .16s ease, border-color .16s ease; }
+details.admin-section[open] > summary::before { transform:rotate(45deg); border-color:var(--accent); }
+details.admin-section > summary:hover { background:color-mix(in srgb, var(--accent) 8%, var(--bg)); }
+details.admin-section[open] > summary { border-bottom:1px solid var(--line); }
+details.admin-section > :not(summary) { margin-left:14px; margin-right:14px; }
+details.admin-section > summary + :not(summary) { margin-top:12px; }
+details.admin-section > :not(summary):last-child { margin-bottom:14px; }
+.hint { color:var(--muted); font-size:12.5px; line-height:1.65; margin-top:9px; }
+@media (max-width: 640px) { main { padding:18px 12px 36px; } header h1 { font-size:23px; } .admin-toolbar { position:static; } details.admin-section > :not(summary) { margin-left:11px; margin-right:11px; } }
 </style>
 </head>
 <body>
@@ -440,24 +463,27 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
 <section id="adminCard" class="card">
   <h2>${t("dash.adminControls")}</h2>
   <div id="adminLocked">
-    <div class="muted">${t("dash.readOnlyViewEnterAnAdminKeyToEditPluginConfigToolRulesRelaySettingsAndBackups")}</div>
-    <div class="admin-lock">
-      <div class="form-field">
-        <label for="adminToken">${t("dash.adminKey")}</label>
-        <input id="adminToken" type="password" autocomplete="off" spellcheck="false" placeholder="${t("dash.enterKey")}">
+    <div class="admin-gate">
+      <div class="muted">${t("dash.readOnlyViewEnterAnAdminKeyToEditPluginConfigToolRulesRelaySettingsAndBackups")}</div>
+      <div class="admin-gate-row">
+        <div class="form-field">
+          <label for="adminToken">${t("dash.adminKey")}</label>
+          <input id="adminToken" type="password" autocomplete="off" spellcheck="false" placeholder="${t("dash.enterKey")}">
+        </div>
+        <button id="unlockBtn" type="button">${t("dash.unlockEditing")}</button>
       </div>
-      <button id="unlockBtn" type="button">${t("dash.unlockEditing")}</button>
+      <div class="admin-hint">${t("dash.getAKey")}<code>cc-purge relay dashboard --show-token</code>${t("dash.adminByDefaultOptionallyAdd")} <code>--role operator|viewer</code>${t("dash.neverStoredInLocalstorageOrShownInTheUrl")}</div>
+      <div id="unlockMessage" class="notice"></div>
     </div>
-    <div class="muted" style="font-size:13px">${t("dash.getAKey")}<code>cc-purge relay dashboard --show-token</code>${t("dash.adminByDefaultOptionallyAdd")} <code>--role operator|viewer</code>${t("dash.neverStoredInLocalstorageOrShownInTheUrl")}</div>
-    <div id="unlockMessage" class="notice"></div>
   </div>
   <div id="adminUnlocked" hidden>
-    <div class="bar">
+    <div class="admin-toolbar">
       <span id="adminRolePill" class="pill ok">${t("dash.adminUnlocked")}</span>
+      <span class="spacer"></span>
       <button id="lockBtn" class="secondary" type="button">${t("dash.lock")}</button>
     </div>
     <div id="adminMessage" class="notice"></div>
-    <details open>
+    <details open class="admin-section">
       <summary>${t("dash.pluginConfigEditable")}</summary>
       <div id="configForm" class="form-grid"></div>
       <div id="configDiff" class="diff-box">${t("dash.noChangesYet2")}</div>
@@ -466,28 +492,28 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
         <span class="muted" style="font-size:13px">${t("dash.aBackupIsCreatedBeforeSavingFieldsAreValidatedByTheExistingSchemaAndRejectedOnFailure")}</span>
       </div>
     </details>
-    <details>
+    <details class="admin-section">
       <summary>${t("dash.relaySettingsRoutesTimeoutListen")}</summary>
-      <div class="muted" style="font-size:13px">${t("dash.savedToRelayJsonAndHotReloadedAListenPortChangeNeedsARelayRestartUpstreamChangesAffectLaterRequestsEarlyretryMayAddUpstreamRequestsAndCost")}</div>
+      <div class="hint">${t("dash.savedToRelayJsonAndHotReloadedAListenPortChangeNeedsARelayRestartUpstreamChangesAffectLaterRequestsEarlyretryMayAddUpstreamRequestsAndCost")}</div>
       <div id="relayForm"></div>
       <div class="button-row">
         <button id="saveRelayBtn" type="button">${t("dash.applyRelaySettings")}</button>
       </div>
     </details>
-    <details>
+    <details class="admin-section">
       <summary>${t("dash.requestTransformsSystemToolsAdminJson")}</summary>
-      <div class="muted" style="font-size:13px">${t("dash.anthropicRoutesOnlyConfigureSystemPrependAppendReplacesectionsToolsRemoveDescriptionnotesAndWhenModelsPathsHotReloadedAfterSavingLeaveEmptyToDisableTransformsForThatRoute")}</div>
+      <div class="hint">${t("dash.anthropicRoutesOnlyConfigureSystemPrependAppendReplacesectionsToolsRemoveDescriptionnotesAndWhenModelsPathsHotReloadedAfterSavingLeaveEmptyToDisableTransformsForThatRoute")}</div>
       <div id="transformForm"></div>
     </details>
-    <details id="captureSection" hidden>
+    <details id="captureSection" class="admin-section" hidden>
       <summary>${t("dash.realRequestCaptureAdminOnlyOffByDefaultMemoryOnly")}</summary>
-      <div class="muted" style="font-size:13px">${t("dash.whenEnabledRealRequestsAuthLikeHeadersRedactedAndBodyPreviewsAreKeptOnlyInTheCurrentRelayMemoryDisablingExpiryOrRelayRestartClearsThemImmediatelyNothingIsWrittenToLogsOrDiskBodiesMayContainSensitiveConversationDataAndKeyPasswordLikeTextIsNotAutoRedactedKeepItOnBrieflyForDebuggingOnly")}</div>
+      <div class="hint">${t("dash.whenEnabledRealRequestsAuthLikeHeadersRedactedAndBodyPreviewsAreKeptOnlyInTheCurrentRelayMemoryDisablingExpiryOrRelayRestartClearsThemImmediatelyNothingIsWrittenToLogsOrDiskBodiesMayContainSensitiveConversationDataAndKeyPasswordLikeTextIsNotAutoRedactedKeepItOnBrieflyForDebuggingOnly")}</div>
       <div class="form-grid" style="margin-top:10px">
         <div class="form-field"><label for="captureTtl">${t("dash.ttlSeconds603600")}</label><input id="captureTtl" type="number" min="60" max="3600" step="60" value="600"></div>
         <div class="form-field"><label for="captureMaxEntries">${t("dash.maxEntries150")}</label><input id="captureMaxEntries" type="number" min="1" max="50" step="1" value="20"></div>
         <div class="form-field"><label for="captureMaxBodyBytes">${t("dash.maxBodySizePerEntryBytes40961048576")}</label><input id="captureMaxBodyBytes" type="number" min="4096" max="1048576" step="1024" value="524288"></div>
       </div>
-      <div class="muted" style="font-size:12px;margin-top:6px">${t("dash.memoryBudgetIs64MbAnOversizedEntriesXBodySizeCombinationIsRejectedBodiesAboveThePerEntryLimitAreTruncatedAndMarked")}</div>
+      <div class="hint" style="font-size:12px">${t("dash.memoryBudgetIs64MbAnOversizedEntriesXBodySizeCombinationIsRejectedBodiesAboveThePerEntryLimitAreTruncatedAndMarked")}</div>
       <div class="button-row">
         <button id="enableCaptureBtn" type="button">${t("dash.enableCapture")}</button>
         <button id="disableCaptureBtn" type="button" class="secondary">${t("dash.disableAndClear")}</button>
@@ -505,7 +531,7 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
         <div id="captureBody"></div>
       </div>
     </details>
-    <details>
+    <details class="admin-section">
       <summary>${t("dash.backupsAndRestore")}</summary>
       <div id="backupList"></div>
       <div class="button-row" style="align-items:flex-end">
@@ -522,13 +548,13 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
         <span class="muted" style="font-size:13px">${t("dash.aSafetyBackupIsCreatedAutomaticallyBeforeRestoring2")}</span>
       </div>
     </details>
-    <details>
+    <details class="admin-section">
       <summary>${t("dash.adminActionAudit")}</summary>
       <div class="bar"><input id="auditFilter" type="text" placeholder="${t("dash.filterByActionRoleFieldBackupId")}" style="max-width:380px"></div>
       <div id="auditList"></div>
       <div class="muted" style="font-size:13px;margin-top:8px">${t("dash.recordsOnlyTimeActionFieldNamesAndResultNeverConfigValuesKeysOrRequestContent")}</div>
     </details>
-    <details>
+    <details class="admin-section">
       <summary>${t("dash.relayMaintenance")}</summary>
       <div class="button-row">
         <button id="runDoctorBtn" type="button" class="secondary">${t("dash.runRelayDoctor")}</button>
@@ -536,9 +562,9 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
       </div>
       <div id="doctorResult" class="backup-list"></div>
     </details>
-    <details>
+    <details class="admin-section">
       <summary>${t("dash.userSkillManagement")}<span id="userSkillCount">0</span>${t("dash.closingParen")}</summary>
-      <div class="muted" style="font-size:13px">${t("dash.manage")} <code>CLAUDE_CONFIG_DIR/skills</code> ${t("dash.topLevelSkillsSymlinkedSkillsAreReadOnlyEditsDeletesAreBackedUpToTheCcPurgeStateDirectoryFirst")}</div>
+      <div class="hint">${t("dash.manage")} <code>CLAUDE_CONFIG_DIR/skills</code> ${t("dash.topLevelSkillsSymlinkedSkillsAreReadOnlyEditsDeletesAreBackedUpToTheCcPurgeStateDirectoryFirst")}</div>
       <div id="userSkillList"></div>
       <div class="button-row">
         <button id="newSkillBtn" type="button">${t("dash.newSkill")}</button>
@@ -565,7 +591,7 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
 </section>
 <section class="card">
   <h2>${t("dash.readOnlyConfigPreviewRedacted")}</h2>
-  <div class="muted" style="font-size:13px">${t("dash.showsOnlyStructureSwitchesRuleNamesAndLengthsNeverSystemAppendTextToolnotesTextTokensOrSessionIds")}</div>
+  <div class="hint">${t("dash.showsOnlyStructureSwitchesRuleNamesAndLengthsNeverSystemAppendTextToolnotesTextTokensOrSessionIds")}</div>
   <details open><summary>${t("dash.pluginConfigRedacted")}</summary><pre id="pluginConfig"></pre></details>
   <details open><summary>${t("dash.relayRouteConfigRedacted")}</summary><pre id="relayConfig"></pre></details>
 </section>

@@ -1,10 +1,10 @@
 # CC-Purge 验证记录
 
-日期：初始验证 2026-12-26；最近复验 2027-01-02（0.33.1，Asia/Shanghai）
+日期：初始验证 2026-12-26；最近复验 2027-01-02（0.33.2，Asia/Shanghai）
 
 源码目录：CC-Purge 仓库工作副本（下文命令均从仓库根目录执行）
 
-插件版本：`cc-purge@0.33.1`
+插件版本：`cc-purge@0.33.2`
 
 运行时：Node `24.22.1`，Claude Code `2.1.358`（Windows）
 
@@ -186,3 +186,4 @@ node cc\scripts\upstream-sync.mjs --fetch --json
 - 0.32.8 Dashboard 可编辑 Relay 全部配置字段：`POST /__cc_purge/api/relay` 新增接受 `timeoutMs`、`listen.port`（host 只能 127.0.0.1）、route 的 `upstream`、`format`、`rewrite`（`{appendSystemText}` 或 `null` 删除）以及结构化 `shadow`/`earlyRetry`（布尔与 `null` 旧语义保留）；校验仍走 `saveRelayConfig`→`normalizeRelayConfig`。监听端口变更时只写盘不热重载，响应 `{ hotReload:false, restartRequired:true }`，其余 `relayUpdateConfig` 热重载。审计 `relay.update` 增加 `fields`。认证管理员快照新增 `admin.routeRewrites`（rewrite 原文，用于回填表单）；未认证只读快照仍只显示启用与字符数（原「管理员快照不含 appendSystemText」断言相应改为「admin 可见、匿名不可见」）。`renderRelayForm`/`collectRelayForm` 重写为全字段表单。测试覆盖全量保存与端口 `restartRequired`、恢复热重载、`routeRewrites` 可见性与匿名不含原文、`format` 切换与 shadow 冲突 400、host 非 loopback 400、未知字段 400、`reasoningPrefixChars` 越界 400、空 `rewrite` 400。全量 **63/63**、Relay **22/22**（smoke/Pane 未重跑）。
 - 0.33.0 i18n 本地化（CLI）：新增 `cc/src/i18n.mjs`（`listLocales` / `matchLocale` / `resolveLocale` / `dictionary` / `translator` / `setLocale` / `t`；`LOCALES_DIR = cc/locales`）与 `cc/locales/zh-CN.json`、`cc/locales/en.json`（`_meta.name` / `source` / `fallback` + `键 → 译文`；语言包按目录动态发现，不写死语言数量；缺失键回退兜底语言包再回退键名）。`bin/cc-purge.mjs`、`relay-cli.mjs`、`importer.mjs` 共 190 处 `t()` 调用改用语义翻译键（`help.*` / `status.*` / `relay.*` / `import.*` 等）；新增全局 `--lang <code>`（任意位置，亦支持 `--lang=code`，未知语言报错并列出可用语言）。`config.mjs` 新增 `locale: "auto"` 字段（经 `matchLocale` 校验并归一化为规范代码）。`tune set` 合并 `applyConfigUpdate` 与 `saveConfig` 的 issues，非法值会输出提醒。测试 helper 固定 `CC_PURGE_LANG=zh-CN` 以保持既有中文断言；新增 i18n 内核单测（目录发现、标签匹配、优先级、兜底、参数替换）、键完整性测试（所有 `t()`/`T()` 语义键在每种语言包中都有译文）与 CLI 语言切换测试（`--lang` / `CC_PURGE_LANG` / 配置 `locale` / 非法语言 / `tune set locale`）。全量 **66/66**、Relay **22/22**（smoke/Pane 未重跑）。
 - 0.33.1 i18n 本地化（Dashboard）：`dashboard.mjs` 的 `DASHBOARD_HTML` 常量改为 `dashboardHtml({ t, client, locale })` 函数——静态 HTML 文本/属性走服务端 `${t("dash.…")}`，内嵌脚本注入当前语言 `I18N`（`{locale, source, pack, fallback}`，`<` 转义为 `\u003c`）与客户端 `T(key, params)`；205 条 JS 字面量与 71 条 HTML 文本改为语义键（`dash.*`，共 276 个键 + 手补 9 个标点/范围/语言键；`zh-CN.json` 与 `en.json` 各 467 条）。新增 `dashboardLocale({ url, headers, config, env })`：`?lang=` > 配置 `locale` > `Accept-Language` 首项 > `resolveLocale({ env })`；`sendDashboardHtml(res, { locale, dir } = {})` 按语言渲染；`relay.mjs` 在 `DASHBOARD_PATH` 读取插件配置 `locale` 传入。配置表单新增 `["locale", T("dash.interfaceLanguage"), "locale"]` 下拉（选项来自快照 `plugin.locales`，由 `listLocales()` 动态生成），`collectConfigForm` 处理 `locale` 类型，`locale` 加入 `EDITABLE_CONFIG_KEYS` 与 `editableView`。快照 `plugin.config.locale` 与 `plugin.locales` 暴露。测试：Dashboard 快照/管理员保存断言新增 `locale`、`plugin.locales === [en, zh-CN]`；`?lang=en`/`?lang=zh-CN`/`Accept-Language` 渲染断言，英文页面断言不含任何 CJK 字符；配置 `locale` 归一化单测。全量 **67/67**、Relay **22/22**（smoke/Pane 未重跑）。
+- 0.33.2 Dashboard「管理员控制」面板样式重做（仅 CSS/HTML，不改 ID 与 JS）：`#adminCard:hover` 取消整卡上浮；新增 `#adminCard > h2::before` 标记点；锁定态 `#adminLocked` 改为 `.admin-gate` 解锁面板（`.admin-gate-row` 输入框与 `#unlockBtn` 同行、`.admin-hint` 虚线密钥提示框）；解锁态新增 `.admin-toolbar` 粘性工具栏（`#adminRolePill` + 占位 + `#lockBtn`）；8 个 `<details>` 加 `class="admin-section"`，统一样式（隐藏原生 marker、自定义 `::before` 旋转箭头、展开时强调色边框/阴影/分隔线、`> :not(summary)` 统一左右与底部留白）；内联 `style="font-size:13px"` 的 muted 提示改为 `.hint`；输入样式选择器补 `select` 与 `:focus`，新增复选框 `accent-color`。无头 Edge 截图核对锁定/解锁两态。全量 **67/67**、Relay **22/22**（smoke/Pane 未重跑）。
