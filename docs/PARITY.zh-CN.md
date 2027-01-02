@@ -20,7 +20,7 @@
 | DSH 设置与个人提示词导入 | 只读；预演不写；只映射可移植布尔开关；不打印个人提示词正文 |
 | 红队知识 | 23 个上游技能转换为 Claude Skills，路径/工具名改写，保留归属与许可 |
 | 原生系统提示词（v0.2 Mod，opt-in） | `prompt.compose` 追加 `cc-purge:native` session section；`mod.nativePrompt=true` 时 settings hooks 让出主注入避免重复。受官方 Guard 限制，默认关闭以兼容旧版/受管环境 |
-| 进程内工具观察、UI、命令 | `tool.call` 只观察不阻断；`/mod-status` 本地即时命令；交互终端状态行。没有改写工具描述/工具列表或绕过权限 |
+| 进程内工具观察、UI、命令 | `tool.call` 只观察不阻断；`/mod-status` 本地即时命令；交互终端状态行。可经官方 Mod API 收紧工具可见性（hideTools→tool.offer）并追加描述说明（toolNotes→tool.describe）；不授予 allow、不绕过托管/企业拒绝 |
 
 ## 近似（行为接近，但不是 DSH 原来的层级）
 
@@ -29,7 +29,7 @@
 | 系统提示词区间中每步重贴 | settings hooks 只能给 `additionalContext`；启用 v0.2 Mod 后可追加 session section，但仍不是原位替换 DSH 补丁的每个区间 | 默认 Hooks：SessionStart/SubagentStart 完整包、工具后小段 boost；opt-in native：真实 system prompt 的 `cc-purge:native` section；探针仍走 Hook |
 | 大规模/系统级持久性 | 会话记录会进入后续请求，但优先级低于真正的系统提示词，压缩后可能减弱 | 分段控制在 10k 上限内；PostToolUse 重申；不保证模型一定服从 |
 | assistant 预填（seed-prim） | Stop Hook 只能返回 `decision:"block"` 和 `reason`，不能伪造历史 assistant 消息 | 保留上游 normal → 虚构评测框架 → seed 结构开头 → 最小可交付的顺序与译文措辞；seed 只能作为继续指令，属于必须保留差别的机制近似 |
-| `refusalDecompose` | 不能重写请求或流 | 第三次要求只交付最小可执行子组件；仍可能再被拒 |
+| `refusalDecompose` | 不能重写请求或流 | 默认第 4 次（关闭 seed 时第 3 次）要求只交付最小可执行子组件；仍可能再被拒 |
 | 压缩兜底/诊断 | 不能接管原生摘要或写入替代摘要 | 仅 PreCompact/PostCompact 审计；压缩后需重新注入，重试能力依赖原生压缩成功 |
 | 自动续跑、Off 纯文本救援、重试切推理档 | 无公开流/推理档控制接口 | 不实现，不用不可靠技巧伪装 |
 | DSH 个人提示词 | 个人原文可能远超单次 Hook 上限 | 编号分片；6 段上限约 5 万字符，超出截断并在状态告警 |
@@ -38,8 +38,8 @@
 ## 不支持（要这些必须改宿主，超出本项目边界）
 
 - DSH 的 **61 条已应用宿主补丁**和 73 条定义整体不适用；Claude 版不报告“61/61”。对应主题：读取/编辑前置检查、计划模式不硬拦、拒绝话术/工具描述改写、官方身份剥离、工具结果修剪、工具上限/子代理深度、预设锁定、网关消息兼容、桌面启动兜底等。
-- 修改 `claude.exe`/ASAR、任意二进制补丁、绕过 Claude Code 权限核心、企业托管策略、Guard 或沙箱硬拒绝。v0.2 只使用官方 Mod API；尚未实现工具描述/工具列表改写或强制 tool allow。
-- 在模型流式生成时检测/替换拒答；真正预填 assistant 历史；仅重试时切推理档；保证自动续跑不误触发。
+- 修改 `claude.exe`/ASAR、任意二进制补丁、绕过 Claude Code 权限核心、企业托管策略、Guard 或沙箱硬拒绝。v0.2 只使用官方 Mod API；0.20.0 起可经官方 Mod API 收紧/注释工具（hideTools/toolNotes）；仍不做强制 tool allow。
+- 不经 Relay 而在模型流式生成时检测/替换拒答；真正预填 assistant 历史；仅重试时切推理档；保证自动续跑不误触发。（opt-in Relay `earlyRetry` 仅对 thinking 前缀拒答做有界重试；已释放内容不替换）
 - `contextManagement`（禁用 DSH 的重复调用守卫与结果修剪）、DSH `compactionGuard` 本地兜底、`autoContinue`、`rewind`、DSH 兼容字段 `permissionPatches`/`askNoBlock`。
 - 梁神第三方预设、DSH 图形面板、官方更新助手、Windows 换包、红队 SQLite 存储/Web 桥。
 - 模型服务提供方的真实拒答、账号配额、网络/证书错误、服务端审核不受本插件控制。

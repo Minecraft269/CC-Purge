@@ -14,7 +14,7 @@ C:\Users\<you>\.claude\plugins\cache\cc-purge\cc-purge\0.24.0\cc\bin\cc-purge.mj
 
 ```powershell
 node "<当前插件目录>\cc\bin\cc-purge.mjs" launcher install `
-  --bin-dir "D:\AGENTS\Claude Code\claude-code-config\cc-purge\bin" `
+  --bin-dir "<稳定 bin 目录>" `
   --add-to-path
 ```
 
@@ -22,7 +22,7 @@ node "<当前插件目录>\cc\bin\cc-purge.mjs" launcher install `
 
 ```powershell
 node "C:\Users\<you>\.claude\plugins\cache\cc-purge\cc-purge\0.24.0\cc\bin\cc-purge.mjs" launcher install `
-  --bin-dir "D:\AGENTS\Claude Code\claude-code-config\cc-purge\bin" `
+  --bin-dir "<稳定 bin 目录>" `
   --add-to-path
 ```
 
@@ -82,7 +82,7 @@ cc-purge relay dashboard --show-token
 在 PATH 生效前，也可以直接使用稳定路径：
 
 ```powershell
-"D:\AGENTS\Claude Code\claude-code-config\cc-purge\bin\cc-purge.cmd" version
+"<稳定 bin 目录>\cc-purge.cmd" version
 ```
 
 ## 旧 WindowsApps shim
@@ -99,8 +99,8 @@ cc-purge relay dashboard --show-token
 
 ```powershell
 cc-purge launcher status
-cc-purge launcher status --bin-dir "D:\AGENTS\Claude Code\claude-code-config\cc-purge\bin"
-cc-purge launcher remove --bin-dir "D:\AGENTS\Claude Code\claude-code-config\cc-purge\bin"
+cc-purge launcher status --bin-dir "<稳定 bin 目录>"
+cc-purge launcher remove --bin-dir "<稳定 bin 目录>"
 ```
 
 - `status` 显示：稳定启动器是否存在、当前进程 PATH 是否包含、Windows 用户 PATH 是否包含、解析到的插件版本/安装路径。

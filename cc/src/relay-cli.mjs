@@ -39,7 +39,7 @@ const HELP = `cc-purge relay ${VERSION} — opt-in local loopback relay for prov
 
 URL 拓扑：Claude -> CCSwitch -> 本 relay -> 真实 provider。
 在 CCSwitch UI 将该 provider 的 Base URL 指向 init 输出的 /r/<route> URL。
-请求改写仅支持 Anthropic 格式的可选 system 末尾追加；第一版不改写流式响应、不内置早停重试。`;
+请求改写：Anthropic 的 system 追加（--append-system-file）与 opt-in transforms（--transforms-file）；--early-retry 对 SSE 做有界早停重试（只看 thinking 前缀）；不改写 messages/认证头，不做多 vendor 格式转换。`;
 
 function take(args, name) {
   const i = args.indexOf(name);
@@ -172,9 +172,10 @@ function startupAction(configPath, env) {
   // Keep wrapper and generated startup script beside the user's CC-Purge state.
   const wrapper = path.join(dir, "relay-service.cmd");
   fs.mkdirSync(path.dirname(startup), { recursive: true });
-  fs.writeFileSync(wrapper, `@echo off\r\nset CC_PURGE_RELAY_LOG=1\r\ncd /d "${dir}"\r\n"${process.execPath}" "${BIN}" relay serve --config "${configPath}"\r\n`, "utf8");
+  const esc = (value) => String(value).replace(/%/g, "%%");
+  fs.writeFileSync(wrapper, `@echo off\r\nchcp 65001 >nul\r\nset CC_PURGE_RELAY_LOG=1\r\ncd /d "${esc(dir)}"\r\n"${esc(process.execPath)}" "${esc(BIN)}" relay serve --config "${esc(configPath)}"\r\n`, "utf8");
   const runLine = `"${wrapper}"`.replaceAll('"', '""');
-  fs.writeFileSync(startup, `Set sh = CreateObject("WScript.Shell")\r\nsh.Run "${runLine}", 0, False\r\n`, "utf8");
+  fs.writeFileSync(startup, "\uFEFF" + `Set sh = CreateObject("WScript.Shell")\r\nsh.Run "${runLine}", 0, False\r\n`, "utf16le");
   return { wrapper, startup, startupDir: path.dirname(startup) };
 }
 

@@ -79,6 +79,14 @@ test("config root resolves explicit env, project override, then user-level fallb
   assert.equal(resolveStateRoot({ env: { ...env, CC_PURGE_HOME: explicit }, cwd: project, homeDir: fakeHome }), explicit);
 }));
 
+test("an unreadable config fails closed instead of silently using defaults", withRoot((root) => {
+  fs.mkdirSync(statePaths(root).config, { recursive: true });
+  const loaded = loadConfig(root);
+  assert.equal(loaded.ok, false);
+  assert.equal(loaded.config.enabled, false);
+  assert.ok(loaded.issues.length > 0);
+}));
+
 test("malformed config fails closed without being overwritten", withRoot((root) => {
   fs.mkdirSync(root, { recursive: true });
   fs.writeFileSync(statePaths(root).config, "{broken", "utf8");

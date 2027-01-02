@@ -33,8 +33,9 @@ export function importFromDsh(root, { dshHome = defaultDshHome(), dryRun = false
 
   const tuningFile = path.join(dshHome, "dsh-purge", "tuning.json");
   const tuningRead = readJson(tuningFile);
-  if (!tuningRead.exists) report.notices.push(`未找到 DSH 调优文件：${tuningFile}；保留当前开关`);
-  else if (!tuningRead.ok || !tuningRead.value || typeof tuningRead.value !== "object") report.warnings.push(`DSH tuning.json 无法解析，已跳过：${tuningRead.error || "not an object"}`);
+  if (!tuningRead.ok) report.warnings.push(`DSH tuning.json 无法解析，已跳过：${tuningRead.error || "not an object"}`);
+  else if (!tuningRead.exists) report.notices.push(`未找到 DSH 调优文件：${tuningFile}；保留当前开关`);
+  else if (!tuningRead.value || typeof tuningRead.value !== "object") report.warnings.push(`DSH tuning.json 无法解析，已跳过：not an object`);
   else {
     const tuning = tuningRead.value;
     const copyBool = (key, apply, label = key) => {

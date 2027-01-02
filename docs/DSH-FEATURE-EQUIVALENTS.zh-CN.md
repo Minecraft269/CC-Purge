@@ -1,4 +1,4 @@
-# DSH 专属功能与 CC-Purge 等价能力评估（0.29.0）
+# DSH 专属功能与 CC-Purge 等价能力评估（截至 0.32.3）
 
 上游 `dsh-purge` 的部分功能依赖 DSH 的宿主源码、桌面插件槽位、Web 服务或本地 SQLite。CC-Purge 运行在 Claude Code 的官方插件/Mod/Relay 边界内，不能也不会通过修改 Claude Code 安装目录或宿主源码来复刻这些能力。本文件逐项说明哪些已有等价、哪些只能部分等价、哪些暂不实现。
 
@@ -7,7 +7,7 @@
 | DSH 能力 | CC-Purge 现状 | 决策 |
 |---|---|---|
 | `main/boost/protocol` 提示词层注入 | 已等价：settings hooks 分片注入 + 可选 Mod `prompt.compose` native system prompt | 已实现 |
-| 拒答重试/推理拒答规则 | 已等价：Stop hook 有界重试、reasoning 规则、交付薄判断 | 已实现 |
+| 拒答重试/推理拒答规则 | Stop hook：有界重试 + 交付薄判断（delivered-copy 误判防护），不接触 reasoning；reasoning 拒答规则属 Relay `earlyRetry` 与 Mod `turn.step` 计数 | 已实现（归属拆分） |
 | Compaction guard | 部分等价：`PreCompact`/`PostCompact` 审计，PostCompact 清空注入哈希；hooks 模式下次提示重载，单片提示词可直接重注，多片提示词仅提示用户 `/clear` 或新会话；native 模式每次请求重建 system prompt | 已实现为安全提示，不伪造中途完整替换 |
 | 技能页面 | 插件自带技能只读展示；用户技能支持查看/新建/编辑/删除（`CLAUDE_CONFIG_DIR/skills`），编辑/删除前备份，符号链接只读；23 个 red-team 技能已迁移 | 0.30.0 完成用户技能管理；插件自带技能不改写，不实现在线安装第三方技能包 |
 | Presets / 模型预设包含排除 | DSH 宿主模型与 preset 菜单机制，Claude Code 没有等价宿主 API；CC-Purge 仅提供配置与备份/恢复 | 不移植宿主 presets，使用配置备份/恢复 |

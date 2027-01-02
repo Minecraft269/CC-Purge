@@ -9,8 +9,8 @@
     {
       "name": "cc-purge",
       "source": "./",
-      "version": "0.32.2",
-      "description": "CC-Purge 0.6.0: Purge for Claude Code — tracked-source full prompt, native Mod, updated refusal recovery, opt-in loopback relay with background daemon and logon autostart CLI, portable red-team skills.",
+      "version": "0.32.3",
+      "description": "Purge for Claude Code — layered prompt injection, bounded refusal recovery, in-process Mod, opt-in loopback relay with dashboard, request capture/transforms, and portable red-team skills.",
       "category": "productivity",
       "keywords": [
         "claude-code",

@@ -19,7 +19,7 @@ export const CAPTURE_LIMITS = Object.freeze({
 });
 
 const SENSITIVE_HEADER = /(authorization|proxy-authorization|api[-_]?key|token|cookie|secret|password|credential)/i;
-const SENSITIVE_QUERY = /(token|key|secret|auth|signature|sig|password|credential)/i;
+const SENSITIVE_QUERY = /(token|key|secret|auth|signature|sig|password|passwd|cookie|session|jwt|credential)/i;
 const REDACTED = "[REDACTED]";
 
 function integerInRange(value, fallback, limits, label) {

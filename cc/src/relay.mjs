@@ -275,10 +275,12 @@ async function serveEarlyRetry({ res, target, transport, method, headers, baseBo
           };
           response.on("data", (chunk) => {
             if (settled) return;
+            // Observe every chunk, including after release, so shadow statistics
+            // cover the whole stream once earlyRetry releases during thinking.
+            try { observer.push(chunk); } catch { /* observation never changes decisions beyond safety fallback */ }
             if (released) { writeToClient(chunk); return; }
             buffered.push(chunk);
             bytes += chunk.length;
-            try { observer.push(chunk); } catch { /* observation never changes decisions beyond safety fallback */ }
             const snapshot = observer.snapshot();
             if (snapshot.reasoningMatchedBeforeVisible) {
               if (canRetry) {
@@ -375,6 +377,11 @@ export function createRelayServer(rawConfig, { logger = () => {}, stateRoot = nu
     try {
       const incoming = new URL(req.url || "/", "http://127.0.0.1");
       if (req.method === "GET" && incoming.pathname === "/__cc_purge/health") {
+        if (!isLoopbackDashboardHost(req.headers.host)) {
+          res.writeHead(403, { "content-type": "text/plain; charset=utf-8" });
+          res.end("cc-purge relay: loopback Host required");
+          return;
+        }
         const body = JSON.stringify({ ok: true, service: "cc-purge-relay", version: 1, relayVersion: VERSION, pid: process.pid, routes: Object.keys(config.routes), stats });
         res.writeHead(200, { "content-type": "application/json; charset=utf-8", "content-length": Buffer.byteLength(body) });
         res.end(body);
@@ -740,6 +747,10 @@ export function createRelayServer(rawConfig, { logger = () => {}, stateRoot = nu
         }
         jsonError(res, 404, "not_found_error", "unknown dashboard administration endpoint");
         return;
+      }
+      if (incoming.pathname.startsWith("/r/")) {
+        if (!isLoopbackDashboardHost(req.headers.host)) { jsonError(res, 403, "forbidden", "cc-purge relay: loopback Host required"); return; }
+        if (!dashboardOriginAllowed(req)) { jsonError(res, 403, "forbidden", "cc-purge relay: same-origin Origin required"); return; }
       }
       const match = /^\/r\/([^/]+)(\/.*)?$/.exec(incoming.pathname);
       if (!match || !Object.prototype.hasOwnProperty.call(config.routes, match[1])) {

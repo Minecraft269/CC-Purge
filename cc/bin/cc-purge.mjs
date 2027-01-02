@@ -44,7 +44,8 @@ function takeOption(args, name) {
   const index = args.indexOf(name);
   if (index < 0) return undefined;
   const value = args[index + 1];
-  args.splice(index, Math.min(2, args.length - index));
+  if (value === undefined || value.startsWith("--")) throw new ConfigError(`${name} requires a value`);
+  args.splice(index, 2);
   return value;
 }
 
@@ -289,7 +290,9 @@ async function main() {
   }
   if (command === "import-dsh") {
     const dryRun = filtered.includes("--dry-run");
+    if (dryRun) filtered.splice(filtered.indexOf("--dry-run"), 1);
     const dshHome = takeOption(filtered, "--dsh-home") || defaultDshHome();
+    if (filtered.length) throw new ConfigError(`未知 import-dsh 选项：${filtered.join(" ")}`);
     const report = importFromDsh(root, { dshHome, dryRun });
     if (json) printJson({ ok: true, ...report });
     else {

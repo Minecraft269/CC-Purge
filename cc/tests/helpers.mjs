@@ -33,6 +33,7 @@ export function runHook(event, input, { home, segment } = {}) {
   if (segment !== undefined) args.push(String(segment));
   const env = { ...process.env, CC_PURGE_HOME: home, CC_PURGE_DEBUG: "1" };
   const result = spawnSync(process.execPath, args, { input: typeof input === "string" ? input : JSON.stringify(input), encoding: "utf8", env });
+  if (result.stderr && result.stderr.trim()) throw new Error(`hook ${event} wrote to stderr: ${result.stderr.slice(0, 2000)}`);
   let json = null;
   if (result.stdout.trim()) json = JSON.parse(result.stdout);
   return { status: result.status, stdout: result.stdout, stderr: result.stderr, json };

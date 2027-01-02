@@ -1,10 +1,10 @@
 # CC-Purge 验证记录
 
-日期：初始验证 2026-12-26；上游同步至 `v1.9.2` 后复验 2026-12-27（Asia/Shanghai）
+日期：初始验证 2026-12-26；最近复验 2027-01-02（0.32.3，Asia/Shanghai）
 
 源码目录：CC-Purge 仓库工作副本（下文命令均从仓库根目录执行）
 
-插件版本：`cc-purge@0.32.1`
+插件版本：`cc-purge@0.32.3`
 
 运行时：Node `24.22.1`，Claude Code `2.1.358`（Windows）
 
@@ -16,11 +16,12 @@
 npm --prefix cc test
 ```
 
-结果：**退出码 0，28 项全部通过，0 失败**。
+结果：**退出码 0，59 项全部通过，0 失败**（当前基线：unit 17 / hooks 14 / cli 8 / relay 20；各版本累计数字见文末条目）。
 
-- `cc/tests/unit.test.mjs` 9 项：配置默认值与边界、损坏配置失败关闭且不覆盖、schema 限定调优、提示词拼装/分片/截断、模型/代理过滤、拒答识别和策略、探针生命周期、备份校验与恢复前快照、DSH 导入只读与字段映射。
-- `cc/tests/hooks.test.mjs` 13 项：原有 settings-hook 合约，以及 `mod.nativePrompt=true` 时 SessionStart 六段静默交给进程内 compose、保留身份与探针、不重复注入的回归测试。
-- `cc/tests/cli.test.mjs` 6 项：version/status/doctor、tune/on/off、损坏配置、probe、backup/restore、DSH import 预演/实际导入/二次导入自动备份。
+- `cc/tests/unit.test.mjs`：配置默认值与边界、不可读/损坏配置失败关闭且不覆盖、schema 限定调优、提示词拼装/分片/截断、过滤、拒答识别、探针、备份、DSH 导入、request transforms/capture、Mod 临时文件清扫。
+- `cc/tests/hooks.test.mjs`：settings-hook 合约（SessionStart/UserPromptSubmit/PostToolUse/Stop/PreCompact/PostCompact/SessionEnd/SubagentStart）与 native compose 回归；`runHook` 在 stderr 非空时直接失败。
+- `cc/tests/cli.test.mjs`：version/status/doctor、tune/on/off、probe、backup/restore、DSH import、launcher。
+- `cc/tests/relay.test.mjs`：relay 配置校验、转发、shadow/earlyRetry（含提前放行与窗口边界）、Dashboard 管理员 API、请求捕获、request transforms、用户技能。
 
 所有测试状态目录均由 `makeTempRoot()` 在 `cc/.tmp/cc-purge-test-*` 下创建；清理函数验证真实路径、直接父目录与目录前缀，只调用 Node `fs.rmSync`，不使用 shell 递归删除。
 
@@ -176,3 +177,4 @@ node cc\scripts\upstream-sync.mjs --fetch --json
 - 2027-01-02 自动同步规则调整（CI-only，插件仍 0.32.1）：`upstream-sync.yml` 由“每 6 小时必同步”改为“`schedule` 仅在落后上游 ≥10 个提交时同步（`MIN_BEHIND`），`workflow_dispatch` 无视阈值”；已有打开的非冲突 `automation/upstream-sync` PR 时，后续同步并入同一分支/PR，否则才新开。合并门槛改为同步 workflow 内的 `npm --prefix cc test`（不再等待 `pull_request` 触发的 `CC-Purge checks`——`schedule` 以 `github-actions[bot]` 创建 PR 时该 run 被 GitHub 挂起为 `action_required` 等人工 Approve，2027-01-02 的 PR #52 因此卡死）；workflow 新增 `actions: write` 并在推送后尽力 `approve` 该 head 的挂起 run。
 - 2027-01-02 Windows CI runner：`CC-Purge checks` 新增 `plugin-tests-windows`（windows-latest）job，与 ubuntu `plugin-tests` 并行；首次运行失败于 `default and custom prompt layers…` 的 `main.md` SHA 断言（Windows runner 默认 `core.autocrlf=true` → CRLF，哈希 `906b5a49…` 而非 `3d0fd89d…`），加根 `.gitattributes`（`* text=auto eol=lf`）后 **55/55**（skipped 0，含 `relay autostart uses current-user Startup folder`）；ubuntu `plugin-tests` 仍 pass（54 pass + 1 skipped）。
 - 0.32.2 earlyRetry 流式提前放行：`cc/src/relay.mjs` 的 `serveEarlyRetry` 在 `snapshot.thinkingChars > reasoningPrefixChars + 64` 且未命中推理拒答规则时立即 `release()`（规则只看前缀 `limit+64`，判定已终结），不再等第一段可见 text/tool——长 thinking 期间客户端可持续收到已缓冲的 thinking；新增 `relay.test.mjs` 用例（upstream 在 thinking 后挂起，断言客户端在上游结束前就收到数据；无修复时失败为 buffered）。全量 **56/56**、Relay **18/18**（smoke/Pane 本次未重跑）。
+- 0.32.3 审查修正（全量 59/59、Relay 20/20；smoke/Pane 未重跑）：`/__cc_purge/health` 与 `/r/*` 加 loopback Host 校验（`/r/*` 另加 Origin 同源校验，无 Origin 的 CLI/CCSwitch 调用放行）；earlyRetry 释放后 `observer.push` 继续（shadow 统计覆盖整条流）；`loadConfig` 先判 `!ok`（不可读配置 fail-closed）、DSH 导入读错误记为 warning、Mod `loadState` 区分缺失与读失败；`prompt.compose` 遵守 `filters.excludeSessions/agents`；`import-dsh` 拒绝未知选项且 `takeOption` 缺值报错；Windows 自启 `.vbs` 写 UTF-16LE+BOM、`.cmd` 加 `chcp 65001` 并转义 `%`；`resolveClaudeConfigDir` 不再由 state root 反推；捕获查询参数脱敏扩充 `passwd/cookie/session/jwt`；Mod 临时文件清扫改为每次 `session.start`；`relay help` 文案更新。新增测试：earlyRetry 窗口内命中优先重试、恰好窗口不提前放行、不可读配置 fail-closed、Host/Origin 403 断言；hooks `runHook` 现在 stderr 非空即失败。
