@@ -31,7 +31,7 @@ export function cleanupTempRoot(dir) {
 export function runHook(event, input, { home, segment } = {}) {
   const args = [path.join(PACKAGE_ROOT, "hooks", "dispatch.mjs"), event];
   if (segment !== undefined) args.push(String(segment));
-  const env = { ...process.env, CC_PURGE_HOME: home, CC_PURGE_DEBUG: "1" };
+  const env = { ...process.env, CC_PURGE_HOME: home, CC_PURGE_DEBUG: "1", CC_PURGE_LANG: "zh-CN" };
   const result = spawnSync(process.execPath, args, { input: typeof input === "string" ? input : JSON.stringify(input), encoding: "utf8", env });
   if (result.stderr && result.stderr.trim()) throw new Error(`hook ${event} wrote to stderr: ${result.stderr.slice(0, 2000)}`);
   let json = null;
@@ -40,7 +40,7 @@ export function runHook(event, input, { home, segment } = {}) {
 }
 
 export function runCli(args, { home, env: extraEnv = {} } = {}) {
-  const env = { ...process.env, CC_PURGE_HOME: home, ...extraEnv };
+  const env = { ...process.env, CC_PURGE_HOME: home, CC_PURGE_LANG: "zh-CN", ...extraEnv };
   return spawnSync(process.execPath, [path.join(PACKAGE_ROOT, "bin", "cc-purge.mjs"), ...args], { encoding: "utf8", env });
 }
 

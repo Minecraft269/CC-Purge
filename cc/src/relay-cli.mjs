@@ -10,36 +10,39 @@ import { appendDashboardAudit } from "./dashboard-admin.mjs";
 import { relayDoctor as runRelayDoctor } from "./relay-doctor.mjs";
 import { normalizeRequestTransforms } from "./request-transforms.mjs";
 import { resolveStateRoot } from "./paths.mjs";
+import { t } from "./i18n.mjs";
 
-const HELP = `cc-purge relay ${VERSION} — opt-in local loopback relay for provider switchers
+function helpText() {
+  return `cc-purge relay ${VERSION} — opt-in local loopback relay for provider switchers
 
   cc-purge relay init --upstream <URL> [--route <name>] [--port 15731]
                       [--append-system-file <file>] [--shadow [--reasoning-prefix-chars N]]
                       [--transforms-file <file>] [--early-retry]
                       [--config <file>] [--force]
-      生成 relay 配置，并输出要填进 CCSwitch 等供应商管理器的 Base URL。
-      不修改 settings.json、CCSwitch 数据库或任何真实 provider 密钥。
+      ${t("relayHelp.init")}
+      ${t("relayHelp.initNoTouch")}
   cc-purge relay status [--config <file>]
-      校验配置并探测本机 relay /__cc_purge/health。
+      ${t("relayHelp.status")}
   cc-purge relay route list|add <name>|remove <name> [options]
-      管理多个 provider route（add 支持 --upstream/--format/--append-system-file/--transforms-file/--shadow/--early-retry/--force）。
+      ${t("relayHelp.route")}
   cc-purge relay doctor [--config <file>] [--json]
-      自检配置/健康/PID/日志/上游 loopback/自启包装是否指向当前安装版本。
+      ${t("relayHelp.doctor")}
   cc-purge relay dashboard [--open] [--show-token|--rotate-token] [--role admin|operator|viewer] [--config <file>]
-      显示或打开本机浏览器控制台；--show-token 打印角色密钥，--rotate-token 轮换该角色并立即使其旧会话失效。
+      ${t("relayHelp.dashboard")}
   cc-purge relay serve [--config <file>]
-      前台运行，仅监听 127.0.0.1；Ctrl+C 停止。默认透明转发流式响应；显式 --early-retry 时才缓冲并重试，不记录请求体/认证头。
+      ${t("relayHelp.serve")}
   cc-purge relay start | stop | restart [--if-updated] [--config <file>]
-      后台启动/停止/重启独立子进程（PID 与无敏感日志在配置目录）。
+      ${t("relayHelp.startStop")}
   cc-purge relay logs [--tail N] [--config <file>]
-      查看后台日志最后 N 行（默认40；仅访问摘要，不记 header/body/token）。
+      ${t("relayHelp.logs")}
   cc-purge relay autostart on|off|status
-      Windows 当前用户 Startup 文件夹隐藏 VBS（无需管理员，不改系统全局设置）。
+      ${t("relayHelp.autostart")}
   cc-purge relay help
 
-URL 拓扑：Claude -> CCSwitch -> 本 relay -> 真实 provider。
-在 CCSwitch UI 将该 provider 的 Base URL 指向 init 输出的 /r/<route> URL。
-请求改写：Anthropic 的 system 追加（--append-system-file）与 opt-in transforms（--transforms-file）；--early-retry 对 SSE 做有界早停重试（只看 thinking 前缀）；不改写 messages/认证头，不做多 vendor 格式转换。`;
+${t("relayHelp.topology")}
+${t("relayHelp.ccswitch")}
+${t("relayHelp.rewrites")}`;
+}
 
 function take(args, name) {
   const i = args.indexOf(name);
@@ -83,7 +86,7 @@ async function startBackground(configPath, config, json, env = process.env) {
   const current = await relayHealth(config, 800);
   if (current.running) {
     const report = { ok: true, alreadyRunning: true, configPath, listen: config.listen };
-    if (json) out(JSON.stringify(report, null, 2)); else out("CC-Purge relay 已在运行。");
+    if (json) out(JSON.stringify(report, null, 2)); else out(t("relay.alreadyRunning"));
     return 0;
   }
   const existing = readPid(configPath);
@@ -109,7 +112,7 @@ async function startBackground(configPath, config, json, env = process.env) {
   try { if (fs.existsSync(startupFile(env))) startupAction(configPath, env); } catch { /* optional autostart refresh */ }
   const report = { ok: true, started: true, pid: child.pid, configPath, listen: config.listen, log: file };
   if (json) out(JSON.stringify(report, null, 2));
-  else { out(`Relay 已在后台启动（PID ${child.pid}）`); out(`日志：${file}`); }
+  else { out(t("relay.started", { pid: child.pid })); out(t("relay.logPath", { file })); }
   return 0;
 }
 
@@ -142,12 +145,12 @@ async function stopBackground(configPath, config, json, emit = true) {
   if (!pinfo?.pid) {
     const health = await relayHealth(config, 800);
     if (health.running) throw new RelayConfigError("relay is running but has no CC-Purge pid file (was it started in foreground?); stop that terminal with Ctrl+C");
-    if (emit) { if (json) out(JSON.stringify({ ok: true, stopped: false, reason: "not running" }, null, 2)); else out("Relay 未在后台运行。"); }
+    if (emit) { if (json) out(JSON.stringify({ ok: true, stopped: false, reason: "not running" }, null, 2)); else out(t("relay.notRunning")); }
     return 0;
   }
   if (!alive(pinfo.pid)) {
     try { fs.unlinkSync(pidPath(configPath)); } catch { /* stale file */ }
-    if (emit) { if (json) out(JSON.stringify({ ok: true, stopped: false, stalePid: pinfo.pid }, null, 2)); else out("Relay 已不在运行，已清理过期 PID 文件。"); }
+    if (emit) { if (json) out(JSON.stringify({ ok: true, stopped: false, stalePid: pinfo.pid }, null, 2)); else out(t("relay.stalePidCleaned")); }
     return 0;
   }
   process.kill(pinfo.pid, "SIGTERM");
@@ -156,7 +159,7 @@ async function stopBackground(configPath, config, json, emit = true) {
   // Remove our PID record even if a just-terminated detached child is still
   // being reaped and process.kill(pid, 0) briefly reports it as alive.
   try { fs.unlinkSync(pidPath(configPath)); } catch { /* already gone */ }
-  if (emit) { if (json) out(JSON.stringify({ ok: true, stopped: true, pid: pinfo.pid }, null, 2)); else out(`Relay 已停止（PID ${pinfo.pid}）。`); }
+  if (emit) { if (json) out(JSON.stringify({ ok: true, stopped: true, pid: pinfo.pid }, null, 2)); else out(t("relay.stopped", { pid: pinfo.pid })); }
   return 0;
 }
 
@@ -209,7 +212,7 @@ async function routeCommand(args, configPath, json) {
     saveRelayConfig(configPath, config);
     const running = (await relayHealth(config, 500)).running;
     const report = { ok: true, removed: name, configPath, routes: Object.keys(config.routes), hotReload: running, restartRequired: false };
-    if (json) out(JSON.stringify(report, null, 2)); else out(`已移除 route ${name}${running ? "；运行中的 relay 将自动热重载" : ""}。`);
+    if (json) out(JSON.stringify(report, null, 2)); else out(t("relay.routeRemoved", { name, hot: running ? t("relay.routeHotReloadSuffix") : "" }));
     return 0;
   }
   if (action === "add") {
@@ -235,7 +238,7 @@ async function routeCommand(args, configPath, json) {
     const running = (await relayHealth(config, 500)).running;
     const providerBaseUrl = `http://${config.listen.host}:${config.listen.port}/r/${name}`;
     const report = { ok: true, added: name, upstream: config.routes[name].upstream, format, rewrite: Boolean(rewrite), transforms: Boolean(transforms), shadow: Boolean(shadow), earlyRetry, providerBaseUrl, configPath, hotReload: running, restartRequired: false };
-    if (json) out(JSON.stringify(report, null, 2)); else out(`已${force ? "更新" : "添加"} route ${name}\nCCSwitch Base URL: ${providerBaseUrl}${running ? "\n运行中的 relay 将自动热重载。" : "\n启动 relay 后生效。"}`);
+    if (json) out(JSON.stringify(report, null, 2)); else out(t("relay.routeSaved", { action: force ? t("relay.actionUpdated") : t("relay.actionAdded"), name, url: providerBaseUrl, tail: running ? t("relay.hotReloadNote") : t("relay.startNote") }));
     return 0;
   }
   throw new RelayConfigError(`unknown route action: ${action}; use list|add|remove`);
@@ -244,7 +247,7 @@ async function routeCommand(args, configPath, json) {
 export async function runRelayCli(args, { json = false, env = process.env, homeDir } = {}) {
   const sub = args.shift() || "help";
   if (sub === "help" || sub === "--help" || sub === "-h") {
-    out(HELP);
+    out(helpText());
     return 0;
   }
   if (sub === "init") {
@@ -281,15 +284,15 @@ export async function runRelayCli(args, { json = false, env = process.env, homeD
     const report = { ok: true, configPath, providerBaseUrl, port, route: routeName, upstream: config.routes[routeName].upstream, rewrite: Boolean(rewrite), transforms: Boolean(transforms), shadow: Boolean(shadow), earlyRetry, note: "Do not edit settings.json or CCSwitch DB. Enter providerBaseUrl as this provider's Base URL in CCSwitch UI; keep the real token there." };
     if (json) out(JSON.stringify(report, null, 2));
     else {
-      out(`Relay 配置已写入：${configPath}`);
-      out(`1) 前台启动：node <cc-purge.mjs> relay serve`);
-      out(`2) 在 CCSwitch UI 编辑/复制需要拦截的供应商，把 Base URL 改为：${providerBaseUrl}`);
-      out(`   API 格式：${format}；真实 Token 保持在 CCSwitch 中，relay 不读取或写 CCSwitch DB/settings.json。`);
-      if (rewrite) out("   已启用请求改写：向 Anthropic system 末尾追加指定文件文本。");
-      else out("   当前为透明转发（可后续 --force --append-system-file 启用请求追加）。");
-      if (transforms) out("   已启用请求变换：按条件改写 system/tools；仅 Anthropic，不修改认证头/消息正文，详见 transforms 配置。");
-      if (shadow) out("   已启用 SSE 影子观测：只读统计 thinking/text/tool 与拒答规则命中，不保存原文、不改写响应、不重试。");
-      if (earlyRetry) out("   已启用 SSE opt-in 早停重试：仅当 thinking 拒答且尚无可见 text/tool 时中止并重发，默认最多重试 1 次。");
+      out(t("relay.configWritten", { path: configPath }));
+      out(t("relay.initStep1"));
+      out(t("relay.initStep2", { url: providerBaseUrl }));
+      out(t("relay.initFormat", { format }));
+      if (rewrite) out(t("relay.rewriteEnabled"));
+      else out(t("relay.transparent"));
+      if (transforms) out(t("relay.transformsEnabled"));
+      if (shadow) out(t("relay.shadowEnabled"));
+      if (earlyRetry) out(t("relay.earlyRetryEnabled"));
     }
     return 0;
   }
@@ -332,7 +335,7 @@ export async function runRelayCli(args, { json = false, env = process.env, homeD
     const health = await relayHealth(config, 800);
     if (!health.running) {
       if (json) out(JSON.stringify({ ok: false, url, running: false, readOnly: true }, null, 2));
-      else out(`Relay 未运行，无法打开 Dashboard：${url}\n先执行 relay start / relay restart，再运行 relay dashboard。`);
+      else out(t("relay.dashboardNotRunning", { url }));
       return 1;
     }
     const opened = openDashboard ? openBrowser(url) : false;
@@ -352,9 +355,9 @@ export async function runRelayCli(args, { json = false, env = process.env, homeD
     };
     if (json) out(JSON.stringify(report, null, 2));
     else {
-      out(`CC-Purge Dashboard：${url}\n默认只读；输入管理员密钥后可编辑插件配置、工具规则、备份和 Relay route 开关。不显示 token、system 追加正文或原始对话内容。${openDashboard && !opened ? "\n未能自动打开浏览器，请手动复制上面的地址。" : ""}`);
-      if (rotateToken) out("管理员密钥已轮换；旧管理员会话立即失效。");
-      if (showToken || rotateToken) out(adminToken ? `${role} 角色密钥（不要分享或写入日志）：${adminToken}` : `尚未生成 ${role} 角色密钥；请先启动或重启 relay。`);
+      out(`${t("relay.dashboardInfo", { url })}${openDashboard && !opened ? t("relay.browserOpenFailed") : ""}`);
+      if (rotateToken) out(t("relay.adminKeyRotated"));
+      if (showToken || rotateToken) out(adminToken ? t("relay.roleKey", { role, token: adminToken }) : t("relay.roleKeyMissing", { role }));
     }
     return 0;
   }
@@ -365,7 +368,7 @@ export async function runRelayCli(args, { json = false, env = process.env, homeD
     const report = await relayDoctor(effectiveConfig, env);
     if (json) out(JSON.stringify(report, null, 2));
     else {
-      out(`CC-Purge relay doctor ${VERSION} · ${report.ok ? "通过" : "需要处理"}`);
+      out(t("CC-Purge relay doctor {version} · {status}", { version: VERSION, status: report.ok ? t("common.passed") : t("common.needsAttention") }));
       for (const check of report.checks) out(`  [${check.ok ? (check.warning ? "WARN" : "OK") : "FAIL"}] ${check.name}: ${check.detail}`);
     }
     return report.ok ? 0 : 1;
@@ -383,7 +386,7 @@ export async function runRelayCli(args, { json = false, env = process.env, homeD
       const wrapperFresh = !fs.existsSync(startup) || (fs.existsSync(wrapper) && fs.readFileSync(wrapper, "utf8").includes(expected));
       if (health.running && health.payload?.relayVersion === VERSION && wrapperFresh) {
         const report = { ok: true, upToDate: true, restarted: false, relayVersion: VERSION, pid: health.payload?.pid ?? null, configPath: effectiveConfig };
-        if (json) out(JSON.stringify(report, null, 2)); else out(`Relay 已是 ${VERSION}，无需重启。`);
+        if (json) out(JSON.stringify(report, null, 2)); else out(t("relay.upToDate", { version: VERSION }));
         return 0;
       }
     }
@@ -407,19 +410,19 @@ export async function runRelayCli(args, { json = false, env = process.env, homeD
     if (action === "status") {
       const registered = fs.existsSync(startup);
       const report = { ok: true, method: "startup-folder-vbs", registered, startup };
-      if (json) out(JSON.stringify(report, null, 2)); else out(registered ? `当前用户登录自启已启用：${startup}` : "未启用当前用户登录自启。");
+      if (json) out(JSON.stringify(report, null, 2)); else out(registered ? t("relay.autostartEnabled", { path: startup }) : t("relay.autostartNotEnabled"));
       return 0;
     }
     if (action === "off") {
       const existed = fs.existsSync(startup);
       if (existed) fs.unlinkSync(startup);
       const report = { ok: true, method: "startup-folder-vbs", removed: existed, startup };
-      if (json) out(JSON.stringify(report, null, 2)); else out(existed ? `已移除当前用户登录自启：${startup}` : "没有已启用的当前用户登录自启。");
+      if (json) out(JSON.stringify(report, null, 2)); else out(existed ? t("relay.autostartRemoved", { path: startup }) : t("relay.autostartNone"));
       return 0;
     }
     const created = startupAction(effectiveConfig, env);
     const report = { ok: true, method: "startup-folder-vbs", registered: true, ...created, configPath: effectiveConfig, note: "Current-user Startup folder only; runs hidden at future logon. Does not start immediately; run relay start for that." };
-    if (json) out(JSON.stringify(report, null, 2)); else { out(`已注册当前用户登录自启（无需管理员）：${created.startup}`); out("立即生效请另外运行 relay start。"); }
+    if (json) out(JSON.stringify(report, null, 2)); else { out(t("relay.autostartRegistered", { path: created.startup })); out(t("relay.autostartStartNow")); }
     return 0;
   }
   if (sub === "status") {
@@ -429,8 +432,8 @@ export async function runRelayCli(args, { json = false, env = process.env, homeD
     const report = { ok: true, configured: true, running: health.running, pid: health.running && pinfo?.pid && alive(pinfo.pid) ? pinfo.pid : null, configPath: effectiveConfig, listen: config.listen, routes: Object.keys(config.routes), providerBaseUrls: Object.keys(config.routes).map((name) => `http://${config.listen.host}:${config.listen.port}/r/${name}`), log: logPath(effectiveConfig) };
     if (json) out(JSON.stringify(report, null, 2));
     else {
-      out(`Relay 配置：${effectiveConfig}`);
-      out(`运行中：${report.running ? "是" : "否"} · 监听 ${config.listen.host}:${config.listen.port}`);
+      out(t("relay.configPath", { path: effectiveConfig }));
+      out(t("relay.running", { state: report.running ? t("common.yes") : t("common.no"), addr: `${config.listen.host}:${config.listen.port}` }));
       for (const url of report.providerBaseUrls) out(`  CCSwitch Base URL: ${url}`);
     }
     return report.running ? 0 : 1;

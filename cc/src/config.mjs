@@ -1,6 +1,7 @@
 import { SCHEMA_VERSION, MAX_ATTEMPTS } from "./constants.mjs";
 import { statePaths } from "./paths.mjs";
 import { readJson, writeJsonAtomic } from "./fs-utils.mjs";
+import { matchLocale, isKnownLocale } from "./i18n.mjs";
 
 export const DEFAULT_CONFIG = Object.freeze({
   schemaVersion: SCHEMA_VERSION,
@@ -16,7 +17,8 @@ export const DEFAULT_CONFIG = Object.freeze({
   filters: Object.freeze({ agents: Object.freeze([]), models: Object.freeze([]), excludeSessions: Object.freeze([]) }),
   refusalRetry: Object.freeze({ enabled: true, maxAttempts: 4, seed: true, decompose: true }),
   mod: Object.freeze({ enabled: true, nativePrompt: false, nativeFallback: false, toolAudit: true, commands: true, uiStatus: true, turnShadow: false, denyTools: Object.freeze([]), hideTools: Object.freeze([]), toolNotes: Object.freeze({}) }),
-  diagnostics: Object.freeze({ verbose: false })
+  diagnostics: Object.freeze({ verbose: false }),
+  locale: "auto"
 });
 
 export class ConfigError extends Error {
@@ -92,6 +94,20 @@ export function normalizeConfig(raw) {
   if (raw.schemaVersion !== undefined && raw.schemaVersion !== SCHEMA_VERSION) {
     issues.push(`unsupported schemaVersion ${String(raw.schemaVersion)}; expected ${SCHEMA_VERSION}. Unknown fields were ignored`);
   }
+  // Language list is discovered from cc/locales/*.json, never hard-coded here.
+  let locale = "auto";
+  if (raw.locale !== undefined) {
+    if (typeof raw.locale !== "string") {
+      issues.push("locale must be a string (auto or a language code); using auto");
+    } else {
+      const wanted = raw.locale.trim() || "auto";
+      if (wanted !== "auto") {
+        const matched = matchLocale(wanted);
+        if (matched) locale = matched;
+        else issues.push(`locale ${JSON.stringify(wanted)} is not one of the available languages; using auto`);
+      }
+    }
+  }
 
   return {
     config: {
@@ -130,7 +146,8 @@ export function normalizeConfig(raw) {
       },
       diagnostics: {
         verbose: boolField(diagnosticsRaw, "verbose", false, "diagnostics.verbose", issues)
-      }
+      },
+      locale
     },
     issues
   };

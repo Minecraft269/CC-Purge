@@ -16,7 +16,7 @@ async function inSandbox(fn) {
 test("version, status and doctor work without touching global settings", () => inSandbox((root) => {
   const version = jsonCli(["version"], { home: root });
   assert.equal(version.status, 0);
-  assert.deepEqual(version.json, { plugin: "cc-purge", version: "0.32.8" });
+  assert.deepEqual(version.json, { plugin: "cc-purge", version: "0.33.0" });
   const status = jsonCli(["status"], { home: root });
   assert.equal(status.status, 0);
   assert.equal(status.json.plugin.id, "cc-purge");
@@ -214,4 +214,31 @@ test("skills inventory exposes only declared metadata and never SKILL.md bodies"
   }
   assert.ok(!result.stdout.includes("前置检查"));
   assert.ok(!result.stdout.includes("## 命令"));
+}));
+
+test("CLI language follows --lang, CC_PURGE_LANG and config locale", () => inSandbox((root) => {
+  const en = runCli(["status"], { home: root, env: { CC_PURGE_LANG: "en" } });
+  assert.equal(en.status, 0, en.stderr);
+  assert.match(en.stdout, /Master switch: on/);
+  assert.ok(!en.stdout.includes("总开关"));
+  const zh = runCli(["--lang", "zh-CN", "status"], { home: root, env: { CC_PURGE_LANG: "en" } });
+  assert.equal(zh.status, 0, zh.stderr);
+  assert.match(zh.stdout, /总开关: 开/);
+  const helpEn = runCli(["--lang=en", "help"], { home: root, env: { CC_PURGE_LANG: "zh-CN" } });
+  assert.match(helpEn.stdout, /UI language: --lang/);
+  assert.match(helpEn.stdout, /available now: en \(English\), zh-CN/);
+  const invalid = runCli(["--lang", "xx", "status"], { home: root, env: { CC_PURGE_LANG: "en" } });
+  assert.notEqual(invalid.status, 0);
+  assert.match(invalid.stderr, /Unknown language xx/);
+  const set = runCli(["tune", "set", "locale", "en"], { home: root });
+  assert.equal(set.status, 0, set.stderr);
+  const stored = jsonCli(["tune", "get", "locale"], { home: root, env: { CC_PURGE_LANG: "" } });
+  assert.equal(stored.json.value, "en");
+  const fromConfig = runCli(["status"], { home: root, env: { CC_PURGE_LANG: "" } });
+  assert.equal(fromConfig.status, 0, fromConfig.stderr);
+  assert.match(fromConfig.stdout, /Master switch: on/);
+  const bad = runCli(["tune", "set", "locale", "klingon"], { home: root });
+  assert.equal(bad.status, 0);
+  assert.match(bad.stdout, /提醒: .*locale/);
+  assert.equal(jsonCli(["tune", "get", "locale"], { home: root, env: { CC_PURGE_LANG: "" } }).json.value, "auto");
 }));
