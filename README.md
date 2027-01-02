@@ -1,6 +1,6 @@
 # CC-Purge
 
-**Purge for Claude Code** — 基于 MIT 许可的 [dsh-purge](https://github.com/kingcharleslzy-ai/dsh-purge) 移植的 Claude Code 原生插件。当前版本 **0.33.0**，不是 DSH 1.8.27 的等价复制，也不修改 Claude Code 安装目录或全局 `~/.claude/settings.json`。
+**Purge for Claude Code** — 基于 MIT 许可的 [dsh-purge](https://github.com/kingcharleslzy-ai/dsh-purge) 移植的 Claude Code 原生插件。当前版本 **0.33.1**，不是 DSH 1.8.27 的等价复制，也不修改 Claude Code 安装目录或全局 `~/.claude/settings.json`。
 
 它把 Purge 中能通过 Claude Code 官方扩展接口实现的部分重新实现为：分层上下文注入、有界拒答续写、项目级配置、探针、诊断、备份/恢复、DSH 设置只读导入，以及 23 个 Claude Skills 格式的红队知识技能。
 
@@ -53,6 +53,7 @@ Claude Code ≥2.1.287 的官方 **Mods** 允许插件在宿主进程内运行 J
 - 0.32.5 版本号工具：新增 `cc/scripts/bump-version.mjs <x.y.z>`（`npm --prefix cc run version:bump -- <x.y.z>`）一次同步 7 个代码落点（8 处：plugin.json / marketplace.json / cc/package.json / constants.mjs / register.js MOD_VERSION / integration-smoke.mjs ×2 / cli.test.mjs）+ README.md、README.zh-CN.md 的当前版本行 + docs/VERIFICATION 版本行（共 11 个替换点）；带漂移检测（计数不符即拒绝）、`--dry-run`、`--force`。新增版本一致性测试。全量 62/62、Relay 22/22。
 - 0.32.6 二审修正：hooks 超时 5s→30s（系统忙时 Stop hook 偶发 `spawnSync ... ETIMEDOUT`；hook 本身 ~70ms）；`prompt.compose` 不再用 `filters.agents` 做 fail-closed（compose 事件没有 agent 身份，agents 白名单只作用于 SubagentStart hooks，避免误伤主会话）；`relay doctor` 的上游状态检查改名 `upstream-status:<route>`（不与既有 `upstream:<route>` 重名），wrapper 新鲜度比对接受 `%` 转义路径；earlyRetry 超时回归测试改走真实 timeout 路径；版本一致性测试覆盖 11 个落点；文档口径修正（`http_<status>`、日期等）。
 - 0.32.7 Dashboard 提示词预算展示与配置覆盖补齐：插件卡片显示提示词注入预算（总量 / 上限字符、百分比进度条、分片数、各层字符与是否自定义；≥80% 为“接近上限”、超出 6 分片预算被截断为“超限”，只含尺寸不含正文）；配置表单补上 `filters.excludeSessions`（此前仅后端缺）与 `diagnostics.verbose`（此前仅表单缺），插件配置项现与 `EDITABLE_CONFIG_KEYS` 完全一致。全量 63/63、Relay 22/22。
+- 0.33.1 i18n 本地化（Dashboard）：`src/dashboard.mjs` 的 `DASHBOARD_HTML` 改为 `dashboardHtml({ t, client, locale })` 模板函数——静态 HTML 走服务端 `${t("dash.…")}`，内嵌脚本注入当前语言 `I18N` 字典与客户端 `T(key)`，276 条中文字面量（205 JS + 71 HTML）全部改为语义翻译键 `dash.*`；新增 `dashboardLocale()` 按 `?lang=` > 配置 `locale` > `Accept-Language` > `CC_PURGE_LANG`/系统 > 兜底 `en` 选择请求语言，`sendDashboardHtml(res, { locale })` 按语言渲染；配置表单新增「界面语言」下拉（选项来自 `cc/locales/*.json` 动态发现），`locale` 加入 `EDITABLE_CONFIG_KEYS`；快照新增 `plugin.locales` 与 `config.locale`。测试断言英文 Dashboard 无残余中文、`?lang=`/Accept-Language/配置 locale 优先级与 `plugin.locales`。全量 67/67、Relay 22/22。
 - 0.33.0 i18n 本地化（CLI）：新增 `cc/src/i18n.mjs` 与 `cc/locales/{zh-CN,en}.json`，语言列表从 `cc/locales/*.json` 动态发现（不写死语言数量，新增语言只需加文件；缺失键回退兜底语言包再回退键名）。CLI `cc-purge` 与 `relay` 子命令、DSH 导入报告的全部中文文案改用语义翻译键（`help.*`、`status.*`、`relay.*`、`import.*` 等 190 处），新增全局 `--lang <code>`，语言优先级 `--lang` > `CC_PURGE_LANG` > 配置 `locale` > `LC_ALL/LC_MESSAGES/LANG` > 系统语言 > 兜底 `en`；配置新增 `locale`（默认 `auto`，校验走动态语言列表）；`tune set` 不再吞掉校验提醒。新增 i18n 内核单测、键完整性测试与 CLI 语言切换测试。全量 66/66、Relay 22/22。
 - 0.32.8 Dashboard 可编辑 Relay 全部配置字段：全局 `timeoutMs`、`listen.port`（host 固定 127.0.0.1；改端口保存后需 `relay restart`，响应 `restartRequired: true`），每条 route 的 `upstream`、`format`、`rewrite.appendSystemText`、`shadow.enabled/reasoningPrefixChars`、`earlyRetry.enabled/maxRetries/reasoningPrefixChars/maxBufferBytes` 与 `transforms`；除端口外保存即热重载。`POST /__cc_purge/api/relay` 接受上述字段与 `timeoutMs`/`listen`，校验仍走 `normalizeRelayConfig`；认证管理员快照新增 `routeRewrites` 以回填 rewrite 原文（未认证/只读快照仍只显示启用与字符数）。同步轮询改为每 15 分钟（`cron: "*/15 * * * *"`）。全量 63/63、Relay 22/22。
 - 组织 Guard 可禁止用户 Mod 改系统提示词。0.17.0 起可选 `mod.nativeFallback=true`（须 `nativePrompt=true` 且 `filters.models` 为空）：先用 hooks 注入并写入本会话 marker；仅当 Mod 实际观察到 `prompt.compose` 时刷新 5 分钟 readiness 心跳，后续会话才切到 native。Guard 阻止 hook 时心跳过期，下一会话自动回到 hooks；过期时即使 Mod 恢复也不会重复注入。模型过滤存在时自动回退禁用，仍可手动设 `nativePrompt=false`。Mod 以用户权限运行，只应加载可信代码。
@@ -152,7 +153,9 @@ node cc\bin\cc-purge.mjs backup create
 
 CLI（含 `relay` 子命令）与 Dashboard 的界面文案走统一的翻译键（如 `status.masterSwitch`、`relay.stopped`），翻译放在 `cc/locales/<code>.json`：`_meta.name` 是语言自称（用于语言列表显示），`_meta.fallback: true` 标记兜底语言包（当前为 `en`），`_meta.source: true` 标记源语言（`zh-CN`）。**语言列表从目录动态发现，不写死语言数量**——新增一种语言只需放入一个 JSON 文件，键名与现有语言包一致；缺失的键先回退到兜底语言包，再回退到键名本身。`tests/unit.test.mjs` 会检查所有 `t("…")`/`T("…")` 键在每个语言包里都有译文。
 
-语言选择优先级：`--lang <code>` 参数 > `CC_PURGE_LANG` 环境变量 > 配置项 `locale`（默认 `auto`）> `LC_ALL`/`LC_MESSAGES`/`LANG` > 系统语言；都不匹配时使用兜底语言包（English）。`--lang` 可放在任意位置（`cc-purge --lang en status` 或 `cc-purge status --lang=en`）；未知语言会报错并列出可用语言。
+CLI 语言选择优先级：`--lang <code>` 参数 > `CC_PURGE_LANG` 环境变量 > 配置项 `locale`（默认 `auto`）> `LC_ALL`/`LC_MESSAGES`/`LANG` > 系统语言；都不匹配时使用兜底语言包（English）。`--lang` 可放在任意位置（`cc-purge --lang en status` 或 `cc-purge status --lang=en`）；未知语言会报错并列出可用语言。
+
+Dashboard 语言：模板在服务端按请求语言渲染（`<html lang>` 与全部静态文本），脚本内嵌该语言的 `I18N` 字典与客户端 `T(key)`，动态文案同样走翻译键；英文页面不含任何中文字符（测试断言）。选择顺序：URL `?lang=<code>` > 配置项 `locale`（管理员解锁后可在「插件配置 → 界面语言」下拉里改，选项来自 `cc/locales/*.json` 自动发现）> 浏览器 `Accept-Language` > `CC_PURGE_LANG`/系统语言 > 兜底 `en`。
 
 ```powershell
 cc-purge --lang en status
@@ -186,6 +189,8 @@ cc/
   bin/cc-purge.mjs             CLI
   hooks/{hooks.json,dispatch.mjs}
   src/                        ESM 实现，仅 Node 内置模块
+  src/i18n.mjs                翻译内核（语言包自动发现、标签匹配、回退、参数替换）
+  locales/                    语言包 zh-CN.json / en.json（目录里的文件即语言列表）
   prompts/                    默认 main / boost / protocol
   commands/                   /cc-purge:* 模板
   skills/redteam/             23 个迁移技能（另有 README）

@@ -10,6 +10,7 @@ import { REPO_ROOT } from "./paths.mjs";
 import { assemblePromptPack, chunkPromptPack } from "./prompts.mjs";
 import { listPluginSkills } from "./skills-inventory.mjs";
 import { summarizeRequestTransforms } from "./request-transforms.mjs";
+import { translator, dictionary, matchLocale, resolveLocale, listLocales } from "./i18n.mjs";
 
 export const DASHBOARD_PATH = "/__cc_purge/dashboard";
 export const DASHBOARD_DATA_PATH = "/__cc_purge/dashboard.json";
@@ -84,7 +85,8 @@ function sanitizePluginConfig(loaded) {
       decompose: boolean(c.refusalRetry.decompose)
     },
     mod: sanitizeModConfig(c),
-    diagnostics: { verbose: boolean(c.diagnostics?.verbose) }
+    diagnostics: { verbose: boolean(c.diagnostics?.verbose) },
+    locale: typeof c.locale === "string" ? c.locale : "auto"
   };
 }
 
@@ -170,7 +172,8 @@ export function buildPromptBudget(stateRoot, config) {
 function pluginSnapshot(stateRoot) {
   const skillReport = listPluginSkills(REPO_ROOT);
   const skills = { ok: skillReport.ok, count: skillReport.count, items: skillReport.items.map((skill) => ({ name: skill.name, description: skill.description, path: skill.path })) };
-  if (!stateRoot) return { available: false, reason: "state root unavailable", skills, promptBudget: { available: false } };
+  const locales = listLocales().map((entry) => ({ code: entry.code, name: entry.name }));
+  if (!stateRoot) return { available: false, reason: "state root unavailable", skills, promptBudget: { available: false }, locales };
   let loaded;
   try { loaded = loadConfig(stateRoot); }
   catch { loaded = { ok: false, exists: false, config: null }; }
@@ -182,7 +185,8 @@ function pluginSnapshot(stateRoot) {
     promptBudget: loaded.ok ? buildPromptBudget(stateRoot, loaded.config) : { available: false },
     skills,
     readiness: readReadiness(stateRoot),
-    modStatus: readModStatus(stateRoot)
+    modStatus: readModStatus(stateRoot),
+    locales
   };
 }
 
@@ -299,8 +303,20 @@ export function sendDashboardJson(res, payload) {
   res.end(body);
 }
 
-export function sendDashboardHtml(res) {
-  const body = Buffer.from(DASHBOARD_HTML, "utf8");
+/** Pick the UI language for one request: ?lang= -> config.locale -> Accept-Language -> env/OS -> fallback. */
+export function dashboardLocale({ url = "", headers = {}, config = null, env = process.env } = {}) {
+  let queryLang = "";
+  try { queryLang = new URL(String(url || ""), "http://127.0.0.1").searchParams.get("lang") || ""; } catch { queryLang = ""; }
+  const configLocale = config && typeof config.locale === "string" && config.locale !== "auto" ? config.locale : "";
+  const accept = headers && typeof headers["accept-language"] === "string" ? headers["accept-language"].split(",")[0].trim() : "";
+  return matchLocale(queryLang) || matchLocale(configLocale) || matchLocale(accept) || resolveLocale({ env });
+}
+
+export function sendDashboardHtml(res, { locale, dir } = {}) {
+  const info = dictionary(locale, dir);
+  const t = translator(locale, dir ? { dir } : undefined);
+  const client = { locale: info.locale, source: info.source, pack: info.pack, fallback: info.fallback };
+  const body = Buffer.from(dashboardHtml({ t, client, locale: info.locale }), "utf8");
   res.writeHead(200, {
     "content-type": "text/html; charset=utf-8",
     "content-length": body.length,
@@ -312,8 +328,9 @@ export function sendDashboardHtml(res) {
   res.end(body);
 }
 
-const DASHBOARD_HTML = `<!doctype html>
-<html lang="zh-CN">
+function dashboardHtml({ t, client, locale }) {
+  return `<!doctype html>
+<html lang="${locale}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -399,147 +416,147 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
     <div class="mark" aria-hidden="true">CP</div>
     <div>
       <h1>CC-Purge <span id="ver" class="muted"></span></h1>
-      <div class="muted">本地 Dashboard · 默认只读 · Relay 状态、插件配置与 Mod 运行快照</div>
+      <div class="muted">${t("dash.localDashboardReadOnlyByDefaultRelayStatusPluginConfigAndLiveModSnapshot")}</div>
     </div>
   </div>
   <div class="bar">
-    <span id="conn" class="pill">连接中</span>
-    <span id="modePill" class="pill">只读本地视图</span>
+    <span id="conn" class="pill">${t("dash.connecting")}</span>
+    <span id="modePill" class="pill">${t("dash.readOnlyLocalView2")}</span>
     <span id="updated" class="muted"></span>
-    <label><input id="auto" type="checkbox" checked> 每 2 秒刷新</label>
-    <button id="refresh" type="button">立即刷新</button>
+    <label><input id="auto" type="checkbox" checked> ${t("dash.refreshEvery2S")}</label>
+    <button id="refresh" type="button">${t("dash.refreshNow")}</button>
   </div>
 </header>
 <section class="grid">
-  <article class="card"><h2>插件状态</h2><div id="pluginBadges" class="badges"></div><dl id="pluginKv"></dl><div id="promptBudget" class="meter" hidden title="提示词注入预算"><div id="promptBudgetFill"></div></div><details><summary id="skillSummary">技能清单（只读）</summary><div id="skillList"></div></details></article>
-  <article class="card"><h2>Relay 状态</h2><div id="relayBadges" class="badges"></div><dl id="relayKv"></dl></article>
+  <article class="card"><h2>${t("dash.pluginStatus")}</h2><div id="pluginBadges" class="badges"></div><dl id="pluginKv"></dl><div id="promptBudget" class="meter" hidden title="${t("dash.promptInjectionBudget")}"><div id="promptBudgetFill"></div></div><details><summary id="skillSummary">${t("dash.skillsReadOnly2")}</summary><div id="skillList"></div></details></article>
+  <article class="card"><h2>${t("dash.relayStatus")}</h2><div id="relayBadges" class="badges"></div><dl id="relayKv"></dl></article>
   <article class="card"><h2>Native / Fallback</h2><dl id="nativeKv"></dl></article>
-  <article class="card"><h2>Mod 实时快照</h2><dl id="modKv"></dl></article>
+  <article class="card"><h2>${t("dash.liveModSnapshot")}</h2><dl id="modKv"></dl></article>
 </section>
 <section class="card">
-  <h2>Relay 计数</h2>
+  <h2>${t("dash.relayCounters")}</h2>
   <div id="stats" class="stats"></div>
 </section>
 <section id="adminCard" class="card">
-  <h2>管理员控制</h2>
+  <h2>${t("dash.adminControls")}</h2>
   <div id="adminLocked">
-    <div class="muted">当前为只读视图。输入管理员密钥后可编辑插件配置、工具规则、Relay route 开关及备份恢复。</div>
+    <div class="muted">${t("dash.readOnlyViewEnterAnAdminKeyToEditPluginConfigToolRulesRelaySettingsAndBackups")}</div>
     <div class="admin-lock">
       <div class="form-field">
-        <label for="adminToken">管理员密钥</label>
-        <input id="adminToken" type="password" autocomplete="off" spellcheck="false" placeholder="输入密钥">
+        <label for="adminToken">${t("dash.adminKey")}</label>
+        <input id="adminToken" type="password" autocomplete="off" spellcheck="false" placeholder="${t("dash.enterKey")}">
       </div>
-      <button id="unlockBtn" type="button">解锁编辑</button>
+      <button id="unlockBtn" type="button">${t("dash.unlockEditing")}</button>
     </div>
-    <div class="muted" style="font-size:13px">密钥获取：<code>cc-purge relay dashboard --show-token</code>（默认 admin，可加 <code>--role operator|viewer</code>）；不会保存到 localStorage，也不会出现在 URL 中。</div>
+    <div class="muted" style="font-size:13px">${t("dash.getAKey")}<code>cc-purge relay dashboard --show-token</code>${t("dash.adminByDefaultOptionallyAdd")} <code>--role operator|viewer</code>${t("dash.neverStoredInLocalstorageOrShownInTheUrl")}</div>
     <div id="unlockMessage" class="notice"></div>
   </div>
   <div id="adminUnlocked" hidden>
     <div class="bar">
-      <span id="adminRolePill" class="pill ok">管理员已解锁</span>
-      <button id="lockBtn" class="secondary" type="button">锁定</button>
+      <span id="adminRolePill" class="pill ok">${t("dash.adminUnlocked")}</span>
+      <button id="lockBtn" class="secondary" type="button">${t("dash.lock")}</button>
     </div>
     <div id="adminMessage" class="notice"></div>
     <details open>
-      <summary>插件配置（可编辑）</summary>
+      <summary>${t("dash.pluginConfigEditable")}</summary>
       <div id="configForm" class="form-grid"></div>
-      <div id="configDiff" class="diff-box">尚未修改</div>
+      <div id="configDiff" class="diff-box">${t("dash.noChangesYet2")}</div>
       <div class="button-row">
-        <button id="saveConfigBtn" type="button">保存配置</button>
-        <span class="muted" style="font-size:13px">保存前自动创建备份；字段经过现有 schema 校验，失败不会写入。</span>
+        <button id="saveConfigBtn" type="button">${t("dash.saveConfig")}</button>
+        <span class="muted" style="font-size:13px">${t("dash.aBackupIsCreatedBeforeSavingFieldsAreValidatedByTheExistingSchemaAndRejectedOnFailure")}</span>
       </div>
     </details>
     <details>
-      <summary>Relay 设置（路由 / 超时 / 监听）</summary>
-      <div class="muted" style="font-size:13px">保存后写入 relay.json 并热重载；修改监听端口需重启 relay 生效。upstream 变更影响后续请求；earlyRetry 可能增加上游请求和计费。</div>
+      <summary>${t("dash.relaySettingsRoutesTimeoutListen")}</summary>
+      <div class="muted" style="font-size:13px">${t("dash.savedToRelayJsonAndHotReloadedAListenPortChangeNeedsARelayRestartUpstreamChangesAffectLaterRequestsEarlyretryMayAddUpstreamRequestsAndCost")}</div>
       <div id="relayForm"></div>
       <div class="button-row">
-        <button id="saveRelayBtn" type="button">应用 Relay 设置</button>
+        <button id="saveRelayBtn" type="button">${t("dash.applyRelaySettings")}</button>
       </div>
     </details>
     <details>
-      <summary>请求变换（system / tools，管理员 JSON）</summary>
-      <div class="muted" style="font-size:13px">仅 Anthropic 路由；配置 system prepend/append/replaceSections、tools remove/descriptionNotes 与 when.models/paths。保存后热重载；留空表示关闭该 route 变换。</div>
+      <summary>${t("dash.requestTransformsSystemToolsAdminJson")}</summary>
+      <div class="muted" style="font-size:13px">${t("dash.anthropicRoutesOnlyConfigureSystemPrependAppendReplacesectionsToolsRemoveDescriptionnotesAndWhenModelsPathsHotReloadedAfterSavingLeaveEmptyToDisableTransformsForThatRoute")}</div>
       <div id="transformForm"></div>
     </details>
     <details id="captureSection" hidden>
-      <summary>真实请求捕获（仅 admin · 默认关闭 · 仅内存）</summary>
-      <div class="muted" style="font-size:13px">开启后仅在当前 Relay 内存保存真实请求（认证类请求头脱敏）与正文预览；关闭、到期或 Relay 重启立即清空，不写入日志或磁盘。正文可能包含对话中的敏感信息，密钥/密码类正文不会自动脱敏，请只在调试时短暂开启。</div>
+      <summary>${t("dash.realRequestCaptureAdminOnlyOffByDefaultMemoryOnly")}</summary>
+      <div class="muted" style="font-size:13px">${t("dash.whenEnabledRealRequestsAuthLikeHeadersRedactedAndBodyPreviewsAreKeptOnlyInTheCurrentRelayMemoryDisablingExpiryOrRelayRestartClearsThemImmediatelyNothingIsWrittenToLogsOrDiskBodiesMayContainSensitiveConversationDataAndKeyPasswordLikeTextIsNotAutoRedactedKeepItOnBrieflyForDebuggingOnly")}</div>
       <div class="form-grid" style="margin-top:10px">
-        <div class="form-field"><label for="captureTtl">有效期（秒，60-3600）</label><input id="captureTtl" type="number" min="60" max="3600" step="60" value="600"></div>
-        <div class="form-field"><label for="captureMaxEntries">最多保留条数（1-50）</label><input id="captureMaxEntries" type="number" min="1" max="50" step="1" value="20"></div>
-        <div class="form-field"><label for="captureMaxBodyBytes">单条正文上限（字节，4096-1048576）</label><input id="captureMaxBodyBytes" type="number" min="4096" max="1048576" step="1024" value="524288"></div>
+        <div class="form-field"><label for="captureTtl">${t("dash.ttlSeconds603600")}</label><input id="captureTtl" type="number" min="60" max="3600" step="60" value="600"></div>
+        <div class="form-field"><label for="captureMaxEntries">${t("dash.maxEntries150")}</label><input id="captureMaxEntries" type="number" min="1" max="50" step="1" value="20"></div>
+        <div class="form-field"><label for="captureMaxBodyBytes">${t("dash.maxBodySizePerEntryBytes40961048576")}</label><input id="captureMaxBodyBytes" type="number" min="4096" max="1048576" step="1024" value="524288"></div>
       </div>
-      <div class="muted" style="font-size:12px;margin-top:6px">内存预算上限 64 MB，过大的“条数 × 正文上限”组合会被拒绝；超出单条上限的正文会截断并标注。</div>
+      <div class="muted" style="font-size:12px;margin-top:6px">${t("dash.memoryBudgetIs64MbAnOversizedEntriesXBodySizeCombinationIsRejectedBodiesAboveThePerEntryLimitAreTruncatedAndMarked")}</div>
       <div class="button-row">
-        <button id="enableCaptureBtn" type="button">开启捕获</button>
-        <button id="disableCaptureBtn" type="button" class="secondary">关闭并清空</button>
-        <button id="clearCaptureBtn" type="button" class="secondary">清空条目</button>
-        <button id="refreshCaptureBtn" type="button" class="secondary">刷新</button>
+        <button id="enableCaptureBtn" type="button">${t("dash.enableCapture")}</button>
+        <button id="disableCaptureBtn" type="button" class="secondary">${t("dash.disableAndClear")}</button>
+        <button id="clearCaptureBtn" type="button" class="secondary">${t("dash.clearEntries")}</button>
+        <button id="refreshCaptureBtn" type="button" class="secondary">${t("dash.refresh")}</button>
       </div>
       <div id="captureStatus" class="notice"></div>
       <div id="captureList" class="backup-list"></div>
       <div id="captureViewer" hidden style="margin-top:12px">
         <div class="bar">
-          <strong id="captureViewerTitle">捕获详情</strong>
-          <button id="downloadCaptureBtn" type="button" class="secondary">下载 JSON</button>
-          <button id="closeCaptureViewerBtn" type="button" class="secondary">关闭详情</button>
+          <strong id="captureViewerTitle">${t("dash.captureDetail")}</strong>
+          <button id="downloadCaptureBtn" type="button" class="secondary">${t("dash.downloadJson")}</button>
+          <button id="closeCaptureViewerBtn" type="button" class="secondary">${t("dash.closeDetail")}</button>
         </div>
         <div id="captureBody"></div>
       </div>
     </details>
     <details>
-      <summary>备份与恢复</summary>
+      <summary>${t("dash.backupsAndRestore")}</summary>
       <div id="backupList"></div>
       <div class="button-row" style="align-items:flex-end">
         <div class="form-field" style="max-width:170px">
-          <label for="backupKeep">保留最近 N 份</label>
+          <label for="backupKeep">${t("dash.keepTheNewestNBackups")}</label>
           <input id="backupKeep" type="number" min="1" max="500" step="1" value="30">
         </div>
-        <label style="display:flex;align-items:center;gap:6px;color:var(--muted);font-size:13px;padding-bottom:9px"><input id="backupAuto" type="checkbox" checked> 自动清理</label>
-        <button id="saveBackupPolicyBtn" class="secondary" type="button">保存保留策略</button>
-        <button id="pruneBackupsBtn" class="secondary" type="button">立即清理</button>
+        <label style="display:flex;align-items:center;gap:6px;color:var(--muted);font-size:13px;padding-bottom:9px"><input id="backupAuto" type="checkbox" checked> ${t("dash.autoPrune2")}</label>
+        <button id="saveBackupPolicyBtn" class="secondary" type="button">${t("dash.saveRetentionPolicy")}</button>
+        <button id="pruneBackupsBtn" class="secondary" type="button">${t("dash.pruneNow")}</button>
       </div>
       <div class="button-row">
-        <button id="createBackupBtn" type="button">创建备份</button>
-        <span class="muted" style="font-size:13px">恢复前会自动再创建一份安全备份。</span>
+        <button id="createBackupBtn" type="button">${t("dash.createBackup")}</button>
+        <span class="muted" style="font-size:13px">${t("dash.aSafetyBackupIsCreatedAutomaticallyBeforeRestoring2")}</span>
       </div>
     </details>
     <details>
-      <summary>管理员操作审计</summary>
-      <div class="bar"><input id="auditFilter" type="text" placeholder="筛选动作 / 角色 / 字段 / 备份 ID" style="max-width:380px"></div>
+      <summary>${t("dash.adminActionAudit")}</summary>
+      <div class="bar"><input id="auditFilter" type="text" placeholder="${t("dash.filterByActionRoleFieldBackupId")}" style="max-width:380px"></div>
       <div id="auditList"></div>
-      <div class="muted" style="font-size:13px;margin-top:8px">仅记录时间、动作、字段名和结果，不记录配置值、密钥或请求内容。</div>
+      <div class="muted" style="font-size:13px;margin-top:8px">${t("dash.recordsOnlyTimeActionFieldNamesAndResultNeverConfigValuesKeysOrRequestContent")}</div>
     </details>
     <details>
-      <summary>Relay 维护</summary>
+      <summary>${t("dash.relayMaintenance")}</summary>
       <div class="button-row">
-        <button id="runDoctorBtn" type="button" class="secondary">运行 Relay 自检</button>
-        <button id="restartRelayBtn" type="button">安全重启 Relay</button>
+        <button id="runDoctorBtn" type="button" class="secondary">${t("dash.runRelayDoctor")}</button>
+        <button id="restartRelayBtn" type="button">${t("dash.safelyRestartRelay")}</button>
       </div>
       <div id="doctorResult" class="backup-list"></div>
     </details>
     <details>
-      <summary>用户技能管理（<span id="userSkillCount">0</span>）</summary>
-      <div class="muted" style="font-size:13px">管理 <code>CLAUDE_CONFIG_DIR/skills</code> 顶层技能；符号链接技能只读。编辑/删除会先备份到 CC-Purge 状态目录。</div>
+      <summary>${t("dash.userSkillManagement")}<span id="userSkillCount">0</span>${t("dash.closingParen")}</summary>
+      <div class="muted" style="font-size:13px">${t("dash.manage")} <code>CLAUDE_CONFIG_DIR/skills</code> ${t("dash.topLevelSkillsSymlinkedSkillsAreReadOnlyEditsDeletesAreBackedUpToTheCcPurgeStateDirectoryFirst")}</div>
       <div id="userSkillList"></div>
       <div class="button-row">
-        <button id="newSkillBtn" type="button">新建技能</button>
+        <button id="newSkillBtn" type="button">${t("dash.newSkill")}</button>
       </div>
       <div id="skillEditor" hidden>
         <div class="form-grid">
           <div class="form-field">
-            <label for="skillNameInput">技能目录名（字母/数字/._-，1-64）</label>
+            <label for="skillNameInput">${t("dash.skillFolderNameLettersDigits164")}</label>
             <input id="skillNameInput" type="text" autocomplete="off" spellcheck="false" placeholder="my-skill">
           </div>
         </div>
         <div class="form-field wide" style="margin-top:12px">
-          <label for="skillRawInput">SKILL.md（必须包含 YAML frontmatter，name 与目录名一致）</label>
+          <label for="skillRawInput">${t("dash.skillMdMustHaveYamlFrontmatterNameMustEqualTheFolderName")}</label>
           <textarea id="skillRawInput" rows="14" spellcheck="false"></textarea>
         </div>
         <div class="button-row">
-          <button id="saveSkillBtn" type="button">保存技能</button>
-          <button id="cancelSkillBtn" class="secondary" type="button">取消</button>
+          <button id="saveSkillBtn" type="button">${t("dash.saveSkill")}</button>
+          <button id="cancelSkillBtn" class="secondary" type="button">${t("dash.cancel")}</button>
           <span id="skillEditorMode" class="muted" style="font-size:13px"></span>
         </div>
       </div>
@@ -547,18 +564,20 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
   </div>
 </section>
 <section class="card">
-  <h2>配置只读预览（脱敏）</h2>
-  <div class="muted" style="font-size:13px">只显示结构、开关、规则名和长度；不显示 system 追加正文、toolNotes 文本、token 或会话标识。</div>
-  <details open><summary>插件配置（脱敏）</summary><pre id="pluginConfig"></pre></details>
-  <details open><summary>Relay / route 配置（脱敏）</summary><pre id="relayConfig"></pre></details>
+  <h2>${t("dash.readOnlyConfigPreviewRedacted")}</h2>
+  <div class="muted" style="font-size:13px">${t("dash.showsOnlyStructureSwitchesRuleNamesAndLengthsNeverSystemAppendTextToolnotesTextTokensOrSessionIds")}</div>
+  <details open><summary>${t("dash.pluginConfigRedacted")}</summary><pre id="pluginConfig"></pre></details>
+  <details open><summary>${t("dash.relayRouteConfigRedacted")}</summary><pre id="relayConfig"></pre></details>
 </section>
-<details class="card"><summary>原始 JSON ✅ 已脱敏</summary><pre id="raw"></pre></details>
+<details class="card"><summary>${t("dash.rawJsonRedacted")}</summary><pre id="raw"></pre></details>
 <footer>
-  仅绑定 127.0.0.1；只读页面无需密钥，写入操作仅在管理员密钥解锁后可用。数据来自当前 relay 进程、插件配置文件和 Mod 写入的计数型快照文件。<br>
-  只读快照不会包含 token、system 追加正文、reasoning、模型回复、工具参数或原始请求/响应内容；管理员会话才可读取可编辑配置与备份元数据。管理员可显式开启仅内存的真实请求捕获，正文仅通过管理员详情接口按条读取。
+  ${t("dash.binds127001OnlyTheReadOnlyPageNeedsNoKeyAndWritesAreAvailableOnlyAfterUnlockingWithAnAdminKeyDataComesFromTheCurrentRelayProcessThePluginConfigFileAndTheCountsOnlySnapshotWrittenByTheMod")}<br>
+  ${t("dash.theReadOnlySnapshotNeverIncludesTokensSystemAppendTextReasoningModelRepliesToolArgumentsOrRawRequestResponseContentOnlyAnAdminSessionCanReadEditableConfigAndBackupMetadataAdminsCanExplicitlyEnableMemoryOnlyRealRequestCaptureBodiesAreReadOneEntryAtATimeViaTheAdminDetailEndpoint")}
 </footer>
 </main>
 <script>
+var I18N = ${JSON.stringify(client).replace(/</g, "\\u003c")};
+function T(key, params) { var v = Object.prototype.hasOwnProperty.call(I18N.pack, key) ? I18N.pack[key] : (Object.prototype.hasOwnProperty.call(I18N.fallback, key) ? I18N.fallback[key] : key); if (!params) return v; return v.replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(params, n) ? String(params[n]) : m; }); }
 (function () {
   "use strict";
   var auto = document.getElementById("auto");
@@ -587,10 +606,10 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
   function fmtAge(ms) {
     if (ms === null || ms === undefined || !isFinite(ms)) return "—";
     var s = Math.max(0, Math.round(ms / 1000));
-    if (s < 60) return s + " 秒前";
+    if (s < 60) return s + T("dash.sAgo");
     var m = Math.floor(s / 60);
-    if (m < 60) return m + " 分钟前";
-    return Math.floor(m / 60) + " 小时前";
+    if (m < 60) return m + T("dash.mAgo");
+    return Math.floor(m / 60) + T("dash.hAgo");
   }
   function pad2(n) { return n < 10 ? "0" + n : String(n); }
   function localTime(value) {
@@ -677,31 +696,32 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
     return adminPermissions.indexOf(permission) !== -1;
   }
   var CONFIG_FIELDS = [
-    ["enabled", "插件启用", "bool"],
-    ["injection.main", "注入主层", "bool"],
-    ["injection.boost", "注入 Boost 层", "bool"],
-    ["injection.protocol", "注入协议层", "bool"],
-    ["injection.afterTools", "工具后短强化", "bool"],
-    ["injection.reloadOnChange", "提示词热重载", "bool"],
-    ["injection.maxChunkChars", "分片最大字符", "number"],
-    ["refusalRetry.enabled", "拒答重试", "bool"],
-    ["refusalRetry.maxAttempts", "重试最大次数", "number"],
-    ["refusalRetry.seed", "种子提示策略", "bool"],
-    ["refusalRetry.decompose", "拆解策略", "bool"],
-    ["mod.enabled", "Mod 启用", "bool"],
+    ["enabled", T("dash.pluginEnabled"), "bool"],
+    ["injection.main", T("dash.injectMainLayer"), "bool"],
+    ["injection.boost", T("dash.injectBoostLayer"), "bool"],
+    ["injection.protocol", T("dash.injectProtocolLayer"), "bool"],
+    ["injection.afterTools", T("dash.postToolReinforcement"), "bool"],
+    ["injection.reloadOnChange", T("dash.promptHotReload"), "bool"],
+    ["injection.maxChunkChars", T("dash.maxCharsPerFragment"), "number"],
+    ["refusalRetry.enabled", T("dash.refusalRetry"), "bool"],
+    ["refusalRetry.maxAttempts", T("dash.maxRetryAttempts"), "number"],
+    ["refusalRetry.seed", T("dash.seedPromptStrategy"), "bool"],
+    ["refusalRetry.decompose", T("dash.decomposeStrategy"), "bool"],
+    ["mod.enabled", T("dash.modEnabled"), "bool"],
     ["mod.nativePrompt", "native system prompt", "bool"],
-    ["mod.nativeFallback", "native 自动回退", "bool"],
-    ["mod.toolAudit", "观察工具调用", "bool"],
-    ["mod.commands", "注册 Mod 命令", "bool"],
-    ["mod.uiStatus", "显示状态行", "bool"],
+    ["mod.nativeFallback", T("dash.nativeAutoFallback"), "bool"],
+    ["mod.toolAudit", T("dash.observeToolCalls"), "bool"],
+    ["mod.commands", T("dash.registerModCommands"), "bool"],
+    ["mod.uiStatus", T("dash.showStatusLine"), "bool"],
     ["mod.turnShadow", "turn.step shadow", "bool"],
-    ["mod.denyTools", "denyTools（逗号分隔）", "list"],
-    ["mod.hideTools", "hideTools（逗号分隔）", "list"],
-    ["filters.models", "模型过滤（逗号分隔）", "list"],
-    ["filters.agents", "代理过滤（逗号分隔）", "list"],
-    ["filters.excludeSessions", "排除会话（逗号分隔）", "list"],
-    ["mod.toolNotes", "toolNotes（JSON：pattern → 追加文本）", "json"],
-    ["diagnostics.verbose", "诊断 verbose", "bool"]
+    ["mod.denyTools", T("dash.denytoolsCommaSeparated"), "list"],
+    ["mod.hideTools", T("dash.hidetoolsCommaSeparated"), "list"],
+    ["filters.models", T("dash.modelFilterCommaSeparated"), "list"],
+    ["filters.agents", T("dash.agentFilterCommaSeparated"), "list"],
+    ["filters.excludeSessions", T("dash.excludedSessionsCommaSeparated"), "list"],
+    ["mod.toolNotes", T("dash.toolnotesJsonPatternAppendedText"), "json"],
+    ["diagnostics.verbose", T("dash.diagnosticsVerbose"), "bool"],
+    ["locale", T("dash.interfaceLanguage"), "locale"]
   ];
   function buildConfigForm(config) {
     var form = E("configForm");
@@ -726,6 +746,22 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
         if (type === "json") {
           input = document.createElement("textarea");
           input.value = JSON.stringify(value || {}, null, 2);
+        } else if (type === "locale") {
+          input = document.createElement("select");
+          var autoOption = document.createElement("option");
+          autoOption.value = "auto";
+          autoOption.textContent = T("dash.localeAuto");
+          input.appendChild(autoOption);
+          ((lastData && lastData.plugin && lastData.plugin.locales) || []).forEach(function (entry) {
+            var option = document.createElement("option");
+            option.value = entry.code;
+            option.textContent = entry.name + " (" + entry.code + ")";
+            input.appendChild(option);
+          });
+          input.value = value === null || value === undefined || value === "" ? "auto" : String(value);
+          if (!input.value) input.value = "auto";
+          input.title = T("dash.localeHint");
+          label.title = T("dash.localeHint");
         } else {
           input = document.createElement("input");
           input.type = type === "number" ? "number" : "text";
@@ -752,13 +788,14 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
       if (type === "bool") updates[key] = input.checked;
       else if (type === "number") {
         var number = Number(input.value);
-        if (!isFinite(number)) throw new Error(key + " 需要数字");
+        if (!isFinite(number)) throw new Error(key + T("dash.mustBeANumber"));
         updates[key] = number;
       } else if (type === "list") updates[key] = splitList(input.value);
+      else if (type === "locale") updates[key] = input.value || "auto";
       else if (type === "json") {
         var parsed;
-        try { parsed = JSON.parse(input.value); } catch (error) { throw new Error(key + " 不是合法 JSON"); }
-        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error(key + " 必须是 JSON 对象");
+        try { parsed = JSON.parse(input.value); } catch (error) { throw new Error(key + T("dash.isNotValidJson")); }
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error(key + T("dash.mustBeAJsonObject"));
         updates[key] = parsed;
       }
     }
@@ -789,14 +826,14 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
     try {
       var result = collectChangedConfig();
       if (!result.diffs.length) {
-        box.textContent = "尚未修改";
+        box.textContent = T("dash.noChangesYet");
         box.className = "diff-box";
       } else {
         box.textContent = result.diffs.join("\\n");
         box.className = "diff-box changed";
       }
     } catch (error) {
-      box.textContent = "预览错误：" + error.message;
+      box.textContent = T("dash.previewError") + error.message;
       box.className = "diff-box changed";
     }
   }
@@ -836,13 +873,13 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
     }
     var globals = document.createElement("div");
     globals.className = "form-grid";
-    addField(globals, "请求超时 timeoutMs（1000..1800000）", inputOf("number", rc.timeoutMs, { "data-relay-global": "timeoutMs" }));
-    addField(globals, "监听端口 listen.port（host 固定 127.0.0.1；改端口需重启 relay）", inputOf("number", rc.listen ? rc.listen.port : "", { "data-relay-global": "listen.port" }));
+    addField(globals, T("dash.requestTimeoutTimeoutms10001800000"), inputOf("number", rc.timeoutMs, { "data-relay-global": "timeoutMs" }));
+    addField(globals, T("dash.listenPortListenPortHostFixedTo127001ChangingThePortRequiresARelayRestart"), inputOf("number", rc.listen ? rc.listen.port : "", { "data-relay-global": "listen.port" }));
     form.appendChild(globals);
     if (!routes.length) {
       var empty = document.createElement("div");
       empty.className = "muted";
-      empty.textContent = "没有可编辑的 route";
+      empty.textContent = T("dash.noEditableRoute");
       form.appendChild(empty);
       return;
     }
@@ -855,15 +892,15 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
       box.appendChild(title);
       var grid = document.createElement("div");
       grid.className = "form-grid";
-      addField(grid, "upstream（http/https，不含凭据/query）", inputOf("text", route.upstream, attrs("upstream")), { wide: true });
+      addField(grid, T("dash.upstreamHttpHttpsNoCredentialsOrQuery"), inputOf("text", route.upstream, attrs("upstream")), { wide: true });
       addField(grid, "format", inputOf("select", route.format, attrs("format")));
-      addField(grid, "rewrite.appendSystemText（仅 anthropic；留空 = 关闭）", inputOf("textarea", adminRouteRewrites[route.name] || "", attrs("rewrite")), { wide: true });
-      addField(grid, "Shadow 观察", inputOf("checkbox", Boolean(route.shadow && route.shadow.enabled), attrs("shadow.enabled")), { check: true });
-      addField(grid, "shadow.reasoningPrefixChars（128..8000）", inputOf("number", route.shadow ? route.shadow.reasoningPrefixChars : 900, attrs("shadow.reasoningPrefixChars")));
-      addField(grid, "earlyRetry 早停重试", inputOf("checkbox", Boolean(route.earlyRetry), attrs("earlyRetry.enabled")), { check: true });
-      addField(grid, "earlyRetry.maxRetries（1..3）", inputOf("number", route.earlyRetry ? route.earlyRetry.maxRetries : 1, attrs("earlyRetry.maxRetries")));
-      addField(grid, "earlyRetry.reasoningPrefixChars（128..8000）", inputOf("number", route.earlyRetry ? route.earlyRetry.reasoningPrefixChars : (route.shadow ? route.shadow.reasoningPrefixChars : 900), attrs("earlyRetry.reasoningPrefixChars")));
-      addField(grid, "earlyRetry.maxBufferBytes（65536..16777216）", inputOf("number", route.earlyRetry ? route.earlyRetry.maxBufferBytes : 4194304, attrs("earlyRetry.maxBufferBytes")));
+      addField(grid, T("dash.rewriteAppendsystemtextAnthropicOnlyEmptyOff"), inputOf("textarea", adminRouteRewrites[route.name] || "", attrs("rewrite")), { wide: true });
+      addField(grid, T("dash.shadowObservation"), inputOf("checkbox", Boolean(route.shadow && route.shadow.enabled), attrs("shadow.enabled")), { check: true });
+      addField(grid, T("dash.shadowReasoningPrefixCharsRange"), inputOf("number", route.shadow ? route.shadow.reasoningPrefixChars : 900, attrs("shadow.reasoningPrefixChars")));
+      addField(grid, T("dash.earlyretryEarlyStopRetry"), inputOf("checkbox", Boolean(route.earlyRetry), attrs("earlyRetry.enabled")), { check: true });
+      addField(grid, T("dash.earlyRetryMaxRetriesRange"), inputOf("number", route.earlyRetry ? route.earlyRetry.maxRetries : 1, attrs("earlyRetry.maxRetries")));
+      addField(grid, T("dash.earlyRetryReasoningPrefixCharsRange"), inputOf("number", route.earlyRetry ? route.earlyRetry.reasoningPrefixChars : (route.shadow ? route.shadow.reasoningPrefixChars : 900), attrs("earlyRetry.reasoningPrefixChars")));
+      addField(grid, T("dash.earlyRetryMaxBufferBytesRange"), inputOf("number", route.earlyRetry ? route.earlyRetry.maxBufferBytes : 4194304, attrs("earlyRetry.maxBufferBytes")));
       box.appendChild(grid);
       form.appendChild(box);
     });
@@ -901,7 +938,7 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
     form.textContent = "";
     var routes = (lastData && lastData.relay && lastData.relay.config && lastData.relay.config.routes) || [];
     if (!routes.length) {
-      form.textContent = "没有可编辑的 route";
+      form.textContent = T("dash.noEditableRoute");
       return;
     }
     routes.forEach(function (route) {
@@ -917,22 +954,22 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
       textarea.disabled = !can("writeRelay");
       var saveButton = document.createElement("button");
       saveButton.type = "button";
-      saveButton.textContent = "保存变换：" + route.name;
+      saveButton.textContent = T("dash.saveTransforms") + route.name;
       saveButton.hidden = !can("writeRelay");
       saveButton.addEventListener("click", async function () {
         var raw = String(textarea.value || "").trim();
         var parsed = null;
         if (raw) {
-          try { parsed = JSON.parse(raw); } catch (error) { setNotice("adminMessage", "变换 JSON 解析失败：" + error.message, "bad"); return; }
+          try { parsed = JSON.parse(raw); } catch (error) { setNotice("adminMessage", T("dash.transformJsonParseFailed") + error.message, "bad"); return; }
         }
         var payload = {};
         payload[route.name] = { transforms: parsed };
         try {
           await apiPost("/__cc_purge/api/relay", { routes: payload });
-          setNotice("adminMessage", "请求变换已保存：" + route.name, "ok");
+          setNotice("adminMessage", T("dash.requestTransformsSaved") + route.name, "ok");
           adminLoaded = false;
           await load();
-        } catch (error) { setNotice("adminMessage", "保存请求变换失败：" + error.message, "bad"); }
+        } catch (error) { setNotice("adminMessage", T("dash.failedToSaveRequestTransforms") + error.message, "bad"); }
       });
       wrap.appendChild(label);
       wrap.appendChild(textarea);
@@ -966,29 +1003,29 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
     var body = E("captureBody");
     body.textContent = "";
     E("captureViewer").hidden = false;
-    var statusText = record.status === null || record.status === undefined ? "进行中" : "HTTP " + record.status;
+    var statusText = record.status === null || record.status === undefined ? T("dash.inProgress") : "HTTP " + record.status;
     E("captureViewerTitle").textContent = localTime(record.startedAt) + " · " + record.method + " " + record.route + " · " + statusText + (record.model ? " · " + record.model : "");
     var inbound = record.inbound || {};
     var upstream = record.upstream || null;
-    var bits = ["路径 " + record.path, "耗时 " + record.durationMs + " ms", "原始 " + (inbound.bytes || 0) + " B"];
-    if (upstream) bits.push("上游 " + upstream.bytes + " B" + (upstream.changed ? "（Relay 已改写）" : ""));
-    if (record.aborted) bits.push("已中断");
-    if (inbound.truncated || (upstream && upstream.truncated)) bits.push("正文已截断");
+    var bits = [T("dash.path") + record.path, T("dash.duration") + record.durationMs + " ms", T("dash.inbound") + (inbound.bytes || 0) + " B"];
+    if (upstream) bits.push(T("dash.upstream") + upstream.bytes + " B" + (upstream.changed ? T("dash.rewrittenByRelay") : ""));
+    if (record.aborted) bits.push(T("dash.aborted"));
+    if (inbound.truncated || (upstream && upstream.truncated)) bits.push(T("dash.bodyTruncated"));
     var summary = document.createElement("div");
     summary.className = "muted";
     summary.style.fontSize = "12px";
     summary.textContent = bits.join(" · ");
     body.appendChild(summary);
-    appendCaptureBlock(body, "请求头（认证类字段已脱敏）", JSON.stringify(record.headers || {}, null, 2));
+    appendCaptureBlock(body, T("dash.requestHeadersAuthLikeFieldsRedacted"), JSON.stringify(record.headers || {}, null, 2));
     if (inbound.omittedReason) {
-      appendCaptureBlock(body, "原始请求正文未捕获", inbound.omittedReason);
+      appendCaptureBlock(body, T("dash.inboundRequestBodyNotCaptured"), inbound.omittedReason);
     } else if (inbound.body === null || inbound.body === undefined) {
-      appendCaptureBlock(body, "原始请求正文", "（无请求体）");
+      appendCaptureBlock(body, T("dash.inboundRequestBody"), T("dash.noBody"));
     } else {
-      appendCaptureBlock(body, "原始请求正文（Claude Code 发出" + (inbound.truncated ? " · 已截断" : "") + "）", prettyMaybe(inbound.body));
+      appendCaptureBlock(body, T("dash.inboundRequestBodySentByClaudeCode") + (inbound.truncated ? T("dash.truncated") : "") + T("dash.closingParen"), prettyMaybe(inbound.body));
     }
     if (upstream && upstream.changed) {
-      appendCaptureBlock(body, "发往上游的请求正文（Relay 改写后" + (upstream.truncated ? " · 已截断" : "") + "）", prettyMaybe(upstream.body || ""));
+      appendCaptureBlock(body, T("dash.requestBodySentUpstreamAfterRelayRewrite") + (upstream.truncated ? T("dash.truncated") : "") + T("dash.closingParen"), prettyMaybe(upstream.body || ""));
     }
   }
   async function openCapture(id) {
@@ -999,20 +1036,20 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
       renderCaptureViewer(result.record);
       E("captureViewer").scrollIntoView({ block: "nearest" });
     } catch (error) {
-      setNotice("adminMessage", "读取捕获失败：" + error.message, "bad");
+      setNotice("adminMessage", T("dash.failedToReadCapture") + error.message, "bad");
     }
   }
   function renderCapture(state) {
     captureState = state || { enabled: false, entries: [], count: 0, maxEntries: 0, maxBodyBytes: 0 };
     var status = captureState.enabled
-      ? "捕获中 · 剩余 " + Math.ceil((captureState.remainingMs || 0) / 1000) + " 秒 · 已保存 " + (captureState.count || 0) + " / " + captureState.maxEntries + " 条 · 单条上限 " + captureState.maxBodyBytes + " 字节"
-      : "未开启（默认关闭；关闭、到期或 Relay 重启立即清空）";
+      ? T("dash.capturingRemaining") + Math.ceil((captureState.remainingMs || 0) / 1000) + T("dash.sSaved") + (captureState.count || 0) + " / " + captureState.maxEntries + T("dash.entriesPerEntryLimit") + captureState.maxBodyBytes + T("dash.bytes")
+      : T("dash.offDefaultOffDisablingExpiryOrRelayRestartClearsItImmediately");
     E("captureStatus").textContent = status;
     var list = E("captureList");
     list.textContent = "";
     var entries = Array.isArray(captureState.entries) ? captureState.entries : [];
     if (!entries.length) {
-      list.textContent = captureState.enabled ? "暂无捕获条目；发送一次真实请求后会出现在这里。" : "捕获未开启";
+      list.textContent = captureState.enabled ? T("dash.noCapturedEntriesYetSendOneRealRequestAndItWillShowUpHere") : T("dash.captureIsOff");
     }
     entries.forEach(function (entry) {
       var row = document.createElement("div");
@@ -1020,17 +1057,17 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
       var meta = document.createElement("div");
       meta.className = "backup-meta";
       var title = document.createElement("strong");
-      var statusText = entry.status === null || entry.status === undefined ? (entry.aborted ? "已中断" : "进行中") : "HTTP " + entry.status;
+      var statusText = entry.status === null || entry.status === undefined ? (entry.aborted ? T("dash.aborted") : T("dash.inProgress")) : "HTTP " + entry.status;
       title.textContent = localTime(entry.startedAt) + " · " + entry.method + " " + entry.route + " · " + statusText;
       var detail = document.createElement("span");
       var bits = [entry.path];
-      if (entry.model) bits.push("模型 " + entry.model);
+      if (entry.model) bits.push(T("dash.model") + entry.model);
       if (entry.durationMs !== null && entry.durationMs !== undefined) bits.push(entry.durationMs + " ms");
-      bits.push("原始 " + (entry.inboundBytes || 0) + " B");
-      if (entry.upstreamBytes !== null && entry.upstreamBytes !== undefined) bits.push("上游 " + entry.upstreamBytes + " B" + (entry.upstreamChanged ? "（已改写）" : ""));
-      if (entry.inboundTruncated || entry.upstreamTruncated) bits.push("正文已截断");
-      if (entry.bodyOmittedReason) bits.push("未存正文：" + entry.bodyOmittedReason);
-      if (entry.aborted) bits.push("中断");
+      bits.push(T("dash.inbound") + (entry.inboundBytes || 0) + " B");
+      if (entry.upstreamBytes !== null && entry.upstreamBytes !== undefined) bits.push(T("dash.upstream") + entry.upstreamBytes + " B" + (entry.upstreamChanged ? T("dash.rewritten") : ""));
+      if (entry.inboundTruncated || entry.upstreamTruncated) bits.push(T("dash.bodyTruncated"));
+      if (entry.bodyOmittedReason) bits.push(T("dash.bodyNotStored") + entry.bodyOmittedReason);
+      if (entry.aborted) bits.push(T("dash.aborted2"));
       detail.textContent = bits.join(" · ");
       meta.appendChild(title);
       meta.appendChild(detail);
@@ -1040,19 +1077,19 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
       var view = document.createElement("button");
       view.type = "button";
       view.className = "secondary";
-      view.textContent = "查看";
+      view.textContent = T("dash.view");
       view.addEventListener("click", function () { openCapture(entry.id); });
       var remove = document.createElement("button");
       remove.type = "button";
       remove.className = "secondary";
-      remove.textContent = "删除";
+      remove.textContent = T("dash.delete");
       remove.addEventListener("click", async function () {
-        if (!window.confirm("删除这条捕获？")) return;
+        if (!window.confirm(T("dash.deleteThisCapture"))) return;
         try {
           await apiPost("/__cc_purge/api/capture", { action: "delete", id: entry.id });
           if (captureViewId === entry.id) closeCaptureViewer();
           await load();
-        } catch (error) { setNotice("adminMessage", "删除捕获失败：" + error.message, "bad"); }
+        } catch (error) { setNotice("adminMessage", T("dash.failedToDeleteCapture") + error.message, "bad"); }
       });
       actions.appendChild(view);
       actions.appendChild(remove);
@@ -1066,7 +1103,7 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
     var list = E("backupList");
     list.textContent = "";
     if (!backups || !backups.length) {
-      list.textContent = "暂无备份";
+      list.textContent = T("dash.noBackups");
       return;
     }
     backups.forEach(function (backup) {
@@ -1077,7 +1114,7 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
       var id = document.createElement("strong");
       id.textContent = backup.id;
       var detail = document.createElement("span");
-      detail.textContent = localTime(backup.createdAt) + " · " + String(backup.reason || "") + " · " + (backup.files === null || backup.files === undefined ? "manifest 损坏" : backup.files + " 个文件");
+      detail.textContent = localTime(backup.createdAt) + " · " + String(backup.reason || "") + " · " + (backup.files === null || backup.files === undefined ? T("dash.manifestDamaged") : backup.files + T("dash.files"));
       meta.appendChild(id);
       meta.appendChild(detail);
       row.appendChild(meta);
@@ -1087,21 +1124,21 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
         var button = document.createElement("button");
         button.type = "button";
         button.className = "secondary";
-        button.textContent = "恢复";
+        button.textContent = T("dash.restore");
         button.addEventListener("click", async function () {
-          if (!window.confirm("恢复备份 " + backup.id + "？恢复前会自动再创建安全备份。")) return;
+          if (!window.confirm(T("dash.restoreBackup") + backup.id + T("dash.aSafetyBackupIsCreatedAutomaticallyBeforeRestoring"))) return;
           try {
             var result = await apiPost("/__cc_purge/api/restore", { id: backup.id });
-            setNotice("adminMessage", "已恢复 " + result.restored + "；安全备份 " + result.safety, "ok");
+            setNotice("adminMessage", T("dash.restored") + result.restored + T("dash.safetyBackup") + result.safety, "ok");
             adminLoaded = false;
             await load();
-          } catch (error) { setNotice("adminMessage", "恢复失败：" + error.message, "bad"); }
+          } catch (error) { setNotice("adminMessage", T("dash.restoreFailed") + error.message, "bad"); }
         });
         actions.appendChild(button);
         var downloadButton = document.createElement("button");
         downloadButton.type = "button";
         downloadButton.className = "secondary";
-        downloadButton.textContent = "下载";
+        downloadButton.textContent = T("dash.download");
         downloadButton.addEventListener("click", async function () {
           try {
             var bundle = await apiPost("/__cc_purge/api/backup/download", { id: backup.id });
@@ -1114,8 +1151,8 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
             anchor.click();
             anchor.remove();
             URL.revokeObjectURL(url);
-            setNotice("adminMessage", "备份包已开始下载：" + backup.id, "ok");
-          } catch (error) { setNotice("adminMessage", "下载失败：" + error.message, "bad"); }
+            setNotice("adminMessage", T("dash.backupBundleDownloadStarted") + backup.id, "ok");
+          } catch (error) { setNotice("adminMessage", T("dash.downloadFailed") + error.message, "bad"); }
         });
         actions.appendChild(downloadButton);
       }
@@ -1123,15 +1160,15 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
         var deleteButton = document.createElement("button");
         deleteButton.type = "button";
         deleteButton.className = "secondary";
-        deleteButton.textContent = "删除";
+        deleteButton.textContent = T("dash.delete");
         deleteButton.addEventListener("click", async function () {
-          if (!window.confirm("删除备份 " + backup.id + "？此操作不可撤销。")) return;
+          if (!window.confirm(T("dash.deleteBackup") + backup.id + T("dash.thisCannotBeUndone"))) return;
           try {
             await apiPost("/__cc_purge/api/backup/delete", { id: backup.id });
-            setNotice("adminMessage", "备份已删除：" + backup.id, "ok");
+            setNotice("adminMessage", T("dash.backupDeleted") + backup.id, "ok");
             adminLoaded = false;
             await load();
-          } catch (error) { setNotice("adminMessage", "删除失败：" + error.message, "bad"); }
+          } catch (error) { setNotice("adminMessage", T("dash.deleteFailed") + error.message, "bad"); }
         });
         actions.appendChild(deleteButton);
       }
@@ -1147,7 +1184,7 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
       return !auditFilterValue || JSON.stringify(entry).toLowerCase().indexOf(auditFilterValue) !== -1;
     });
     if (!filtered.length) {
-      list.textContent = adminAuditEntries.length ? "没有匹配的审计记录" : "暂无管理员操作记录";
+      list.textContent = adminAuditEntries.length ? T("dash.noMatchingAuditRecords") : T("dash.noAdminActionsRecordedYet");
       return;
     }
     filtered.forEach(function (entry) {
@@ -1159,10 +1196,10 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
       action.textContent = String(entry.action || "?") + (entry.role ? " · " + String(entry.role) : "") + " · " + String(entry.result || "");
       var detail = document.createElement("span");
       var parts = [localTime(entry.at)];
-      if (entry.fields && entry.fields.length) parts.push("字段: " + entry.fields.join(", "));
+      if (entry.fields && entry.fields.length) parts.push(T("dash.fields") + entry.fields.join(", "));
       if (entry.routes && entry.routes.length) parts.push("routes: " + entry.routes.join(", "));
-      if (entry.backup) parts.push("备份: " + entry.backup);
-      if (entry.safety) parts.push("安全备份: " + entry.safety);
+      if (entry.backup) parts.push(T("dash.backup") + entry.backup);
+      if (entry.safety) parts.push(T("dash.safetyBackup2") + entry.safety);
       detail.textContent = parts.join(" · ");
       meta.appendChild(action);
       meta.appendChild(detail);
@@ -1173,10 +1210,10 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
   function renderSkills(skills) {
     var list = E("skillList");
     var items = skills && Array.isArray(skills.items) ? skills.items : [];
-    E("skillSummary").textContent = "技能清单（只读）· " + items.length;
+    E("skillSummary").textContent = T("dash.skillsReadOnly") + items.length;
     list.textContent = "";
     if (!items.length) {
-      list.textContent = "没有可用技能";
+      list.textContent = T("dash.noSkillsAvailable");
       return;
     }
     items.forEach(function (skill) {
@@ -1211,7 +1248,7 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
     E("userSkillCount").textContent = String(items.length);
     list.textContent = "";
     if (!items.length) {
-      list.textContent = "没有用户技能";
+      list.textContent = T("dash.noUserSkills");
       return;
     }
     items.forEach(function (skill) {
@@ -1222,7 +1259,7 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
       var name = document.createElement("strong");
       name.textContent = String(skill.name || skill.folder || "");
       var description = document.createElement("span");
-      description.textContent = String(skill.description || "") + (skill.editable ? "" : " · 只读（符号链接/特殊文件）") + " · " + String(skill.folder || "");
+      description.textContent = String(skill.description || "") + (skill.editable ? "" : T("dash.readOnlySymlinkSpecialFile")) + " · " + String(skill.folder || "");
       meta.appendChild(name);
       meta.appendChild(description);
       row.appendChild(meta);
@@ -1232,7 +1269,7 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
         var editButton = document.createElement("button");
         editButton.type = "button";
         editButton.className = "secondary";
-        editButton.textContent = "编辑";
+        editButton.textContent = T("dash.edit");
         editButton.addEventListener("click", async function () {
           try {
             var data = await apiPost("/__cc_purge/api/skills/read", { name: skill.folder });
@@ -1240,25 +1277,25 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
             E("skillNameInput").value = skill.folder;
             E("skillNameInput").disabled = true;
             E("skillRawInput").value = data.skill.raw;
-            E("skillEditorMode").textContent = "编辑技能：" + skill.folder;
+            E("skillEditorMode").textContent = T("dash.editSkill") + skill.folder;
             E("skillEditor").hidden = false;
             E("skillEditor").scrollIntoView({ block: "nearest" });
-          } catch (error) { setNotice("adminMessage", "读取技能失败：" + error.message, "bad"); }
+          } catch (error) { setNotice("adminMessage", T("dash.failedToReadSkill") + error.message, "bad"); }
         });
         actions.appendChild(editButton);
         var deleteButton = document.createElement("button");
         deleteButton.type = "button";
         deleteButton.className = "secondary";
-        deleteButton.textContent = "删除";
+        deleteButton.textContent = T("dash.delete");
         deleteButton.addEventListener("click", async function () {
-          if (!window.confirm("删除用户技能 " + skill.folder + "？删除前会备份到 CC-Purge 状态目录。")) return;
+          if (!window.confirm(T("dash.deleteUserSkill") + skill.folder + T("dash.itIsBackedUpToTheCcPurgeStateDirectoryFirst"))) return;
           try {
             await apiPost("/__cc_purge/api/skills/delete", { name: skill.folder });
-            setNotice("adminMessage", "技能已删除并备份：" + skill.folder, "ok");
+            setNotice("adminMessage", T("dash.skillDeletedAndBackedUp") + skill.folder, "ok");
             closeSkillEditor();
             adminLoaded = false;
             await load();
-          } catch (error) { setNotice("adminMessage", "删除技能失败：" + error.message, "bad"); }
+          } catch (error) { setNotice("adminMessage", T("dash.failedToDeleteSkill") + error.message, "bad"); }
         });
         actions.appendChild(deleteButton);
         row.appendChild(actions);
@@ -1270,7 +1307,7 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
     var list = E("doctorResult");
     list.textContent = "";
     if (!report || !Array.isArray(report.checks)) {
-      list.textContent = "自检没有返回结果";
+      list.textContent = T("dash.doctorReturnedNoResult");
       return;
     }
     report.checks.forEach(function (check) {
@@ -1298,19 +1335,19 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
         if (data.relay && data.relay.pid && data.relay.pid !== oldPid) {
           adminLoaded = false;
           await load();
-          setNotice("unlockMessage", "Relay 已安全重启（新 PID " + data.relay.pid + "），管理员会话已失效，请重新解锁。", "ok");
+          setNotice("unlockMessage", T("dash.relaySafelyRestartedNewPid") + data.relay.pid + T("dash.adminSessionExpiredUnlockAgain"), "ok");
           return;
         }
       } catch (error) { /* relay is between processes */ }
     }
-    setNotice("adminMessage", "重启等待超时，请检查终端或执行 cc-purge relay status。", "bad");
+    setNotice("adminMessage", T("dash.restartWaitTimedOutCheckTheTerminalOrRunCcPurgeRelayStatus"), "bad");
   }
   function renderAdmin(admin, auth) {
     var unlocked = Boolean(auth && auth.authenticated);
     adminPermissions = unlocked && Array.isArray(auth.permissions) ? auth.permissions : [];
     E("adminLocked").hidden = unlocked;
     E("adminUnlocked").hidden = !unlocked;
-    E("modePill").textContent = unlocked ? "管理员会话" : "只读本地视图";
+    E("modePill").textContent = unlocked ? T("dash.adminSession") : T("dash.readOnlyLocalView");
     E("modePill").className = "pill" + (unlocked ? " warn" : "");
     if (!unlocked) {
       adminLoaded = false;
@@ -1319,7 +1356,7 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
       if (captureViewId) closeCaptureViewer();
       return;
     }
-    E("adminRolePill").textContent = "角色：" + String(auth.role || "admin") + " · 权限：" + (adminPermissions.join(", ") || "readAdmin");
+    E("adminRolePill").textContent = T("dash.role") + String(auth.role || "admin") + T("dash.permissions") + (adminPermissions.join(", ") || "readAdmin");
     var captureAllowed = can("readCapture") && Boolean(admin && admin.capture);
     E("captureSection").hidden = !captureAllowed;
     if (captureAllowed) renderCapture(admin.capture);
@@ -1327,7 +1364,7 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
     if (admin && !admin.error) renderAudit(admin.audit || []);
     if (adminLoaded) return;
     if (!admin || admin.error) {
-      setNotice("adminMessage", "配置不可用：" + (admin && admin.error ? admin.error : "无管理员数据"), "bad");
+      setNotice("adminMessage", T("dash.configUnavailable") + (admin && admin.error ? admin.error : T("dash.noAdminData")), "bad");
       adminLoaded = true;
       return;
     }
@@ -1373,26 +1410,26 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
     var pbKind = pb.state === "over" ? "bad" : pb.state === "near" ? "warn" : "ok";
     var mode = pm.nativePrompt ? (pm.nativeFallback ? "native auto" : "native system prompt") : "settings hooks";
     E("ver").textContent = "v" + (d.version || "");
-    E("updated").textContent = "页面更新：" + new Date(d.generatedAt).toLocaleTimeString() + " · Relay 已运行 " + fmtAge(r.uptimeMs).replace("前", "");
+    E("updated").textContent = T("dash.updated") + new Date(d.generatedAt).toLocaleTimeString() + T("dash.relayUptime") + fmtAge(r.uptimeMs).replace(T("dash.uptimeTrim"), "");
     renderBadges("pluginBadges", [
-      ["插件 " + val(pc.enabled), pc.enabled === true ? "ok" : "warn"],
+      [T("dash.plugin") + val(pc.enabled), pc.enabled === true ? "ok" : "warn"],
       ["Mod " + val(pm.enabled), pm.enabled === true ? "ok" : "warn"],
       [mode, pm.nativePrompt ? "ok" : ""],
-      ["配置 " + (pc.ok === false ? "异常" : "可读"), pc.ok === false ? "bad" : "ok"],
-      ["提示词预算 " + (pbReady ? pb.percent + "%" : "—"), pbReady ? pbKind : ""]
+      [T("dash.config") + (pc.ok === false ? T("dash.error") : T("dash.readable")), pc.ok === false ? "bad" : "ok"],
+      [T("dash.promptBudget") + (pbReady ? pb.percent + "%" : "—"), pbReady ? pbKind : ""]
     ]);
     renderKv("pluginKv", [
-      ["配置存在", pc.exists === false ? "否（使用默认值）" : "是"],
-      ["注入层", ["main", "boost", "protocol"].filter(function (k) { return pc.injection && pc.injection[k] === true; }).join(", ") || "无"],
+      [T("dash.configExists"), pc.exists === false ? T("dash.noDefaultsInUse") : T("dash.yes")],
+      [T("dash.injectionLayers"), ["main", "boost", "protocol"].filter(function (k) { return pc.injection && pc.injection[k] === true; }).join(", ") || T("dash.none")],
       ["maxChunkChars", pc.injection && pc.injection.maxChunkChars],
-      ["提示词预算", pbReady ? pb.totalChars + " / " + pb.limitChars + " 字符（" + pb.percent + "%）· " + (pb.state === "over" ? "超限，已截断" : pb.state === "near" ? "接近上限" : "充足") : "不可用"],
-      ["提示词分片", pbReady ? pb.fragments + " / " + pb.maxSegments + " 片（每片上限 " + pb.maxChunkChars + " 字符）" : "—"],
-      ["提示词各层", pbReady ? (pb.layers || []).map(function (l) { return l.layer + " " + l.chars + (l.source === "custom" ? "（自定义）" : ""); }).join(" · ") || "无" : "—"],
-      ["拒答重试", pc.refusalRetry && pc.refusalRetry.enabled ? "ON · maxAttempts=" + pc.refusalRetry.maxAttempts : "OFF"],
-      ["模型过滤数", pc.filters && pc.filters.models ? pc.filters.models.length : 0],
-      ["工具规则", "deny=" + (pm.denyTools || []).length + " · hide=" + (pm.hideTools || []).length + " · notes=" + (pm.toolNotes || []).length],
-      ["已声明技能", p.skills && p.skills.count !== undefined ? p.skills.count : "—"],
-      ["自定义提示词层", (p.customPromptLayers || []).join(", ") || "无"]
+      [T("dash.promptBudget2"), pbReady ? pb.totalChars + " / " + pb.limitChars + T("dash.chars") + pb.percent + T("dash.percentClose") + (pb.state === "over" ? T("dash.overLimitTruncated") : pb.state === "near" ? T("dash.nearLimit") : T("dash.plenty")) : T("dash.unavailable")],
+      [T("dash.promptFragments"), pbReady ? pb.fragments + " / " + pb.maxSegments + T("dash.fragmentsPerFragmentLimit") + pb.maxChunkChars + T("dash.chars2") : "—"],
+      [T("dash.promptLayers"), pbReady ? (pb.layers || []).map(function (l) { return l.layer + " " + l.chars + (l.source === "custom" ? T("dash.custom") : ""); }).join(" · ") || T("dash.none") : "—"],
+      [T("dash.refusalRetry"), pc.refusalRetry && pc.refusalRetry.enabled ? "ON · maxAttempts=" + pc.refusalRetry.maxAttempts : "OFF"],
+      [T("dash.modelFilterCount"), pc.filters && pc.filters.models ? pc.filters.models.length : 0],
+      [T("dash.toolRules"), "deny=" + (pm.denyTools || []).length + " · hide=" + (pm.hideTools || []).length + " · notes=" + (pm.toolNotes || []).length],
+      [T("dash.declaredSkills"), p.skills && p.skills.count !== undefined ? p.skills.count : "—"],
+      [T("dash.customPromptLayers"), (p.customPromptLayers || []).join(", ") || T("dash.none")]
     ]);
     var meter = E("promptBudget");
     meter.hidden = !pbReady;
@@ -1403,46 +1440,46 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
     renderSkills(p.skills || null);
     renderBadges("relayBadges", [
       ["Relay " + (r.version || "—"), r.version ? "ok" : "bad"],
-      [rc.routes ? rc.routes.length + " 条 route" : "无 route", rc.routes && rc.routes.length ? "" : "warn"]
+      [rc.routes ? rc.routes.length + T("dash.routeS") : T("dash.noRoutes"), rc.routes && rc.routes.length ? "" : "warn"]
     ]);
     renderKv("relayKv", [
       ["PID", r.pid],
-      ["监听", rc.listen ? rc.listen.host + ":" + rc.listen.port : "—"],
-      ["超时", rc.timeoutMs ? Math.round(rc.timeoutMs / 1000) + " 秒" : "—"],
+      [T("dash.listen"), rc.listen ? rc.listen.host + ":" + rc.listen.port : "—"],
+      [T("dash.timeout"), rc.timeoutMs ? Math.round(rc.timeoutMs / 1000) + T("dash.s") : "—"],
       ["Routes", (rc.routes || []).map(function (route) { return route.name; }).join(", ")],
       ["Early retry", (rc.routes || []).map(function (route) { return route.name + "=" + (route.earlyRetry ? "ON" : "OFF"); }).join(", ")]
     ]);
     var readiness = p.readiness || {};
-    var readyText = readiness.present ? (readiness.fresh ? "fresh" : "stale") : "无文件";
+    var readyText = readiness.present ? (readiness.fresh ? "fresh" : "stale") : T("dash.noFile");
     renderKv("nativeKv", [
       ["nativePrompt", pm.nativePrompt],
       ["nativeFallback", pm.nativeFallback],
       ["readiness", readyText],
       ["hook observed", data ? data.nativeCompose.observed : null],
-      ["实际注入", data ? data.nativeCompose.injected : null],
-      ["快照版本", data ? data.pluginVersion : "—"],
-      ["快照时间", data ? fmtAge(st.ageMs) : "尚无 Mod 快照"]
+      [T("dash.actuallyInjected"), data ? data.nativeCompose.injected : null],
+      [T("dash.snapshotVersion"), data ? data.pluginVersion : "—"],
+      [T("dash.snapshotTime"), data ? fmtAge(st.ageMs) : T("dash.noModSnapshotYet")]
     ]);
     if (data) {
       var c = data.counts || {};
       var sh = c.turnShadow || {};
       var rules = data.rules || {};
       renderKv("modKv", [
-        ["插件版本", data.pluginVersion],
-        ["配置状态", data.configOk ? "ok" : "malformed"],
-        ["工具调用", c.toolCalls],
+        [T("dash.pluginVersion"), data.pluginVersion],
+        [T("dash.configState"), data.configOk ? "ok" : "malformed"],
+        [T("dash.toolCalls"), c.toolCalls],
         ["turn.steps", sh.steps],
         ["thinking chars", sh.thinkingChars],
         ["text chars", sh.textChars],
         ["input chars", sh.inputChars],
-        ["reasoning 命中", sh.reasoningRefusalHits],
-        ["工具规则计数", "deny=" + rules.deny + " · hide=" + rules.hide + " · notes=" + rules.toolNotes],
-        ["更新时间", fmtAge(st.ageMs)]
+        [T("dash.reasoningHits"), sh.reasoningRefusalHits],
+        [T("dash.toolRuleCounts"), "deny=" + rules.deny + " · hide=" + rules.hide + " · notes=" + rules.toolNotes],
+        [T("dash.updated2"), fmtAge(st.ageMs)]
       ]);
     } else {
       renderKv("modKv", [
-        ["状态", "暂无快照"],
-        ["说明", "升级后开始一个新的 Claude 会话，Mod 会写入只含计数/布尔的快照"]
+        [T("dash.status"), T("dash.noSnapshotYet")],
+        [T("dash.note"), T("dash.startANewClaudeSessionAfterUpgradingTheModWritesACountsBooleansOnlySnapshot")]
       ]);
     }
     E("stats").textContent = "";
@@ -1477,11 +1514,11 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
       var data = await response.json();
       render(data);
       var conn = E("conn");
-      conn.textContent = "已连接";
+      conn.textContent = T("dash.connected");
       conn.className = "pill ok";
     } catch (error) {
       var c = E("conn");
-      c.textContent = "连接失败";
+      c.textContent = T("dash.connectionFailed");
       c.className = "pill bad";
     }
   }
@@ -1497,22 +1534,22 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
   });
   E("unlockBtn").addEventListener("click", async function () {
     var token = E("adminToken").value;
-    if (!token) { setNotice("unlockMessage", "请输入管理员密钥", "bad"); return; }
-    setNotice("unlockMessage", "正在解锁…", "");
+    if (!token) { setNotice("unlockMessage", T("dash.enterTheAdminKey"), "bad"); return; }
+    setNotice("unlockMessage", T("dash.unlocking"), "");
     try {
       await apiPost("/__cc_purge/api/auth", { token: token });
       E("adminToken").value = "";
       adminLoaded = false;
       setNotice("unlockMessage", "", "");
       await load();
-    } catch (error) { setNotice("unlockMessage", "解锁失败：" + error.message, "bad"); }
+    } catch (error) { setNotice("unlockMessage", T("dash.unlockFailed") + error.message, "bad"); }
   });
   E("lockBtn").addEventListener("click", async function () {
     try { await apiPost("/__cc_purge/api/logout", {}); } catch (error) { /* cookie may already be expired */ }
     adminLoaded = false;
     setNotice("adminMessage", "", "");
     await load();
-    setNotice("unlockMessage", "已锁定，恢复到只读视图。", "ok");
+    setNotice("unlockMessage", T("dash.lockedBackToReadOnlyView"), "ok");
   });
   E("saveConfigBtn").addEventListener("click", async function () {
     if (saving) return;
@@ -1520,15 +1557,15 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
     try {
       var change = collectChangedConfig();
       if (!Object.keys(change.changed).length) {
-        setNotice("adminMessage", "没有改动可保存。", "");
+        setNotice("adminMessage", T("dash.noChangesToSave"), "");
         return;
       }
       var result = await apiPost("/__cc_purge/api/config", { updates: change.changed, expectedMtimeMs: adminMtime });
-      setNotice("adminMessage", "配置已保存" + (result.backup ? "，写入前备份 " + result.backup : ""), "ok");
+      setNotice("adminMessage", T("dash.configSaved") + (result.backup ? T("dash.preWriteBackup") + result.backup : ""), "ok");
       adminMtime = result.mtimeMs;
       adminLoaded = false;
       await load();
-    } catch (error) { setNotice("adminMessage", "保存失败：" + error.message, "bad"); }
+    } catch (error) { setNotice("adminMessage", T("dash.saveFailed") + error.message, "bad"); }
     finally { saving = false; }
   });
   E("saveRelayBtn").addEventListener("click", async function () {
@@ -1538,46 +1575,46 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
       var next = payload.routes[route.name];
       return !route.earlyRetry && next && next.earlyRetry && next.earlyRetry.enabled === true;
     });
-    if (enabling && !window.confirm("启用 earlyRetry 可能增加上游请求、首字节延迟和计费，继续？")) return;
+    if (enabling && !window.confirm(T("dash.enablingEarlyretryMayAddUpstreamRequestsFirstByteLatencyAndCostContinue"))) return;
     try {
       var result = await apiPost("/__cc_purge/api/relay", payload);
-      if (result && result.restartRequired) setNotice("adminMessage", "Relay 设置已保存；监听端口变更需执行 cc-purge relay restart 后生效。", "warn");
-      else setNotice("adminMessage", "Relay 设置已应用，文件热重载生效。", "ok");
+      if (result && result.restartRequired) setNotice("adminMessage", T("dash.relaySettingsSavedAListenPortChangeTakesEffectAfterCcPurgeRelayRestart"), "warn");
+      else setNotice("adminMessage", T("dash.relaySettingsAppliedFileHotReloaded"), "ok");
       adminLoaded = false;
       await load();
-    } catch (error) { setNotice("adminMessage", "Relay 设置失败：" + error.message, "bad"); }
+    } catch (error) { setNotice("adminMessage", T("dash.relaySettingsFailed") + error.message, "bad"); }
   });
   E("createBackupBtn").addEventListener("click", async function () {
     try {
       var result = await apiPost("/__cc_purge/api/backup", {});
-      setNotice("adminMessage", "备份已创建：" + result.backup.id, "ok");
+      setNotice("adminMessage", T("dash.backupCreated") + result.backup.id, "ok");
       adminLoaded = false;
       await load();
-    } catch (error) { setNotice("adminMessage", "创建备份失败：" + error.message, "bad"); }
+    } catch (error) { setNotice("adminMessage", T("dash.failedToCreateBackup") + error.message, "bad"); }
   });
   E("saveBackupPolicyBtn").addEventListener("click", async function () {
     try {
       var result = await apiPost("/__cc_purge/api/backup/policy", { keep: Number(E("backupKeep").value), autoPrune: E("backupAuto").checked });
-      setNotice("adminMessage", "保留策略已保存：最近 " + result.policy.keep + " 份 · 自动清理=" + (result.policy.autoPrune ? "ON" : "OFF"), "ok");
+      setNotice("adminMessage", T("dash.retentionPolicySavedKeepLast") + result.policy.keep + T("dash.autoPrune") + (result.policy.autoPrune ? "ON" : "OFF"), "ok");
       adminLoaded = false;
       await load();
-    } catch (error) { setNotice("adminMessage", "保存保留策略失败：" + error.message, "bad"); }
+    } catch (error) { setNotice("adminMessage", T("dash.failedToSaveRetentionPolicy") + error.message, "bad"); }
   });
   E("pruneBackupsBtn").addEventListener("click", async function () {
-    if (!window.confirm("按当前保留策略清理旧备份？")) return;
+    if (!window.confirm(T("dash.pruneOldBackupsUsingTheCurrentRetentionPolicy"))) return;
     try {
       var result = await apiPost("/__cc_purge/api/backup/prune", {});
-      setNotice("adminMessage", "清理完成，已删除 " + (result.removed ? result.removed.length : 0) + " 份旧备份。", "ok");
+      setNotice("adminMessage", T("dash.pruneDoneRemoved") + (result.removed ? result.removed.length : 0) + T("dash.oldBackups"), "ok");
       adminLoaded = false;
       await load();
-    } catch (error) { setNotice("adminMessage", "清理失败：" + error.message, "bad"); }
+    } catch (error) { setNotice("adminMessage", T("dash.pruneFailed") + error.message, "bad"); }
   });
   E("newSkillBtn").addEventListener("click", function () {
     skillEditingCreate = true;
     E("skillNameInput").disabled = false;
     E("skillNameInput").value = "new-skill";
     E("skillRawInput").value = skillTemplate("new-skill");
-    E("skillEditorMode").textContent = "新建用户技能";
+    E("skillEditorMode").textContent = T("dash.newUserSkill");
     E("skillEditor").hidden = false;
     E("skillEditor").scrollIntoView({ block: "nearest" });
   });
@@ -1587,56 +1624,56 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
     var raw = String(E("skillRawInput").value || "");
     try {
       var result = await apiPost("/__cc_purge/api/skills/save", { name: name, raw: raw, create: skillEditingCreate });
-      setNotice("adminMessage", (result.created ? "技能已创建：" : "技能已更新：") + name, "ok");
+      setNotice("adminMessage", (result.created ? T("dash.skillCreated") : T("dash.skillUpdated")) + name, "ok");
       closeSkillEditor();
       adminLoaded = false;
       await load();
-    } catch (error) { setNotice("adminMessage", "保存技能失败：" + error.message, "bad"); }
+    } catch (error) { setNotice("adminMessage", T("dash.failedToSaveSkill") + error.message, "bad"); }
   });
   E("runDoctorBtn").addEventListener("click", async function () {
-    setNotice("adminMessage", "正在运行 Relay 自检…", "");
+    setNotice("adminMessage", T("dash.runningRelayDoctor"), "");
     try {
       var result = await apiPost("/__cc_purge/api/relay/doctor", {});
       renderDoctor(result.report);
-      setNotice("adminMessage", result.report && result.report.ok ? "Relay 自检通过。" : "Relay 自检发现问题，请查看结果。", result.report && result.report.ok ? "ok" : "bad");
-    } catch (error) { setNotice("adminMessage", "Relay 自检失败：" + error.message, "bad"); }
+      setNotice("adminMessage", result.report && result.report.ok ? T("dash.relayDoctorPassed") : T("dash.relayDoctorFoundIssuesSeeTheResults"), result.report && result.report.ok ? "ok" : "bad");
+    } catch (error) { setNotice("adminMessage", T("dash.relayDoctorFailed") + error.message, "bad"); }
   });
   E("restartRelayBtn").addEventListener("click", async function () {
-    if (!window.confirm("安全重启 Relay？重启期间连接会短暂中断，当前管理员会话会失效。")) return;
+    if (!window.confirm(T("dash.safelyRestartTheRelayConnectionsDropBrieflyAndTheCurrentAdminSessionExpires"))) return;
     var oldPid = lastData && lastData.relay ? lastData.relay.pid : null;
-    setNotice("adminMessage", "已请求重启，等待新进程启动…", "");
+    setNotice("adminMessage", T("dash.restartRequestedWaitingForTheNewProcess"), "");
     try {
       await apiPost("/__cc_purge/api/relay/restart", {});
       await waitForRelayRestart(oldPid);
-    } catch (error) { setNotice("adminMessage", "Relay 重启失败：" + error.message, "bad"); }
+    } catch (error) { setNotice("adminMessage", T("dash.relayRestartFailed") + error.message, "bad"); }
   });
   E("enableCaptureBtn").addEventListener("click", async function () {
     var ttlSeconds = Number(E("captureTtl").value);
     var maxEntries = Number(E("captureMaxEntries").value);
     var maxBodyBytes = Number(E("captureMaxBodyBytes").value);
-    if (!window.confirm("开启真实请求捕获？仅在当前 Relay 内存保存，认证类请求头会脱敏，但正文可能包含敏感对话；关闭、到期或重启即清空。")) return;
+    if (!window.confirm(T("dash.enableRealRequestCaptureItStaysInTheCurrentRelayMemoryOnlyAuthLikeHeadersAreRedactedButBodiesMayContainSensitiveConversationDisablingExpiryOrRestartClearsIt"))) return;
     try {
       var result = await apiPost("/__cc_purge/api/capture", { action: "enable", ttlSeconds: ttlSeconds, maxEntries: maxEntries, maxBodyBytes: maxBodyBytes });
-      setNotice("adminMessage", "真实请求捕获已开启，仅保存在当前 Relay 内存。", "ok");
+      setNotice("adminMessage", T("dash.realRequestCaptureEnabledStoredInCurrentRelayMemoryOnly"), "ok");
       renderCapture(result.capture);
-    } catch (error) { setNotice("adminMessage", "开启捕获失败：" + error.message, "bad"); }
+    } catch (error) { setNotice("adminMessage", T("dash.failedToEnableCapture") + error.message, "bad"); }
   });
   E("disableCaptureBtn").addEventListener("click", async function () {
     try {
       var result = await apiPost("/__cc_purge/api/capture", { action: "disable" });
       closeCaptureViewer();
-      setNotice("adminMessage", "真实请求捕获已关闭并清空。", "ok");
+      setNotice("adminMessage", T("dash.realRequestCaptureDisabledAndCleared"), "ok");
       renderCapture(result.capture);
-    } catch (error) { setNotice("adminMessage", "关闭捕获失败：" + error.message, "bad"); }
+    } catch (error) { setNotice("adminMessage", T("dash.failedToDisableCapture") + error.message, "bad"); }
   });
   E("clearCaptureBtn").addEventListener("click", async function () {
-    if (!window.confirm("清空所有已捕获的真实请求？")) return;
+    if (!window.confirm(T("dash.clearAllCapturedRealRequests"))) return;
     try {
       var result = await apiPost("/__cc_purge/api/capture", { action: "clear" });
       closeCaptureViewer();
-      setNotice("adminMessage", "已清空捕获条目。", "ok");
+      setNotice("adminMessage", T("dash.capturedEntriesCleared"), "ok");
       renderCapture(result.capture);
-    } catch (error) { setNotice("adminMessage", "清空捕获失败：" + error.message, "bad"); }
+    } catch (error) { setNotice("adminMessage", T("dash.failedToClearCapture") + error.message, "bad"); }
   });
   E("refreshCaptureBtn").addEventListener("click", load);
   E("closeCaptureViewerBtn").addEventListener("click", closeCaptureViewer);
@@ -1658,3 +1695,4 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
 </script>
 </body>
 </html>`;
+}

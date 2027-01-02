@@ -207,6 +207,16 @@ test("i18n catalog discovers languages from disk, matches tags and falls back pr
   assert.ok(real.some((entry) => entry.code === "en" && entry.fallback));
 }));
 
+test("config locale accepts known languages and falls back to auto", () => {
+  assert.equal(DEFAULT_CONFIG.locale, "auto");
+  assert.equal(normalizeConfig({ ...DEFAULT_CONFIG, locale: "en-US" }).config.locale, "en");
+  assert.equal(normalizeConfig({ ...DEFAULT_CONFIG, locale: "zh_CN" }).config.locale, "zh-CN");
+  const bad = normalizeConfig({ ...DEFAULT_CONFIG, locale: "klingon" });
+  assert.equal(bad.config.locale, "auto");
+  assert.ok(bad.issues.some((issue) => issue.includes("locale")));
+  assert.equal(normalizeConfig({ ...DEFAULT_CONFIG, locale: 5 }).config.locale, "auto");
+});
+
 test("every symbolic t()/T() message key is translated in every locale pack", () => {
   const ccRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
   const files = [];

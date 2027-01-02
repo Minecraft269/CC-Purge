@@ -31,7 +31,8 @@ export const EDITABLE_CONFIG_KEYS = Object.freeze([
   "filters.models",
   "filters.agents",
   "filters.excludeSessions",
-  "diagnostics.verbose"
+  "diagnostics.verbose",
+  "locale"
 ]);
 const EDITABLE = new Set(EDITABLE_CONFIG_KEYS);
 const isObject = (value) => Boolean(value) && typeof value === "object" && !Array.isArray(value);
@@ -55,7 +56,8 @@ function editableView(config) {
       hideTools: [...config.mod.hideTools],
       toolNotes: { ...config.mod.toolNotes }
     },
-    diagnostics: { ...config.diagnostics }
+    diagnostics: { ...config.diagnostics },
+    locale: config.locale
   };
 }
 

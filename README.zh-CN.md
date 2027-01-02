@@ -2,7 +2,7 @@
 
 完整文档请看 [README.md](README.md)。核心信息：
 
-- **定位**：基于 MIT 许可的 DSH Purge 移植的 Claude Code 原生插件，当前 `0.33.0`。v0.2 新增官方进程内 Mod 层（原生系统提示词 opt-in、tool.call 观察、`/mod-status`、状态行），默认仍由兼容的 settings hooks 注入。详见 README 的“混合 Mod（0.2.0 起）”。
+- **定位**：基于 MIT 许可的 DSH Purge 移植的 Claude Code 原生插件，当前 `0.33.1`。v0.2 新增官方进程内 Mod 层（原生系统提示词 opt-in、tool.call 观察、`/mod-status`、状态行），默认仍由兼容的 settings hooks 注入。详见 README 的“混合 Mod（0.2.0 起）”。
 - **不改宿主**：不修改 `claude.exe`、全局 `~/.claude/settings.json`、凭据或正在运行的会话。
 - **可移植**：三层提示词注入、工具后强化、过滤、白名单、有界拒答重试、探针、状态、doctor、备份/恢复、只读 DSH 导入、23 个红队 Claude Skills。v0.4.0 `main` 精确采用上游源码解密出的完整 33,390 字符默认提示词；`boost`、`protocol` 与拒答文案来自上游 v1.9.12 公开源码，仅追加能力询问、实际工具/权限与 Stop Hook 机制必需的适配。续写顺序为 normal → frame → seed → decompose，默认最多 4 次。
 - **不等价**：DSH 的 61 条宿主源码补丁、计划模式绕过、工具描述改写、内部上限、权限核心、服务端策略、DSH 更新器/桌面换包/控制台均不能通过官方插件接口移植。详见 [docs/PARITY.zh-CN.md](docs/PARITY.zh-CN.md)。
@@ -22,6 +22,7 @@
 - **0.32.7 Dashboard 提示词预算与配置补齐**：插件卡片显示提示词预算（总量/上限、进度条、分片、各层字符；接近/超限提示，不含正文）；配置表单补 `filters.excludeSessions` 与 `diagnostics.verbose`，与后端可编辑白名单一致。
 - **0.32.8 Dashboard 可编辑 Relay 全部配置**：全局 `timeoutMs`、`listen.port`（改端口需重启），每条 route 的 `upstream`、`format`、`rewrite.appendSystemText`、`shadow.*`、`earlyRetry.*`；保存即热重载（端口除外）。同步轮询改为每 15 分钟。
 - **0.33.0 i18n（CLI）**：`cc/locales/<code>.json` 语言包动态发现（不写死语言数量）；`--lang` / `CC_PURGE_LANG` / 配置 `locale` 选语言；CLI 与 relay 子命令全部文案改用语义翻译键（中/英）。
+- **0.33.1 i18n（Dashboard）**：页面按请求语言渲染（`?lang=` > 配置 `locale` > `Accept-Language` > 环境/系统 > 兜底 `en`），内嵌客户端 `I18N`/`T()`，276 条 UI 文案改为 `dash.*` 翻译键；管理员配置表单新增「界面语言」下拉。
 - **配置范围（0.3.1 起）**：项目本地 `config.json` 优先；没有项目配置时自动回退到用户级 `~/.claude/cc-purge/config.json`，无需依赖 Windows 用户环境变量被 Claude Code 进程继承。
 
 开发前请读 [CLAUDE.md](CLAUDE.md) 中的路径安全硬规则。
