@@ -10,7 +10,7 @@
 - **持久安装**：`claude plugin marketplace add Minecraft269/CC-Purge`，再 `claude plugin install cc-purge@cc-purge --scope user`；本地检出也可 `claude plugin install cc-purge@cc-purge --marketplace "<path-to-CC-Purge-checkout>" --scope user`。
 - **状态位置**：项目 `.claude/cc-purge/`；测试只能用 `cc/.tmp/cc-purge-test-*` 沙箱。
 - **上游更新**：保留 `upstream` 和基线记录，按 [docs/UPSTREAM-SYNC.zh-CN.md](docs/UPSTREAM-SYNC.zh-CN.md) 分类筛查、移植、验证，不直接合并 DSH 专用改动。
-- **CI**：`CC-Purge checks` 运行插件全部 39 项测试；Fork 禁用了 8 个上游 DSH 专用工作流，保留 `Sync upstream`。
+- **CI**：`CC-Purge checks` 运行插件测试（`plugin-tests` 在 ubuntu-latest，`plugin-tests-windows` 在 windows-latest——覆盖仅 Windows 可跑的 Startup 自启测试）；Fork 禁用了 8 个上游 DSH 专用工作流，保留 `Sync upstream`。
 - **Relay（0.10.0）**：多 route `relay route list/add/remove` 修改自动热重载（先校验，失败保留旧配置）；`relay doctor` 自检；`--shadow` 只读 SSE 统计；后台/Startup 自启；不改 CCSwitch settings/DB。
 - **真实请求捕获（0.32.0）**：仅 admin 可在 Dashboard 显式开启，仅保存于当前 Relay 内存；认证头/敏感查询参数脱敏，正文不脱敏；默认 10 分钟/20 条/单条 512 KiB 上限，关闭、到期或重启立即清空；不写日志、磁盘、health 或只读快照。
 - **0.32.1 心跳临时文件清理**：Mod 的原子心跳写（`mod-status.json` / `native-auto-ready.json`）在 rename 失败时先删除自己的 `.tmp` 再回退直写；每次会话开始扫描一次状态根，清掉被杀进程遗留的 `.mod-status.*.tmp`、`.native-auto-ready.*.tmp`，不影响其它文件。

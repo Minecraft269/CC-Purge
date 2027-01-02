@@ -94,6 +94,6 @@ CC-Purge 是 [kingcharleslzy-ai/dsh-purge](https://github.com/kingcharleslzy-ai/
 
 ## Fork CI 治理
 
-- **保留** `Sync upstream` 与新增的 `.github/workflows/cc-purge-ci.yml`（名称 `CC-Purge checks`）。后者在针对 `master` 的 PR、push `master`、手动触发时以 Node 24 运行 `npm --prefix cc test`；仅只读权限，Actions 固定完整 SHA，使用仓库相对路径。
+- **保留** `Sync upstream` 与新增的 `.github/workflows/cc-purge-ci.yml`（名称 `CC-Purge checks`）。后者在针对 `master` 的 PR、push `master`、手动触发时以 Node 24 运行 `npm --prefix cc test`，含 `plugin-tests`（ubuntu-latest）与 `plugin-tests-windows`（windows-latest）两个 job（Windows runner 覆盖仅 Windows 可跑的 Startup 自启测试；`.gitattributes` 的 `* text=auto eol=lf` 让 Windows checkout 也保持 LF，避免提示词哈希因 CRLF 漂移）；仅只读权限，Actions 固定完整 SHA，使用仓库相对路径。
 - **在 Fork Actions 设置中禁用**继承的 8 个 DSH 专用工作流：Community checks、Update contributor avatars、Publish plugin market、Native panel、Official desktop installer acceptance、Official rc.5 desktop layout、Community release、Signed Desktop sidecars。上游社区检查的 `check:docs` 要求根 README 是 DSH 安装文档，与 CC-Purge Fork 定位冲突；禁用是仓库设置层的可逆操作，不修改上游脚本或 README，也不影响上游同步。
 - `.github/workflows/` 在 Fork 中视作自有目录：可继续添加/修改我们的 `cc-purge-ci.yml`、`upstream-sync.yml`、`actionlint` 等；上游未来的 workflow 修改留在上游历史中但不覆盖 Fork。若要恢复某个上游工作流，需先人工评估其与 Fork 文档/触发器的冲突。
