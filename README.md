@@ -1,5 +1,7 @@
 # CC-Purge
 
+<!-- lang -->**简体中文** · [English](README.en.md) · [Русский](README.ru.md)
+
 **Purge for Claude Code** — 基于 MIT 许可的 [dsh-purge](https://github.com/kingcharleslzy-ai/dsh-purge) 移植的 Claude Code 原生插件。当前版本 **0.35.7**，不是 DSH 1.8.27 的等价复制，也不修改 Claude Code 安装目录或全局 `~/.claude/settings.json`。
 
 它把 Purge 中能通过 Claude Code 官方扩展接口实现的部分重新实现为：分层上下文注入、有界拒答续写、项目级配置、探针、诊断、备份/恢复、DSH 设置只读导入，以及 23 个 Claude Skills 格式的红队知识技能。
@@ -155,7 +157,7 @@ npm run upstream:status
 ```
 
 - `tests/unit.test.mjs`：配置、提示词分片、过滤、拒答分类、探针、备份/恢复、DSH 导入。
-- `scripts/check-docs.mjs`（`npm run check:docs`）：校验 README / README.zh-CN / VERIFICATION 的版本行、发布记录的版本条目与严格降序，防止版本记录再次混入 README 或乱序；`npm test` 会自动运行它。
+- `scripts/check-docs.mjs`（`npm run check:docs`）：校验 README / README.zh-CN / README.en / README.ru / VERIFICATION 的版本行、发布记录的版本条目与严格降序、以及译文的章节同步指纹（`<!-- zh-sync: zh16 local16 -->`；改完中文对应章节后同步修改译文并运行 `node cc/scripts/check-docs.mjs --record-translations` 记录），防止版本记录再次混入 README、乱序或译文过期；`npm test` 会自动运行它。
 - `tests/hooks.test.mjs`：Real-shaped Hook stdin/stdout 合约、分层注入、有界重试、状态重置、失败开放。
 - `tests/cli.test.mjs`：CLI 端到端。
 - `scripts/integration-smoke.mjs`：调用本机真实 `claude.exe --plugin-dir`，但 `CLAUDE_CONFIG_DIR` 指向 `cc/.tmp` 新鲜目录、模型端点指向 `127.0.0.1` 回环 mock、不使用真实凭据/模型。检查真实出站请求含三层提示词和探针、回显落账、一次模拟拒答恰好触发一次续写、`off` 后无注入。
@@ -164,6 +166,10 @@ npm run upstream:status
 ## 目录
 
 ```text
+README.md                     主文档（简体中文）
+README.zh-CN.md               中文快速说明
+README.en.md                  English README
+README.ru.md                  Русский README
 .claude-plugin/plugin.json     Claude Code 插件清单
 .claude-plugin/marketplace.json 持久安装用的 cc-purge@cc-purge 市场目录
 cc/
@@ -191,7 +197,7 @@ docs/VERIFICATION.zh-CN.md    本次实际验证记录
 
 - Fork 来源：`kingcharleslzy-ai/dsh-purge`，MIT；Fork 起点 `v1.9.0`，当前同步基线 `master@908d878`（`v1.9.18` 之后 7 个文档提交）。行为清单基于实际安装的 `1.8.27`。
 - 保留 `origin`（你的 Fork）和 `upstream`。上游更新策略见 [docs/UPSTREAM-SYNC.zh-CN.md](docs/UPSTREAM-SYNC.zh-CN.md)；自动同步只搬上游 Git 历史，不自动把 DSH 宿主改动移植到 Claude 层。
-- `.github/workflows/sync-upstream.yml` 每 15 分钟轮询上游（`cron: "7,22,37,52 * * * *"`，避开整点以降低 GitHub schedule 延迟），上游有新提交（落后 **≥ 1 个提交**，`MIN_BEHIND: 1`）就自动同步（`workflow_dispatch` 手动触发立即同步）；已有打开的非冲突 `automation/upstream-sync` PR 时，后续同步并入同一分支/PR，否则新开分支/PR。始终保留 Fork 自己的 `README.md`、`README.zh-CN.md` 与 `.github/workflows`，不接收上游对这些路径的改动。无冲突时以 workflow 内 `npm --prefix cc test` 结果为门槛，通过后按 `--match-head-commit` 自动合并（不再等待由 bot 创建的 PR 上被 GitHub 挂起待审批的 `CC-Purge checks`）；剩余冲突时创建指向 Fork `master` 的 Draft 冲突 PR 并停止自动合并，等待人工解决。
+- `.github/workflows/sync-upstream.yml` 每 15 分钟轮询上游（`cron: "7,22,37,52 * * * *"`，避开整点以降低 GitHub schedule 延迟），上游有新提交（落后 **≥ 1 个提交**，`MIN_BEHIND: 1`）就自动同步（`workflow_dispatch` 手动触发立即同步）；已有打开的非冲突 `automation/upstream-sync` PR 时，后续同步并入同一分支/PR，否则新开分支/PR。始终保留 Fork 自己的 `README.md`、`README.zh-CN.md`、`README.en.md`、`README.ru.md` 与 `.github/workflows`，不接收上游对这些路径的改动。无冲突时以 workflow 内 `npm --prefix cc test` 结果为门槛，通过后按 `--match-head-commit` 自动合并（不再等待由 bot 创建的 PR 上被 GitHub 挂起待审批的 `CC-Purge checks`）；剩余冲突时创建指向 Fork `master` 的 Draft 冲突 PR 并停止自动合并，等待人工解决。
 - `.github/workflows/cc-purge-ci.yml` 在针对 `master` 的 PR、`master` push、手动触发时运行 `npm --prefix cc test`：`plugin-tests`（ubuntu-latest）与 `plugin-tests-windows`（windows-latest，覆盖仅 Windows 可跑的 Startup 自启测试；根 `.gitattributes` 的 `* text=auto eol=lf` 让 Windows checkout 保持 LF）；继承自上游的 DSH 文档/发行/面板等 8 个工作流已在 Fork 的 Actions 设置中禁用，避免不适用的红叉污染信号（文件本身不删，上游仍可同步）。
 - 归属与移植说明见 [NOTICE-CC-PURGE.md](NOTICE-CC-PURGE.md)。原 `LICENSE` 保留。
 - **开发安全规则见 [CLAUDE.md](CLAUDE.md)：任何递归清理只能在经过验证的 `cc/.tmp/cc-purge-test-*` 内进行；禁止对变量拼出的用户目录执行删除。**

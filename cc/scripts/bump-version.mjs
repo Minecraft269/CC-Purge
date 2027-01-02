@@ -40,6 +40,8 @@ const edits = [
   ["cc/tests/cli.test.mjs", `version: "${current}"`, 1],
   ["README.md", `当前版本 **${current}**`, 1],
   ["README.zh-CN.md", `当前 \`${current}\``, 1],
+  ["README.en.md", `Current version **${current}**`, 1],
+  ["README.ru.md", `Текущая версия **${current}**`, 1],
   ["docs/VERIFICATION.zh-CN.md", `插件版本：\`cc-purge@${current}\``, 1]
 ];
 

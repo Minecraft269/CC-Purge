@@ -633,6 +633,8 @@ test("version is pinned identically across manifests, Mod, smoke and README", ()
   assert.ok(read("cc/scripts/integration-smoke.mjs").includes(`CC-Purge Mod ${VERSION}`));
   assert.ok(read("README.md").includes(`当前版本 **${VERSION}**`));
   assert.ok(read("README.zh-CN.md").includes("当前 `" + VERSION + "`"));
+  assert.ok(read("README.en.md").includes(`Current version **${VERSION}**`));
+  assert.ok(read("README.ru.md").includes(`Текущая версия **${VERSION}**`));
   assert.ok(read("docs/VERIFICATION.zh-CN.md").includes("插件版本：`cc-purge@" + VERSION + "`"));
   assert.ok(read("cc/tests/cli.test.mjs").includes(`version: "${VERSION}"`));
 });

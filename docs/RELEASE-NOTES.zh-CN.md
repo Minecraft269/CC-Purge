@@ -145,3 +145,83 @@
 ## 0.19.0
 
 0.19.0 起 `/mod-panel` 打开官方原生 `Pane`（`$.ui.open` + `ui.render` 的 `Pane` 组件），显示注入模式、native/fallback/readiness、工具计数、turn shadow 计数与 denyTools，带原生 Refresh/Close 按钮；Tab 聚焦面板，`r` 刷新、`c` 关闭。无头模式没有可放置 surface 时明确提示并回退 `/mod-status` 文本。面板是只读状态视图，不从状态行直接点击打开，也不显示或保存 reasoning/text/tool 参数原文。
+
+## 0.18.0
+
+0.18.0 SSE 早停重试（opt-in `route.earlyRetry` / CLI `--early-retry`）：仅处理 Anthropic 编码 SSE；缓冲至可见 text/tool 出现，若此前 thinking 命中 reasoning 拒答规则则中止并重试（默认最多 1 次，`system` 追加固定纠正指令），达到上限返回最终原始响应；出现可见内容、上游错误事件或超过 `maxBufferBytes` 后透明直通、不再中止。`/health.stats` 增加 earlyRetry 计数；不记录 body/header/token。测试 43/43。
+
+## 0.17.0
+
+0.17.0 native 自动回退（opt-in `mod.nativeFallback`）：仅在 `nativePrompt=true` 且 `filters.models` 为空时生效。Node hooks 在 readiness 缺失/过期时注入并写会话 marker；Mod 实际观察到 `prompt.compose` 后才刷新 5 分钟 readiness 心跳，后续会话才切到 native，且发现本会话 marker 时不重复注入。心跳过期后下次 SessionStart 自动回到 hooks；模型过滤存在时自动禁用回退。单测 41/41、隔离真实 Claude smoke 38/38。
+
+## 0.16.0
+
+0.16.0 native 注入可观测：Mod 在 `prompt.compose` 真正进入时记录 `observed`，文本实际追加到 system sections 时记录 `injected`（只存布尔值，新 `session.start` 重置），状态行与 `/mod-status` 显示 observed/injected，用于识别 Guard 抑制 hook 或模型未应用；此时尚无自动回退。单测 40/40、隔离 smoke 30/30。
+
+## 0.15.0
+
+0.15.0 状态行细化：交互状态显示注入模式、工具计数、启用时的 `turn.step` steps/reasoning hits、deny 规则数量；每个 `turn.step` 完成后刷新，不保存或显示原文；无头 `-p` 不绘制 UI。单测 40/40。
+
+## 0.14.0
+
+0.14.0 可选工具规则 `mod.denyTools`：默认 `[]`，支持精确名与 `*` 通配；仅通过 Mod `tool.check` 追加 deny（托管/企业规则仍先执行），绝不授予 allow/ask、不改工具输入/输出；`/mod-status` 显示规则。单测 40/40。
+
+## 0.13.0
+
+0.13.0 脱敏评估：新增 `cc/src/evaluation.mjs` 与 `cc-purge evaluate <samples.json> [--json]`，按注入模式汇报 explicitRefusal/thin/substantive 表面率、平均字符数/工具调用数/耗时；不回显原文，也不是正确性评分。单测 40/40。
+
+## 0.12.0
+
+0.12.0 Mod `turn.step` 影子：opt-in `mod.turnShadow`，异步生成器原样 yield 每个 text/thinking/tool/input chunk，只把 steps/chars/tool blocks/reasoning refusal hits 累计到 `$.store` 与 `/mod-status`，不保存原文、不改写、不阻断；隔离真实 Claude CLI smoke 29/29。
+
+## 0.11.0
+
+0.11.0 版本可观测与受控重启：`/health` 增加 `relayVersion` 与 `pid`；`relay restart --if-updated` 在版本一致且自启包装新鲜时 no-op，版本或包装过期才停旧起新；后台启动自动刷新已注册的 Startup 包装，避免写死旧版本路径。没有无条件的文件监控自动重启。
+
+## 0.10.0
+
+0.10.0 Relay 配置热重载：后台 `relay serve` 监听 `relay.json`（400ms），重载前先经 `normalizeRelayConfig` 校验；非法配置或修改 `listen.host/port` 时拒绝并保留旧路由；合法时原子替换内存配置，后续请求立即生效、在途流不中断。`relay route add/remove` 返回 `hotReload:true`、`restartRequired:false`。
+
+## 0.9.0
+
+0.9.0 多 route：`relay route list/add/remove` 管理同一 `config.listen` 下的多个转发路径；`add` 保留各自 format/system 追加/shadow，需显式 `--force` 才覆盖；不能删除最后一条 route；修改后报告 `restartRequired`。测试 39/39。
+
+## 0.8.0
+
+0.8.0 `relay doctor` 自检：检查配置、health、PID、日志可写、shadow stats、upstream loopback 与 Startup 包装版本；可选自启缺失为 WARN，包装过期 FAIL。测试 38/38。
+
+## 0.7.0
+
+0.7.0 被动 SSE 影子观测：新增 `cc/src/sse-shadow.mjs`，通过 Transform 旁路读取 Anthropic SSE 并原字节转发；只统计 thinking/text/tool 事件与拒答规则命中，health stats 仅聚合计数；测试覆盖跨 UTF-8 多字节边界切分、推理拒答与 tool use 命中、敏感 sentinel 不进入 health/log。测试 38/38。
+
+## 0.6.1
+
+0.6.1 自启位置修正：改用当前用户 Startup 文件夹而非全机位置。
+
+## 0.6.0
+
+0.6.0 后台 Relay 守护与登录自启：新增后台 `relay serve` 守护、PID 记录与日志文件、Startup 隐藏启动包装（`.cmd`/`.vbs`），以及对应的 `relay` 子命令。
+
+## 0.5.0
+
+0.5.0 Relay CLI（opt-in）：loopback-only HTTP relay，提供 `relay init/status/serve`、Anthropic system 追加改写、透明流式透传、`/health` 端点、不记录凭据日志；CLI 输出应填进 CCSwitch 的 provider Base URL，不改 `settings.json` 或 CCSwitch DB。首版不含 SSE 响应改写与早停重试；新增 4 个 relay 测试。
+
+## 0.4.0
+
+0.4.0 源码对齐与默认提示词移植：从受版本控制的上游 `lib/asset-table.js` 经 `openSlot()` 导出默认 `main`/`protocol`（与 DSH 抓包 `system[0]` 一致），`boost` 采用上游 `BOOST_TEXT` 原文仅改标签；移植上游 v1.9.12 的 delivered-copy/reasoning 拒答分类器与 `text_after_retry` 审计；settings hook 提示词包扩为 5 个分片；新增 `cc/scripts/sync-upstream-default-prompt.mjs`。
+
+## 0.3.1
+
+0.3.1 用户级配置回退：状态根解析顺序改为 `CC_PURGE_HOME` → 存在的项目 `.claude/cc-purge/config.json` → 存在的用户级 `~/.claude/cc-purge/config.json` → 项目默认；Mod 侧镜像同一逻辑；项目配置损坏时 fail-closed，不静默回退到用户级配置。
+
+## 0.3.0
+
+0.3.0 切换为上游英文提示词：`boost` 使用上游 `BOOST_TEXT` 原文仅改标签，拒答 `RETRY_NUDGE`/`FRAME_NUDGE`/`DECOMPOSE_NUDGE` 恢复上游英文原文；`main` 采用上游 `STRONG_INTRO` 英文强指令并补充英文交付纪律及「按用户当前语言回答」规则；`protocol` 为英文能力约定；重新生成 `cc/src/builtin-prompts.mjs`。
+
+## 0.2.0
+
+0.2.0 混合 Mod（插件首个仓库提交，2026-12-27）：新增官方进程内 Mod `cc/hooks/mod/register.js`，由 `hooks.json` 的 `modules` 加载；`prompt.compose` 原生系统提示词注入（opt-in `mod.nativePrompt`，默认仍走 settings hooks）、`tool.call` 被动观察与计数、本地 `/mod-status` 命令（不启动模型回合）、交互状态行；加入持久安装用的 `.claude-plugin/marketplace.json`；隔离真实 Claude Code 联调 27/27。
+
+## 0.1.0
+
+0.1.0 初始移植（2026-12-26，0.2.0 之前的首个里程碑）：基于 MIT 许可把 DSH Purge 的可移植能力实现为 Claude Code 原生 settings-hooks 插件——分层提示词注入 `main`/`boost`/`protocol`（可单独开关、支持个人提示词覆盖）、自动编号分片注入（每片 ≤ 9,000 字符，低于 Claude Code 单 Hook `additionalContext` 10,000 字符上限）、`SessionStart`/`SubagentStart`/`PostToolUse` 会话生命周期、`Stop` Hook 有界拒答续写（当时最多 3 次：正常继续 → 引导式续写 → 最小可交付）、模型/代理通配过滤、一次性探针、项目本地 JSON 配置与 `status`/`doctor`（原子写、坏配置失败关闭）、带 SHA-256 的备份/恢复、只读 DSH 设置导入、23 个红队 Claude Skills 与 `/cc-purge:*` 斜杠命令模板；零第三方运行时依赖，不修改宿主。
