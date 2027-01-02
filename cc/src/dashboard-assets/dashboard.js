@@ -272,7 +272,7 @@ function T(key, params) { var v = Object.prototype.hasOwnProperty.call(I18N.pack
       function onMove(moveEvent) {
         var dx = moveEvent.clientX - startX;
         if (Math.abs(dx) > 2) moved = true;
-        var next = startChecked ? 1 - dx / 18 : dx / 18;
+        var next = (startChecked ? 1 : 0) + dx / 18;
         progress = Math.max(0, Math.min(1, next));
         input.style.setProperty("--drag", String(progress));
       }
@@ -922,6 +922,53 @@ function T(key, params) { var v = Object.prototype.hasOwnProperty.call(I18N.pack
       if (items[i].getAttribute("data-capture-id") === id) { items[i].scrollIntoView({ block: "nearest" }); return; }
     }
   }
+  function buildCaptureRow(entry, isOpen) {
+    var row = document.createElement("div");
+    row.className = "backup-row";
+    var meta = document.createElement("div");
+    meta.className = "backup-meta";
+    var title = document.createElement("strong");
+    var statusText = entry.status === null || entry.status === undefined ? (entry.aborted ? T("dash.aborted") : T("dash.inProgress")) : "HTTP " + entry.status;
+    title.textContent = localTime(entry.startedAt) + " · " + entry.method + " " + entry.route + " · " + statusText;
+    var detail = document.createElement("span");
+    var bits = [entry.path];
+    if (entry.model) bits.push(T("dash.model") + entry.model);
+    if (entry.durationMs !== null && entry.durationMs !== undefined) bits.push(entry.durationMs + " ms");
+    bits.push(T("dash.inbound") + (entry.inboundBytes || 0) + " B");
+    if (entry.upstreamBytes !== null && entry.upstreamBytes !== undefined) bits.push(T("dash.upstream") + entry.upstreamBytes + " B" + (entry.upstreamChanged ? T("dash.rewritten") : ""));
+    if (entry.inboundTruncated || entry.upstreamTruncated) bits.push(T("dash.bodyTruncated"));
+    if (entry.bodyOmittedReason) bits.push(T("dash.bodyNotStored") + entry.bodyOmittedReason);
+    if (entry.aborted) bits.push(T("dash.aborted2"));
+    detail.textContent = bits.join(" · ");
+    meta.appendChild(title);
+    meta.appendChild(detail);
+    var actions = document.createElement("div");
+    actions.className = "button-row";
+    actions.style.marginTop = "0";
+    var view = document.createElement("button");
+    view.type = "button";
+    view.className = "secondary";
+    view.textContent = isOpen ? T("dash.closeDetail") : T("dash.view");
+    view.setAttribute("data-capture-view", entry.id);
+    view.addEventListener("click", function () { openCapture(entry.id); });
+    var remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "secondary";
+    remove.textContent = T("dash.delete");
+    remove.addEventListener("click", async function () {
+      if (!window.confirm(T("dash.deleteThisCapture"))) return;
+      try {
+        await apiPost("/__cc_purge/api/capture", { action: "delete", id: entry.id });
+        if (captureViewId === entry.id) closeCaptureViewer();
+        await load();
+      } catch (error) { setNotice("adminMessage", T("dash.failedToDeleteCapture") + error.message, "bad"); }
+    });
+    actions.appendChild(view);
+    actions.appendChild(remove);
+    row.appendChild(meta);
+    row.appendChild(actions);
+    return row;
+  }
   async function openCapture(id) {
     if (captureViewId === id) { closeCaptureViewer(); return; }
     if (captureViewId !== id) captureViewerData = null;
@@ -957,86 +1004,61 @@ function T(key, params) { var v = Object.prototype.hasOwnProperty.call(I18N.pack
     });
     if (!captureForceRender && sig === lastCaptureSig) return;
     var animateOpen = captureViewId !== null && captureViewId !== lastCaptureOpenId;
-    var savedWindowY = window.scrollY || window.pageYOffset || 0;
     var list = E("captureList");
-    // Keep the open detail DOM (body parse + 100+ category nodes) across polls;
-    // moving the same node preserves category open state, selection and scroll.
-    var keepDetail = captureViewId !== null ? list.querySelector(".capture-detail[data-record-id]") : null;
-    list.textContent = "";
+    var existing = {};
+    Array.prototype.forEach.call(list.querySelectorAll(".capture-item[data-capture-id]"), function (node) {
+      existing[node.getAttribute("data-capture-id")] = node;
+    });
     if (!entries.length) {
       list.textContent = captureState.enabled ? T("dash.capture.emptyList") : T("dash.captureIsOff");
+    } else if (!list.querySelector(".capture-item")) {
+      list.textContent = "";
     }
+    var seen = {};
+    var prevNode = null;
     entries.forEach(function (entry) {
-      var item = document.createElement("div");
+      seen[entry.id] = true;
       var isOpen = captureViewId === entry.id;
-      item.className = "capture-item" + (isOpen ? " open" : "");
-      item.setAttribute("data-capture-id", entry.id);
-      var row = document.createElement("div");
-      row.className = "backup-row";
-      var meta = document.createElement("div");
-      meta.className = "backup-meta";
-      var title = document.createElement("strong");
-      var statusText = entry.status === null || entry.status === undefined ? (entry.aborted ? T("dash.aborted") : T("dash.inProgress")) : "HTTP " + entry.status;
-      title.textContent = localTime(entry.startedAt) + " · " + entry.method + " " + entry.route + " · " + statusText;
-      var detail = document.createElement("span");
-      var bits = [entry.path];
-      if (entry.model) bits.push(T("dash.model") + entry.model);
-      if (entry.durationMs !== null && entry.durationMs !== undefined) bits.push(entry.durationMs + " ms");
-      bits.push(T("dash.inbound") + (entry.inboundBytes || 0) + " B");
-      if (entry.upstreamBytes !== null && entry.upstreamBytes !== undefined) bits.push(T("dash.upstream") + entry.upstreamBytes + " B" + (entry.upstreamChanged ? T("dash.rewritten") : ""));
-      if (entry.inboundTruncated || entry.upstreamTruncated) bits.push(T("dash.bodyTruncated"));
-      if (entry.bodyOmittedReason) bits.push(T("dash.bodyNotStored") + entry.bodyOmittedReason);
-      if (entry.aborted) bits.push(T("dash.aborted2"));
-      detail.textContent = bits.join(" · ");
-      meta.appendChild(title);
-      meta.appendChild(detail);
-      var actions = document.createElement("div");
-      actions.className = "button-row";
-      actions.style.marginTop = "0";
-      var view = document.createElement("button");
-      view.type = "button";
-      view.className = "secondary";
-      view.textContent = isOpen ? T("dash.closeDetail") : T("dash.view");
-      view.setAttribute("data-capture-view", entry.id);
-      view.addEventListener("click", function () { openCapture(entry.id); });
-      var remove = document.createElement("button");
-      remove.type = "button";
-      remove.className = "secondary";
-      remove.textContent = T("dash.delete");
-      remove.addEventListener("click", async function () {
-        if (!window.confirm(T("dash.deleteThisCapture"))) return;
-        try {
-          await apiPost("/__cc_purge/api/capture", { action: "delete", id: entry.id });
-          if (captureViewId === entry.id) closeCaptureViewer();
-          await load();
-        } catch (error) { setNotice("adminMessage", T("dash.failedToDeleteCapture") + error.message, "bad"); }
-      });
-      actions.appendChild(view);
-      actions.appendChild(remove);
-      row.appendChild(meta);
-      row.appendChild(actions);
-      item.appendChild(row);
-      if (isOpen) {
-        var detailBox = null;
-        if (keepDetail && captureViewerData && keepDetail.getAttribute("data-record-id") === captureViewerData.id) {
-          detailBox = keepDetail;
-          keepDetail = null;
-          detailBox.classList.add("no-anim");
-        } else {
-          detailBox = document.createElement("div");
-          detailBox.className = "capture-detail" + (animateOpen ? "" : " no-anim");
-          if (captureViewerData && captureViewerData.id === entry.id) {
-            fillCaptureDetail(detailBox, captureViewerData);
-            detailBox.setAttribute("data-record-id", captureViewerData.id);
-          } else {
-            detailBox.textContent = T("dash.captureDetail");
-          }
-        }
-        item.appendChild(detailBox);
+      var item = existing[entry.id] || null;
+      if (!item) {
+        item = document.createElement("div");
+        item.setAttribute("data-capture-id", entry.id);
       }
-      list.appendChild(item);
+      var wantClass = "capture-item" + (isOpen ? " open" : "");
+      if (item.className !== wantClass) item.className = wantClass;
+      // Rebuild only the row when its displayed fields changed; the detail node
+      // stays attached so inner <pre> scroll, selection and open categories survive polls.
+      var rowSig = JSON.stringify([isOpen, entry]);
+      if (item.__rowSig !== rowSig) {
+        item.__rowSig = rowSig;
+        var row = buildCaptureRow(entry, isOpen);
+        var oldRow = item.firstElementChild && item.firstElementChild.classList.contains("backup-row") ? item.firstElementChild : null;
+        if (oldRow) item.replaceChild(row, oldRow); else item.insertBefore(row, item.firstChild);
+      }
+      var detailBox = item.querySelector(".capture-detail");
+      if (isOpen) {
+        var canReuse = detailBox && captureViewerData && detailBox.getAttribute("data-record-id") === captureViewerData.id;
+        if (!canReuse) {
+          var fresh = document.createElement("div");
+          fresh.className = "capture-detail" + (animateOpen ? "" : " no-anim");
+          if (captureViewerData && captureViewerData.id === entry.id) {
+            fillCaptureDetail(fresh, captureViewerData);
+            fresh.setAttribute("data-record-id", captureViewerData.id);
+          } else {
+            fresh.textContent = T("dash.captureDetail");
+          }
+          if (detailBox) item.replaceChild(fresh, detailBox); else item.appendChild(fresh);
+        }
+      } else if (detailBox) {
+        item.removeChild(detailBox);
+      }
+      var ref = prevNode ? prevNode.nextElementSibling : list.firstElementChild;
+      if (item !== ref) list.insertBefore(item, ref || null);
+      prevNode = item;
     });
-    if (savedWindowY) window.scrollTo(0, savedWindowY);
+    Array.prototype.forEach.call(list.querySelectorAll(".capture-item[data-capture-id]"), function (node) {
+      if (!seen[node.getAttribute("data-capture-id")]) list.removeChild(node);
+    });
     lastCaptureSig = sig;
     lastCaptureOpenId = captureViewId;
     captureForceRender = false;
