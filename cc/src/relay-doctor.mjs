@@ -51,7 +51,7 @@ export async function relayDoctor(configPath, {
     if (upstreamStats && typeof upstreamStats === "object") {
       for (const [name, u] of Object.entries(upstreamStats).slice(0, 10)) {
         const failures = Number.isInteger(u?.consecutiveFailures) ? u.consecutiveFailures : 0;
-        add(`upstream:${name}`, failures === 0, failures > 0 ? `upstream ${name} failing: lastError=${String(u?.lastError || "error")} x${failures} (lastStatus=${u?.lastStatus ?? "-"})` : `upstream ${name} ok (lastStatus=${u?.lastStatus ?? "-"})`, "warn");
+        add(`upstream-status:${name}`, failures === 0, failures > 0 ? `upstream ${name} failing: lastError=${String(u?.lastError || "error")} x${failures} (lastStatus=${u?.lastStatus ?? "-"})` : `upstream ${name} ok (lastStatus=${u?.lastStatus ?? "-"})`, "warn");
       }
     }
   }
@@ -77,7 +77,9 @@ export async function relayDoctor(configPath, {
     if (startupExists) {
       const content = wrapperExists ? fs.readFileSync(wrapper, "utf8") : "";
       const expected = `"${nodePath}" "${cliPath}" relay serve --config "${configPath}"`;
-      add("autostart-wrapper", wrapperExists && content.includes(expected), wrapperExists && content.includes(expected) ? `Startup -> ${wrapper} -> current ${VERSION} CLI` : `Startup file exists but wrapper is stale/missing; run relay autostart on with ${VERSION}`);
+      const expectedEsc = expected.replace(/%/g, "%%");
+      const wrapperOk = wrapperExists && (content.includes(expected) || content.includes(expectedEsc));
+      add("autostart-wrapper", wrapperOk, wrapperOk ? `Startup -> ${wrapper} -> current ${VERSION} CLI` : `Startup file exists but wrapper is stale/missing; run relay autostart on with ${VERSION}`);
     } else {
       add("autostart", false, "not enabled (optional; relay autostart on)", "warn");
     }

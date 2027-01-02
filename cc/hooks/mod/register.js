@@ -4,7 +4,7 @@
 import { BUILTIN_PROMPTS } from "../../src/builtin-prompts.mjs";
 import { looksLikeReasoningRefusal } from "../../src/refusal.mjs";
 
-const MOD_VERSION = "0.32.5";
+const MOD_VERSION = "0.32.6";
 
 const DEFAULTS = {
   enabled: true,
@@ -248,12 +248,12 @@ export function register(on) {
     const result = await next(e);
     const loaded = await loadState($);
     if (!active(loaded) || loaded.config.mod.nativePrompt !== true) return result;
-    // Same filters as the settings-hook path: excluded sessions win, and any
-    // agent allowlist fails closed here because the agent identity is unknown.
+    // Same exclusion as the settings-hook path. filters.agents is a subagent-only
+    // allowlist and prompt.compose carries no agent identity, so it is not applied
+    // here (an agent allowlist must never block main sessions).
     let composeSession = "";
     try { composeSession = await $.session.id(); } catch { /* no identity */ }
     if (composeSession && loaded.config.filters.excludeSessions.includes(composeSession)) return result;
-    if (loaded.config.filters.agents.length) return result;
     nativeCompose.observed = true;
     await persistNativeCompose($);
     panelChanged($, loaded);

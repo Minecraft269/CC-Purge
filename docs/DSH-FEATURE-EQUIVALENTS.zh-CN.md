@@ -1,4 +1,4 @@
-# DSH 专属功能与 CC-Purge 等价能力评估（截至 0.32.3）
+# DSH 专属功能与 CC-Purge 等价能力评估（截至 0.32.5）
 
 上游 `dsh-purge` 的部分功能依赖 DSH 的宿主源码、桌面插件槽位、Web 服务或本地 SQLite。CC-Purge 运行在 Claude Code 的官方插件/Mod/Relay 边界内，不能也不会通过修改 Claude Code 安装目录或宿主源码来复刻这些能力。本文件逐项说明哪些已有等价、哪些只能部分等价、哪些暂不实现。
 
