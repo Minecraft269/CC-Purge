@@ -204,8 +204,15 @@ test("native auto fallback uses hooks until a fresh in-process observation and f
   fs.writeFileSync(readinessPath, JSON.stringify({ schemaVersion: 1, lastSeenAt: Date.now() }), "utf8");
   assert.equal(readNativeReadiness(root), true);
   const second = session("native-auto-second", { model: "claude-opus-x" });
+  // A stale marker from an earlier process with the same session id must be
+  // cleared so prompt.compose injects native instead of both sides yielding.
+  fs.writeFileSync(nativeHookMarkerPath(root, "native-auto-second"), JSON.stringify({ schemaVersion: 1, sessionId: "native-auto-second", injectedAt: 1 }), "utf8");
+  assert.equal(fs.existsSync(nativeHookMarkerPath(root, "native-auto-second")), true);
   for (let i = 0; i < 6; i += 1) assert.equal(runHook("SessionStart", second, { home: root, segment: i }).stdout, "");
   assert.equal(fs.existsSync(nativeHookMarkerPath(root, "native-auto-second")), false);
+  // A session that really recorded a hook injection keeps its marker.
+  for (let i = 0; i < 6; i += 1) assert.equal(runHook("SessionStart", first, { home: root, segment: i }).stdout, "");
+  assert.equal(fs.existsSync(nativeHookMarkerPath(root, "native-auto-first")), true);
   fs.writeFileSync(readinessPath, JSON.stringify({ schemaVersion: 1, lastSeenAt: Date.now() - NATIVE_AUTO_FALLBACK_TTL_MS - 1 }), "utf8");
   assert.equal(readNativeReadiness(root), false);
   const third = session("native-auto-third", { model: "claude-opus-x" });

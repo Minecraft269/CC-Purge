@@ -325,6 +325,26 @@ function T(key, params) { var v = Object.prototype.hasOwnProperty.call(I18N.pack
       while (target && target !== document && !(target.closest && target.closest(".vselect"))) target = target.parentElement;
       if (!target || target === document) closeVSelects(null);
     });
+    // Clicking anywhere on a form tile (label, padding, blank space) focuses its
+    // control; select tiles open their custom dropdown instead.
+    document.addEventListener("click", function (event) {
+      var target = event.target;
+      if (!target || !target.closest) return;
+      if (target.closest("button, a, input, textarea, select, label.check-inline, .vselect, .num-wrap")) return;
+      var field = target.closest(".form-field");
+      if (!field || field.classList.contains("check")) return;
+      var selectButton = field.querySelector(".vselect .vselect-btn");
+      if (selectButton) { selectButton.click(); return; }
+      var control = field.querySelector('input:not([type="checkbox"]):not([type="hidden"]), textarea');
+      if (!control || control.disabled || control.readOnly) return;
+      control.focus();
+      try {
+        if (typeof control.setSelectionRange === "function") {
+          var end = String(control.value === undefined ? "" : control.value).length;
+          control.setSelectionRange(end, end);
+        }
+      } catch (error) { /* number inputs do not support selection ranges */ }
+    });
     window.addEventListener("resize", function () { closeVSelects(null); });
     document.addEventListener("toggle", function (event) {
       var target = event.target;
@@ -817,6 +837,16 @@ function T(key, params) { var v = Object.prototype.hasOwnProperty.call(I18N.pack
       return det;
     }
     var parsed = null;
+    var ccFragments = [];
+    function collectFragments(text) {
+      if (typeof text !== "string" || text.indexOf("<cc_purge_fragment") === -1) return;
+      var re = /<cc_purge_fragment\b([^>]*)>([\s\S]*?)<\/cc_purge_fragment>/g;
+      var match;
+      while ((match = re.exec(text))) {
+        var idx = /index="(\d+)"/.exec(match[1]);
+        ccFragments.push({ index: idx ? Number(idx[1]) : 999999, block: match[0] });
+      }
+    }
     try { parsed = JSON.parse(String(bodyText)); } catch (error) { parsed = null; }
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
       if (truncated) {
@@ -832,6 +862,7 @@ function T(key, params) { var v = Object.prototype.hasOwnProperty.call(I18N.pack
     if (Object.prototype.hasOwnProperty.call(parsed, "system")) {
       var sys = parsed.system;
       var sysText = typeof sys === "string" ? sys : (Array.isArray(sys) ? sys.map(summarizeBlock).join("\n\n") : JSON.stringify(sys));
+      collectFragments(sysText);
       wrap.appendChild(capCategory("system", T("dash.cap.systemPrompt") + " · " + sysText.length + T("dash.cap.chars"), clipText(sysText, 80000), false));
     }
     if (Array.isArray(parsed.tools)) {
@@ -857,6 +888,7 @@ function T(key, params) { var v = Object.prototype.hasOwnProperty.call(I18N.pack
         var content = message ? message.content : null;
         var lines = Array.isArray(content) ? content.map(summarizeBlock) : [summarizeBlock(content)];
         var text = lines.join("\n");
+        collectFragments(text);
         wrap.appendChild(capCategory("prompt:" + index, T("dash.cap.prompt") + " #" + (index + 1) + " · " + role + " · " + text.length + T("dash.cap.chars"), clipText(text, 10000), false));
       });
     }
@@ -865,6 +897,31 @@ function T(key, params) { var v = Object.prototype.hasOwnProperty.call(I18N.pack
     Object.keys(parsed).forEach(function (key) { if (!consumed[key]) others[key] = parsed[key]; });
     if (Object.keys(others).length) wrap.appendChild(capCategory("other", T("dash.cap.other"), clipText(prettyMaybe(JSON.stringify(others)), 12000), false));
     wrap.appendChild(capCategory("raw", T("dash.cap.raw"), clipText(prettyMaybe(bodyText), 20000), false));
+    if (ccFragments.length) {
+      // Hook-mode injection spreads the prompt pack over several messages as
+      // <cc_purge_fragment index="i"> blocks; merge them (deduped, by index) so the
+      // full prompt is readable in one place.
+      var seenFragment = {};
+      var uniqueFragments = ccFragments.filter(function (item) {
+        if (seenFragment[item.block]) return false;
+        seenFragment[item.block] = true;
+        return true;
+      });
+      uniqueFragments.sort(function (a, b) { return a.index - b.index; });
+      var combined = uniqueFragments.map(function (item) { return item.block; }).join("\n\n");
+      var aggDet = document.createElement("details");
+      aggDet.className = "cap-cat cap-cat-agg";
+      aggDet.setAttribute("data-cap-key", keyPrefix + ":ccfragments");
+      aggDet.open = Object.prototype.hasOwnProperty.call(captureCatState, keyPrefix + ":ccfragments") ? captureCatState[keyPrefix + ":ccfragments"] : false;
+      var aggSum = document.createElement("summary");
+      aggSum.textContent = T("dash.cap.ccPromptAgg", { n: uniqueFragments.length, chars: combined.length });
+      var aggPre = document.createElement("pre");
+      aggPre.className = "capture-pre cap-cat-pre";
+      setCapturePreText(aggPre, clipText(combined, 80000), capturePromptLayers);
+      aggDet.appendChild(aggSum);
+      aggDet.appendChild(aggPre);
+      wrap.insertBefore(aggDet, header.nextSibling);
+    }
     container.appendChild(wrap);
   }
   function fillCaptureDetail(container, record) {

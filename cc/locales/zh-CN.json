@@ -515,5 +515,6 @@
   "dash.cap.more": " …（其余 {n} 字符）",
   "dash.cap.parseFailed": "正文无法解析为 JSON（可能被截断）；提高单条正文上限后关闭并重新开启捕获可重新记录。以下为原始文本。",
   "dash.cap.prompt": "Prompt",
-  "dash.cap.ccPromptHits": "CC-Purge 提示词 ×{n}"
+  "dash.cap.ccPromptHits": "CC-Purge 提示词 ×{n}",
+  "dash.cap.ccPromptAgg": "CC-Purge 提示词（合并 {n} 个分片 · {chars} 字符）"
 }

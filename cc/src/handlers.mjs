@@ -100,7 +100,16 @@ export function handleStartInjection(eventName, event, segmentIndex = 0) {
   // nativeFallback auto mode, hooks stay primary until an in-process
   // prompt.compose observation produced a fresh readiness heartbeat.
   if (nativeModeActive(ctx.root, loaded.config)) {
-    if (segmentIndex === 0) saveSession(ctx.root, ctx.key, state);
+    if (segmentIndex === 0) {
+      // A marker left by an earlier process with the same session id would make
+      // the in-process prompt.compose treat hooks as already injected and skip
+      // native injection, while hooks just skipped because native readiness is
+      // fresh. Clear it when this session never recorded a hook injection.
+      if (!state.injectedHash) {
+        try { fs.rmSync(nativeHookMarkerPath(ctx.root, ctx.rawSession), { force: true }); } catch { /* best effort */ }
+      }
+      saveSession(ctx.root, ctx.key, state);
+    }
     return null;
   }
   const pack = assemblePromptPack(ctx.root, loaded.config);
