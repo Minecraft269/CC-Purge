@@ -1,0 +1,4 @@
+# Text files are normalized to LF in the repository and checked out with LF on
+# every platform. Prompt-layer hashes and fixtures assume LF; Windows runners
+# default to core.autocrlf=true and would otherwise check out CRLF.
+* text=auto eol=lf
