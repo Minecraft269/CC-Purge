@@ -422,8 +422,8 @@
   "dash.capture.intro": "开启后仅在当前 Relay 内存保存真实请求（认证类请求头脱敏）与正文预览；关闭、到期或 Relay 重启立即清空，不写入日志或磁盘。正文可能包含对话中的敏感信息，密钥/密码类正文不会自动脱敏，请只在调试时短暂开启。",
   "dash.ttlSeconds603600": "有效期（秒，60-3600）",
   "dash.maxEntries150": "最多保留条数（1-50）",
-  "dash.capture.maxBodyLabel": "单条正文上限（字节，4096-16777216）",
-  "dash.capture.budgetHint": "内存预算上限 256 MB，过大的“条数 × 正文上限”组合会被拒绝；超出单条上限的正文会截断并标注。",
+  "dash.capture.maxBodyLabel": "单条正文上限（字节，4096-33554432）",
+  "dash.capture.budgetHint": "内存预算上限 512 MB，过大的“条数 × 正文上限”组合会被拒绝；超出单条上限的正文会截断并标注。",
   "dash.enableCapture": "开启捕获",
   "dash.disableAndClear": "关闭并清空",
   "dash.clearEntries": "清空条目",
@@ -512,5 +512,7 @@
   "dash.cap.other": "其他参数",
   "dash.cap.raw": "原始 JSON",
   "dash.cap.chars": " 字符",
-  "dash.cap.more": " …（其余 {n} 字符）"
+  "dash.cap.more": " …（其余 {n} 字符）",
+  "dash.cap.parseFailed": "正文无法解析为 JSON（可能被截断）；提高单条正文上限后关闭并重新开启捕获可重新记录。以下为原始文本。",
+  "dash.cap.prompt": "Prompt"
 }

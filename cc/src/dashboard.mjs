@@ -509,7 +509,7 @@ function dashboardHtml({ t, client, locale, locales }) {
     <div class="form-grid" style="margin-top:10px">
       <div class="form-field"><label for="captureTtl">${t("dash.ttlSeconds603600")}</label><input id="captureTtl" type="number" min="60" max="3600" step="60" value="600"></div>
       <div class="form-field"><label for="captureMaxEntries">${t("dash.maxEntries150")}</label><input id="captureMaxEntries" type="number" min="1" max="50" step="1" value="20"></div>
-      <div class="form-field"><label for="captureMaxBodyBytes">${t("dash.capture.maxBodyLabel")}</label><input id="captureMaxBodyBytes" type="number" min="4096" max="16777216" step="65536" value="4194304"></div>
+      <div class="form-field"><label for="captureMaxBodyBytes">${t("dash.capture.maxBodyLabel")}</label><input id="captureMaxBodyBytes" type="number" min="4096" max="33554432" step="1048576" value="8388608"></div>
     </div>
     <div class="hint" style="font-size:12px">${t("dash.capture.budgetHint")}</div>
     <div class="button-row">

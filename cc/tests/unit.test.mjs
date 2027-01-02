@@ -429,10 +429,10 @@ test("request capture is opt-in, bounded, redacted, metadata-only by default and
   assert.throws(() => normalizeCaptureOptions({ ttlSeconds: 59 }), /ttlSeconds/);
   assert.throws(() => normalizeCaptureOptions({ maxEntries: 0 }), /maxEntries/);
   assert.throws(() => normalizeCaptureOptions({ maxBodyBytes: 2048 }), /maxBodyBytes/);
-  assert.equal(normalizeCaptureOptions({}).maxBodyBytes, 4 * 1024 * 1024);
-  assert.equal(normalizeCaptureOptions({ maxEntries: 1, maxBodyBytes: 16 * 1024 * 1024 }).maxBodyBytes, 16 * 1024 * 1024);
-  assert.throws(() => normalizeCaptureOptions({ maxBodyBytes: 16 * 1024 * 1024 + 1 }), /maxBodyBytes/);
-  assert.throws(() => normalizeCaptureOptions({ maxEntries: 50, maxBodyBytes: 16 * 1024 * 1024 }), /memory budget/);
+  assert.equal(normalizeCaptureOptions({}).maxBodyBytes, 8 * 1024 * 1024);
+  assert.equal(normalizeCaptureOptions({ maxEntries: 1, maxBodyBytes: 32 * 1024 * 1024 }).maxBodyBytes, 32 * 1024 * 1024);
+  assert.throws(() => normalizeCaptureOptions({ maxBodyBytes: 32 * 1024 * 1024 + 1 }), /maxBodyBytes/);
+  assert.throws(() => normalizeCaptureOptions({ maxEntries: 50, maxBodyBytes: 32 * 1024 * 1024 }), /memory budget/);
   const started = capture.enable({ ttlSeconds: 60, maxEntries: 2, maxBodyBytes: 4096 });
   assert.equal(started.enabled, true);
   assert.equal(started.remainingMs, 60000);

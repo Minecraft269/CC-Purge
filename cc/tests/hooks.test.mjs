@@ -4,7 +4,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { makeTempRoot, cleanupTempRoot, runHook } from "./helpers.mjs";
 import { DEFAULT_CONFIG, loadConfig, saveConfig } from "../src/config.mjs";
-import { statePaths } from "../src/paths.mjs";
+import { statePaths, PACKAGE_ROOT } from "../src/paths.mjs";
+import { spawn } from "node:child_process";
 import { atomicWrite, readJson } from "../src/fs-utils.mjs";
 import { sessionKey, sessionFileName, loadSession } from "../src/session-store.mjs";
 import { createProbe } from "../src/probe.mjs";
@@ -314,3 +315,20 @@ test("invalid hook input and mismatched event name fail open with empty stdout",
     assert.equal(result.stderr, "");
   }
 }));
+
+test("hook dispatch finishes when the host keeps stdin open after the payload", async () => {
+  const home = makeTempRoot("stdin-open");
+  try {
+    const child = spawn(process.execPath, [path.join(PACKAGE_ROOT, "hooks", "dispatch.mjs"), "PostToolUse"], { env: { ...process.env, CC_PURGE_HOME: home, CC_PURGE_LANG: "zh-CN" }, stdio: ["pipe", "pipe", "pipe"] });
+    let stdout = "";
+    child.stdout.on("data", (chunk) => { stdout += chunk; });
+    child.stderr.on("data", () => {});
+    const payload = JSON.stringify({ hook_event_name: "PostToolUse", session_id: "stdin-open-session", tool_name: "Read", tool_input: {}, tool_response: {} });
+    child.stdin.write(payload);
+    const started = Date.now();
+    const code = await new Promise((resolve) => child.on("exit", (status) => resolve(status)));
+    assert.equal(code, 0);
+    assert.ok(Date.now() - started < 6000, "hook should finish shortly after an idle stdin, not wait for EOF");
+    if (stdout.trim()) assert.doesNotThrow(() => JSON.parse(stdout));
+  } finally { cleanupTempRoot(home); }
+});
