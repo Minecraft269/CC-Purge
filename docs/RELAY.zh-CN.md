@@ -120,7 +120,7 @@ Route 可配置 `transforms`，在请求层改写模型可见的 `system` / `too
 - 认证类请求头（`authorization`、`proxy-authorization`、`x-api-key`、`cookie`、名称含 token/secret/password 等）一律替换为 `[REDACTED]`；查询串中名称含 token/key/secret/auth/signature 等参数的值替换为 `REDACTED`。请求正文原样保存，不自动脱敏，可能包含用户对话、代码或正文里手写的密钥。
 - 普通 route 捕获原始请求体；经过 `rewrite` / `transforms` / `earlyRetry` 的 route 分别记录“Claude Code 发出的正文”和“发往上游的正文”（含 `--append-system-text` 或 transforms 处理结果）。`earlyRetry` 只记录首次上游尝试的基准 body，不记录重试追加的纠正指令正文。不捕获上游响应正文。
 - 只捕获文本/JSON 类正文；压缩或二进制请求会保留元数据并标注未捕获正文的原因。GET/HEAD 无正文。
-- 默认：TTL 600 秒、最多 20 条、单条正文上限 512 KiB；可配置 TTL 60..3600 秒、条数 1..50、正文 4096..1048576 字节。内存预算硬上限 64 MiB（按 `条数 × 单条上限 × 2` 估算），超出组合会被拒绝；超过单条上限的正文截断并标注。超量按最旧条目淘汰。
+- 默认：TTL 600 秒、最多 20 条、单条正文上限 4 MiB；可配置 TTL 60..3600 秒、条数 1..50、正文 4096..16777216 字节。内存预算硬上限 256 MiB（按 `条数 × 单条上限 × 2` 估算），超出组合会被拒绝；超过单条上限的正文截断并标注。超量按最旧条目淘汰。
 - 管理员 API：`POST /__cc_purge/api/capture`，`action` 为 `enable` / `disable` / `clear` / `read` / `delete`；`enable` 可带 `ttlSeconds`、`maxEntries`、`maxBodyBytes`。所有调用要求管理员会话、同源自定义头与 loopback Host，且仅 admin 角色通过权限检查。
 
 ## SSE opt-in 早停重试（0.18.0）

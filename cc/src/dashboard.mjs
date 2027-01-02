@@ -25,6 +25,7 @@ export const DASHBOARD_CONFIG_PATH = "/__cc_purge/api/config";
 export const DASHBOARD_BACKUP_PATH = "/__cc_purge/api/backup";
 export const DASHBOARD_BACKUP_DELETE_PATH = "/__cc_purge/api/backup/delete";
 export const DASHBOARD_BACKUP_DOWNLOAD_PATH = "/__cc_purge/api/backup/download";
+export const DASHBOARD_BACKUP_DIFF_PATH = "/__cc_purge/api/backup/diff";
 export const DASHBOARD_BACKUP_POLICY_PATH = "/__cc_purge/api/backup/policy";
 export const DASHBOARD_BACKUP_PRUNE_PATH = "/__cc_purge/api/backup/prune";
 export const DASHBOARD_RESTORE_PATH = "/__cc_purge/api/restore";
@@ -508,7 +509,7 @@ function dashboardHtml({ t, client, locale, locales }) {
     <div class="form-grid" style="margin-top:10px">
       <div class="form-field"><label for="captureTtl">${t("dash.ttlSeconds603600")}</label><input id="captureTtl" type="number" min="60" max="3600" step="60" value="600"></div>
       <div class="form-field"><label for="captureMaxEntries">${t("dash.maxEntries150")}</label><input id="captureMaxEntries" type="number" min="1" max="50" step="1" value="20"></div>
-      <div class="form-field"><label for="captureMaxBodyBytes">${t("dash.capture.maxBodyLabel")}</label><input id="captureMaxBodyBytes" type="number" min="4096" max="1048576" step="1024" value="524288"></div>
+      <div class="form-field"><label for="captureMaxBodyBytes">${t("dash.capture.maxBodyLabel")}</label><input id="captureMaxBodyBytes" type="number" min="4096" max="16777216" step="65536" value="4194304"></div>
     </div>
     <div class="hint" style="font-size:12px">${t("dash.capture.budgetHint")}</div>
     <div class="button-row">

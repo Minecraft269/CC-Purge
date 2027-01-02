@@ -4,6 +4,7 @@ import { randomBytes, createHash } from "node:crypto";
 import { SCHEMA_VERSION, VERSION } from "./constants.mjs";
 import { statePaths } from "./paths.mjs";
 import { ensureDir, atomicWrite, readJson, isoNow } from "./fs-utils.mjs";
+import { lineDiff } from "./diff.mjs";
 
 const BACKUP_ID = /^\d{8}-\d{6}-[a-f0-9]{6}$/;
 const SAVE_FILES = ["config.json", "prompts/main.md", "prompts/boost.md", "prompts/protocol.md", "prompts/origin.json"];
@@ -159,4 +160,34 @@ export function readBackupBundle(root, id) {
     files.push({ path: entry.path, bytes: buffer.length, sha256: entry.sha256, base64: buffer.toString("base64") });
   }
   return { schemaVersion: 1, id, manifest: manifest.value, files };
+}
+
+/** Compare one backup snapshot against the current state files (admin dashboard diff). */
+export function diffBackup(root, id, { maxOps = 500 } = {}) {
+  const bundle = readBackupBundle(root, id);
+  const backupFiles = new Map(bundle.files.map((entry) => [entry.path, entry]));
+  const paths = [...new Set([...SAVE_FILES, ...bundle.files.map((entry) => entry.path)])];
+  const files = [];
+  for (const rel of paths) {
+    const source = path.join(root, ...rel.split("/"));
+    let current = null;
+    try { current = fs.readFileSync(source); } catch (error) { if (error?.code !== "ENOENT") throw error; }
+    const saved = backupFiles.get(rel);
+    const previous = saved ? Buffer.from(saved.base64, "base64") : null;
+    if (!previous && !current) continue;
+    let status;
+    if (previous && current) status = previous.equals(current) ? "same" : "changed";
+    else if (current) status = "added";
+    else status = "removed";
+    const item = { path: rel, status, backupBytes: previous ? previous.length : null, currentBytes: current ? current.length : null, added: 0, removed: 0, ops: [], truncated: false };
+    if (status !== "same") {
+      const diff = lineDiff(previous ? previous.toString("utf8") : "", current ? current.toString("utf8") : "", { maxOps });
+      item.added = diff.added;
+      item.removed = diff.removed;
+      item.ops = diff.ops;
+      item.truncated = diff.truncated;
+    }
+    files.push(item);
+  }
+  return { ok: true, id, pluginVersion: bundle.manifest.pluginVersion ?? null, createdAt: bundle.manifest.createdAt ?? null, files };
 }

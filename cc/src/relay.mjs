@@ -15,13 +15,13 @@ import { loadConfig } from "./config.mjs";
 import { RETRY_NUDGE } from "./refusal.mjs";
 import {
   DASHBOARD_AUTH_PATH, DASHBOARD_BACKUP_DELETE_PATH, DASHBOARD_BACKUP_DOWNLOAD_PATH, DASHBOARD_BACKUP_PATH, DASHBOARD_BACKUP_POLICY_PATH,
-  DASHBOARD_BACKUP_PRUNE_PATH, DASHBOARD_CONFIG_PATH, DASHBOARD_DATA_PATH, DASHBOARD_DOCTOR_PATH, DASHBOARD_LOGOUT_PATH,
+  DASHBOARD_BACKUP_DIFF_PATH, DASHBOARD_BACKUP_PRUNE_PATH, DASHBOARD_CONFIG_PATH, DASHBOARD_DATA_PATH, DASHBOARD_DOCTOR_PATH, DASHBOARD_LOGOUT_PATH,
   DASHBOARD_PATH, DASHBOARD_RELAY_PATH, DASHBOARD_RESTORE_PATH, DASHBOARD_RESTART_PATH, DASHBOARD_SKILLS_DELETE_PATH,
   DASHBOARD_SKILLS_READ_PATH, DASHBOARD_SKILLS_SAVE_PATH, DASHBOARD_CAPTURE_PATH, buildDashboardSnapshot, isLoopbackDashboardHost,
   sendDashboardHtml, sendDashboardJson, dashboardLocale
 } from "./dashboard.mjs";
 import { createDashboardAuth } from "./dashboard-auth.mjs";
-import { appendDashboardAudit, applyDashboardConfigUpdates, createDashboardBackup, dashboardAdminConfig, dashboardBackupPolicy, dashboardBackups, deleteDashboardBackup, pruneDashboardBackups, readDashboardBackupBundle, recentDashboardAudit, restoreDashboardBackup, setDashboardBackupPolicy } from "./dashboard-admin.mjs";
+import { appendDashboardAudit, applyDashboardConfigUpdates, createDashboardBackup, dashboardAdminConfig, dashboardBackupPolicy, dashboardBackups, deleteDashboardBackup, diffDashboardBackup, pruneDashboardBackups, readDashboardBackupBundle, recentDashboardAudit, restoreDashboardBackup, setDashboardBackupPolicy } from "./dashboard-admin.mjs";
 import { relayDoctor } from "./relay-doctor.mjs";
 import { deleteUserSkill, listUserSkills, readUserSkill, resolveUserSkillsDir, saveUserSkill } from "./user-skills.mjs";
 import { applyRequestTransforms, normalizeRequestTransforms } from "./request-transforms.mjs";
@@ -36,7 +36,7 @@ const MAX_REWRITE_CHARS = 1024 * 1024;
 const HOP_BY_HOP = new Set(["connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailer", "upgrade"]);
 const DASHBOARD_API_PATHS = new Set([
   DASHBOARD_AUTH_PATH, DASHBOARD_LOGOUT_PATH, DASHBOARD_CONFIG_PATH, DASHBOARD_BACKUP_PATH, DASHBOARD_BACKUP_DELETE_PATH,
-  DASHBOARD_BACKUP_DOWNLOAD_PATH, DASHBOARD_BACKUP_POLICY_PATH, DASHBOARD_BACKUP_PRUNE_PATH, DASHBOARD_RESTORE_PATH,
+  DASHBOARD_BACKUP_DIFF_PATH, DASHBOARD_BACKUP_DOWNLOAD_PATH, DASHBOARD_BACKUP_POLICY_PATH, DASHBOARD_BACKUP_PRUNE_PATH, DASHBOARD_RESTORE_PATH,
   DASHBOARD_RELAY_PATH, DASHBOARD_DOCTOR_PATH, DASHBOARD_RESTART_PATH, DASHBOARD_SKILLS_READ_PATH,
   DASHBOARD_SKILLS_SAVE_PATH, DASHBOARD_SKILLS_DELETE_PATH, DASHBOARD_CAPTURE_PATH
 ]);
@@ -548,6 +548,19 @@ export function createRelayServer(rawConfig, { logger = () => {}, stateRoot = nu
             const bundle = readDashboardBackupBundle(stateRoot, body.id);
             appendDashboardAudit(stateRoot, { action: "backup.download", role: session.role, backup: body.id });
             sendAdminJson(200, bundle, { "content-disposition": `attachment; filename="cc-purge-backup-${body.id}.json"` });
+          } catch (error) { jsonError(res, 400, "backup_error", String(error?.message || error)); }
+          return;
+        }
+        if (incoming.pathname === DASHBOARD_BACKUP_DIFF_PATH) {
+          if (!allow(session, "writeBackup")) return;
+          if (typeof body.id !== "string" || !/^\d{8}-\d{6}-[a-f0-9]{6}$/.test(body.id)) {
+            jsonError(res, 400, "backup_error", "invalid backup id");
+            return;
+          }
+          try {
+            const report = diffDashboardBackup(stateRoot, body.id);
+            appendDashboardAudit(stateRoot, { action: "backup.diff", role: session.role, backup: body.id });
+            sendAdminJson(200, report);
           } catch (error) { jsonError(res, 400, "backup_error", String(error?.message || error)); }
           return;
         }
