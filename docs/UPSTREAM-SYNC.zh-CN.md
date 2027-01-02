@@ -68,7 +68,7 @@ CC-Purge 是 [kingcharleslzy-ai/dsh-purge](https://github.com/kingcharleslzy-ai/
 
 ## GitHub Actions 自动同步
 
-`.github/workflows/upstream-sync.yml` 在默认分支 `master` 上按计划（每 6 小时的第 23 分钟，仅作轮询）或 `workflow_dispatch` 手动触发：
+`.github/workflows/upstream-sync.yml` 在默认分支 `master` 上按计划（每 15 分钟，`cron: "*/15 * * * *"`，仅作轮询；GitHub schedule 在高峰期可能延迟数分钟）或 `workflow_dispatch` 手动触发：
 
 1. 用完整 SHA 固定的 `actions/checkout`、`actions/setup-node` 检出 Fork，Node 24。
 2. fetch 上游默认分支并计算 `master..upstream` 的落后提交数；如果上游 tip 已是 `master` 的祖先，直接成功退出，不建分支、不开 PR。
