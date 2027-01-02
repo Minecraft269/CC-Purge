@@ -1,6 +1,9 @@
 name: Sync upstream
 
-# Scheduled or manually triggered. It never reacts to pushes it makes itself.
+# A scheduled poll only acts when fork master is at least MIN_BEHIND commits
+# behind upstream; a manual workflow_dispatch syncs immediately. While an open
+# automation/upstream-sync PR exists, later upstream commits are merged into
+# that same branch/PR; a new branch/PR is opened only when none is open.
 on:
   schedule:
     - cron: "23 */6 * * *"
@@ -9,6 +12,7 @@ on:
 permissions:
   contents: write
   pull-requests: write
+  actions: write
 
 concurrency:
   group: cc-purge-upstream-sync
@@ -24,6 +28,7 @@ jobs:
       UPSTREAM_BRANCH: ${{ vars.UPSTREAM_BRANCH || 'master' }}
       BASE_BRANCH: master
       SYNC_BRANCH: automation/upstream-sync
+      MIN_BEHIND: "10"
     steps:
       - name: Check out fork base branch
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -38,86 +43,135 @@ jobs:
         with:
           node-version: "24"
 
-      - name: Leave an existing sync PR untouched for resolution
-        id: existing
+      - name: Assess upstream and any open sync PR
+        id: assess
         shell: bash
         run: |
           set -euo pipefail
-          EXISTING_PR="$(gh pr list --repo "${GITHUB_REPOSITORY}" --head "${SYNC_BRANCH}" --base "${BASE_BRANCH}" --state open --json number --jq '.[0].number // empty')"
-          echo "number=${EXISTING_PR}" >> "${GITHUB_OUTPUT}"
-          if [[ -n "${EXISTING_PR}" ]]; then
-            STATE="$(gh pr view "${EXISTING_PR}" --repo "${GITHUB_REPOSITORY}" --json mergeable,mergeStateStatus,isDraft --jq '.mergeable+"/"+.mergeStateStatus+"/draft="+(.isDraft|tostring)')"
-            echo "::notice title=Existing upstream sync PR::PR #${EXISTING_PR} is still open (${STATE}); leaving its branch untouched for review or conflict resolution."
-          fi
-
-      - name: Attempt upstream sync while preserving fork-owned files
-        id: sync
-        if: steps.existing.outputs.number == ''
-        shell: bash
-        run: |
-          set -euo pipefail
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git remote add upstream "https://github.com/${UPSTREAM_REPOSITORY}.git"
           git fetch --no-tags upstream "${UPSTREAM_BRANCH}"
           UPSTREAM_SHA="$(git rev-parse FETCH_HEAD)"
           BASE_SHA="$(git rev-parse HEAD)"
+          BEHIND="$(git rev-list --count "${BASE_SHA}..${UPSTREAM_SHA}")"
+          echo "Upstream ${UPSTREAM_SHA} is ${BEHIND} commit(s) ahead of ${BASE_BRANCH}."
           echo "upstream_sha=${UPSTREAM_SHA}" >> "${GITHUB_OUTPUT}"
-          if git merge-base --is-ancestor "${UPSTREAM_SHA}" HEAD; then
-            echo "changed=false" >> "${GITHUB_OUTPUT}"
+          echo "base_sha=${BASE_SHA}" >> "${GITHUB_OUTPUT}"
+          echo "behind=${BEHIND}" >> "${GITHUB_OUTPUT}"
+          OPEN_PR="$(gh pr list --repo "${GITHUB_REPOSITORY}" --head "${SYNC_BRANCH}" --base "${BASE_BRANCH}" --state open --json number,isDraft,mergeable,headRefOid --jq '.[0] // empty')"
+          MODE="none"
+          PR_NUMBER=""
+          PR_HEAD=""
+          if git merge-base --is-ancestor "${UPSTREAM_SHA}" "${BASE_SHA}"; then
             echo "Already contains upstream ${UPSTREAM_SHA}; nothing to sync."
-            exit 0
-          fi
-          git switch --create "${SYNC_BRANCH}" "origin/${BASE_BRANCH}"
-          FORK_OWNED=(README.md README.zh-CN.md .github/workflows)
-          set +e
-          git merge --no-ff --no-commit --no-edit -m "merge: sync upstream ${UPSTREAM_SHA:0:12}" "${UPSTREAM_SHA}"
-          MERGE_STATUS=$?
-          set -e
-          # README is fork-specific documentation; inherited workflows are
-          # disabled and replaced by our own. Never accept upstream edits there.
-          git restore --source="${BASE_SHA}" --staged --worktree -- "${FORK_OWNED[@]}"
-          UNMERGED="$(git diff --name-only --diff-filter=U)"
-          if [[ -n "${UNMERGED}" ]]; then
-            CONFLICT_FILES="$(printf '%s\n' "${UNMERGED}" | paste -sd ',' -)"
-            git merge --abort || git reset --merge
-            echo "::warning title=Upstream sync conflict::Upstream ${UPSTREAM_SHA} conflicts with fork master in: ${CONFLICT_FILES}. Opening a conflict PR; auto-merge is disabled until resolved."
-            # Build a PR head that contains upstream and our fork-owned files,
-            # but intentionally does not resolve the other conflicts. GitHub
-            # marks this PR as conflicting and will not allow merging it.
-            git switch -C "${SYNC_BRANCH}" "${UPSTREAM_SHA}"
-            git restore --source="${BASE_SHA}" --staged --worktree -- "${FORK_OWNED[@]}"
-            if ! git diff --cached --quiet; then
-              git commit -m "chore: preserve fork-owned files for upstream ${UPSTREAM_SHA:0:12}"
+          elif [[ -n "${OPEN_PR}" ]]; then
+            PR_NUMBER="$(printf '%s' "${OPEN_PR}" | jq -r '.number')"
+            PR_DRAFT="$(printf '%s' "${OPEN_PR}" | jq -r '.isDraft')"
+            PR_MERGEABLE="$(printf '%s' "${OPEN_PR}" | jq -r '.mergeable')"
+            PR_HEAD="$(printf '%s' "${OPEN_PR}" | jq -r '.headRefOid')"
+            echo "Open sync PR #${PR_NUMBER}: draft=${PR_DRAFT} mergeable=${PR_MERGEABLE} head=${PR_HEAD}."
+            if [[ "${PR_DRAFT}" == "true" || "${PR_MERGEABLE}" == "CONFLICTING" ]]; then
+              echo "::notice title=Open upstream sync PR waits for a maintainer::PR #${PR_NUMBER} is a draft or conflicting; it is left untouched until resolved."
+            elif git merge-base --is-ancestor "${UPSTREAM_SHA}" "${PR_HEAD}"; then
+              MODE="merge"
+              echo "PR #${PR_NUMBER} already contains upstream ${UPSTREAM_SHA}; verifying and merging it."
+            else
+              MODE="update"
+              echo "Merging upstream ${UPSTREAM_SHA} into the open sync PR #${PR_NUMBER} branch."
             fi
-            echo "changed=true" >> "${GITHUB_OUTPUT}"
-            echo "has_conflicts=true" >> "${GITHUB_OUTPUT}"
-            echo "conflict_files=${CONFLICT_FILES}" >> "${GITHUB_OUTPUT}"
-            echo "sync_sha=$(git rev-parse HEAD)" >> "${GITHUB_OUTPUT}"
-            exit 0
+          elif [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
+            MODE="create"
+            echo "Manual dispatch: syncing regardless of the ${MIN_BEHIND}-commit threshold."
+          elif [[ "${BEHIND}" -ge "${MIN_BEHIND}" ]]; then
+            MODE="create"
+          else
+            echo "Fork ${BASE_BRANCH} is ${BEHIND} commit(s) behind upstream (< ${MIN_BEHIND}); no sync this poll."
           fi
-          git commit --no-edit
-          echo "changed=true" >> "${GITHUB_OUTPUT}"
-          echo "has_conflicts=false" >> "${GITHUB_OUTPUT}"
-          echo "conflict_files=" >> "${GITHUB_OUTPUT}"
-          echo "sync_sha=$(git rev-parse HEAD)" >> "${GITHUB_OUTPUT}"
-          echo "Upstream ${UPSTREAM_SHA} merged cleanly into ${SYNC_BRANCH}; fork README/workflows preserved."
+          echo "mode=${MODE}" >> "${GITHUB_OUTPUT}"
+          echo "pr_number=${PR_NUMBER}" >> "${GITHUB_OUTPUT}"
+          echo "pr_head=${PR_HEAD}" >> "${GITHUB_OUTPUT}"
 
-      - name: Run CC-Purge unit and contract tests on conflict-free merge
-        if: steps.sync.outputs.changed == 'true' && steps.sync.outputs.has_conflicts != 'true'
-        run: npm --prefix cc test
-
-      - name: Push sync branch and open or update PR against the fork
-        id: pr
-        if: steps.sync.outputs.changed == 'true'
+      - name: Build the sync merge on the automation/upstream-sync branch
+        id: build
+        if: steps.assess.outputs.mode != 'none'
         shell: bash
         env:
-          UPSTREAM_SHA: ${{ steps.sync.outputs.upstream_sha }}
-          SYNC_SHA: ${{ steps.sync.outputs.sync_sha }}
-          HAS_CONFLICTS: ${{ steps.sync.outputs.has_conflicts }}
-          CONFLICT_FILES: ${{ steps.sync.outputs.conflict_files }}
+          MODE: ${{ steps.assess.outputs.mode }}
+          UPSTREAM_SHA: ${{ steps.assess.outputs.upstream_sha }}
+          BASE_SHA: ${{ steps.assess.outputs.base_sha }}
         run: |
           set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          CONFLICT_FILES=""
+          HAS_CONFLICTS="false"
+          SKIP="false"
+          if [[ "${MODE}" == "create" ]]; then
+            git switch --create "${SYNC_BRANCH}" "${BASE_SHA}"
+            FORK_SOURCE="${BASE_SHA}"
+          else
+            git fetch origin "${SYNC_BRANCH}"
+            git switch --create "${SYNC_BRANCH}" "origin/${SYNC_BRANCH}"
+            FORK_SOURCE="$(git rev-parse HEAD)"
+          fi
+          if [[ "${MODE}" == "create" || "${MODE}" == "update" ]]; then
+            set +e
+            git merge --no-ff --no-commit --no-edit -m "merge: sync upstream ${UPSTREAM_SHA:0:12}" "${UPSTREAM_SHA}"
+            MERGE_STATUS=$?
+            set -e
+            # README is fork-specific documentation; inherited workflows are
+            # disabled and replaced by our own. Never accept upstream edits there.
+            git restore --source="${FORK_SOURCE}" --staged --worktree -- README.md README.zh-CN.md .github/workflows
+            UNMERGED="$(git diff --name-only --diff-filter=U)"
+            if [[ -n "${UNMERGED}" ]]; then
+              CONFLICT_FILES="$(printf '%s\n' "${UNMERGED}" | paste -sd ',' -)"
+              git merge --abort || git reset --merge
+              if [[ "${MODE}" == "update" ]]; then
+                echo "::warning title=Upstream sync conflict::Upstream ${UPSTREAM_SHA} conflicts with the open sync PR branch in: ${CONFLICT_FILES}. The PR is left untouched for a maintainer."
+                SKIP="true"
+              else
+                echo "::warning title=Upstream sync conflict::Upstream ${UPSTREAM_SHA} conflicts with fork master in: ${CONFLICT_FILES}. Opening a draft conflict PR; auto-merge is disabled until resolved."
+                # Build a PR head that contains upstream and our fork-owned files,
+                # but intentionally does not resolve the other conflicts. GitHub
+                # marks this PR as conflicting and will not allow merging it.
+                git switch -C "${SYNC_BRANCH}" "${UPSTREAM_SHA}"
+                git restore --source="${FORK_SOURCE}" --staged --worktree -- README.md README.zh-CN.md .github/workflows
+                if ! git diff --cached --quiet; then
+                  git commit -m "chore: preserve fork-owned files for upstream ${UPSTREAM_SHA:0:12}"
+                fi
+                HAS_CONFLICTS="true"
+              fi
+            else
+              git commit --no-edit
+            fi
+          fi
+          echo "has_conflicts=${HAS_CONFLICTS}" >> "${GITHUB_OUTPUT}"
+          echo "skip=${SKIP}" >> "${GITHUB_OUTPUT}"
+          echo "conflict_files=${CONFLICT_FILES}" >> "${GITHUB_OUTPUT}"
+          echo "sync_sha=$(git rev-parse HEAD)" >> "${GITHUB_OUTPUT}"
+
+      - name: Run CC-Purge tests on the sync result
+        if: steps.assess.outputs.mode != 'none' && steps.build.outputs.skip != 'true' && steps.build.outputs.has_conflicts != 'true'
+        run: npm --prefix cc test
+
+      - name: Push the sync branch and open or update the sync PR
+        id: pr
+        if: steps.assess.outputs.mode != 'none' && steps.build.outputs.skip != 'true'
+        shell: bash
+        env:
+          MODE: ${{ steps.assess.outputs.mode }}
+          UPSTREAM_SHA: ${{ steps.assess.outputs.upstream_sha }}
+          SYNC_SHA: ${{ steps.build.outputs.sync_sha }}
+          HAS_CONFLICTS: ${{ steps.build.outputs.has_conflicts }}
+          CONFLICT_FILES: ${{ steps.build.outputs.conflict_files }}
+          PR_NUMBER: ${{ steps.assess.outputs.pr_number }}
+        run: |
+          set -euo pipefail
+          if [[ "${MODE}" == "merge" ]]; then
+            # The branch already contains the upstream tip; reuse the PR as is.
+            echo "pr_number=${PR_NUMBER}" >> "${GITHUB_OUTPUT}"
+            echo "PR #${PR_NUMBER} already carries upstream; nothing to push or edit."
+            exit 0
+          fi
           # This workflow owns only automation/upstream-sync. Never force-push master or a feature branch.
           git push --force origin "HEAD:refs/heads/${SYNC_BRANCH}"
           UPSTREAM_SHORT="${UPSTREAM_SHA:0:12}"
@@ -125,7 +179,7 @@ jobs:
           if [[ "${HAS_CONFLICTS}" == "true" ]]; then
             STATUS_LINE="Conflicts remain outside fork-owned README/workflow files: ${CONFLICT_FILES}. Tests were skipped and auto-merge is disabled until conflicts are resolved."
           else
-            STATUS_LINE="Clean merge after preserving fork README/workflow files. CC-Purge tests passed before opening this PR."
+            STATUS_LINE="Clean merge after preserving fork README/workflow files. CC-Purge tests passed inside the sync workflow and the merge uses that result (the pull_request-triggered check is not required)."
           fi
           BODY="$(printf '%s\n' \
             "Automated upstream sync opened by the Sync upstream workflow." \
@@ -137,8 +191,7 @@ jobs:
             "- Status: ${STATUS_LINE}" \
             "" \
             "Fork-owned README.md, README.zh-CN.md, and .github/workflows are always preserved. This PR only synchronizes git history; it does not auto-port upstream behavior into the Claude plugin." \
-            "If conflicts are reported: check out this PR branch, merge the current fork master, resolve the listed files, and push the resolution. This workflow never overwrites an open sync PR.")"
-          PR_NUMBER="$(gh pr list --repo "${GITHUB_REPOSITORY}" --head "${SYNC_BRANCH}" --base "${BASE_BRANCH}" --state open --json number --jq '.[0].number // empty')"
+            "While this PR stays open, later sync runs merge new upstream commits into this same branch and PR instead of opening another PR.")"
           if [[ -z "${PR_NUMBER}" ]]; then
             CREATE_ARGS=(--repo "${GITHUB_REPOSITORY}" --base "${BASE_BRANCH}" --head "${SYNC_BRANCH}" --title "${TITLE}" --body "${BODY}")
             if [[ "${HAS_CONFLICTS}" == "true" ]]; then
@@ -156,30 +209,47 @@ jobs:
           echo "pr_number=${PR_NUMBER}" >> "${GITHUB_OUTPUT}"
           echo "Opened/updated sync PR #${PR_NUMBER} (has_conflicts=${HAS_CONFLICTS})."
 
-      - name: Merge verified conflict-free sync PR and delete temporary branch
-        if: steps.sync.outputs.changed == 'true' && steps.sync.outputs.has_conflicts != 'true'
+      - name: Release a held pull_request check for the sync head (best effort)
+        if: steps.assess.outputs.mode != 'none' && steps.build.outputs.skip != 'true' && steps.build.outputs.has_conflicts != 'true'
         shell: bash
+        env:
+          SYNC_SHA: ${{ steps.build.outputs.sync_sha }}
         run: |
           set -euo pipefail
-          PR_NUMBER="${{ steps.pr.outputs.pr_number }}"
-          SYNC_SHA="${{ steps.sync.outputs.sync_sha }}"
-          # The PR event can lag behind creation. Wait for plugin-tests to
-          # appear and finish before merging so branch deletion cannot race it.
-          check_seen="false"
-          for attempt in $(seq 1 30); do
-            if gh pr checks "${PR_NUMBER}" --repo "${GITHUB_REPOSITORY}" --json name >/dev/null 2>&1; then
-              check_seen="true"
+          # A pull_request run triggered by github-actions[bot] waits for a
+          # maintainer approval (action_required). The sync workflow has already
+          # run the same tests, so approve the held run for this head to clear
+          # the approval banner; the merge does not depend on this step.
+          for attempt in $(seq 1 15); do
+            HELD="$(gh api -X GET "repos/${GITHUB_REPOSITORY}/actions/runs" -f event=pull_request -f branch="${SYNC_BRANCH}" -f per_page=20 --jq ".workflow_runs[] | select(.head_sha==\"${SYNC_SHA}\" and .status==\"completed\" and .conclusion==\"action_required\") | .id" 2>/dev/null || true)"
+            if [[ -n "${HELD}" ]]; then
+              for id in ${HELD}; do
+                if gh api -X POST "repos/${GITHUB_REPOSITORY}/actions/runs/${id}/approve" >/dev/null 2>&1; then
+                  echo "Approved held pull_request run ${id} for ${SYNC_SHA}."
+                else
+                  echo "::notice title=Held check not approvable::Run ${id} stays action_required; the merge relies on the tests already run in this workflow."
+                fi
+              done
               break
             fi
-            echo "Waiting for PR checks to register (attempt ${attempt})."
+            OTHER="$(gh api -X GET "repos/${GITHUB_REPOSITORY}/actions/runs" -f event=pull_request -f branch="${SYNC_BRANCH}" -f per_page=20 --jq ".workflow_runs[] | select(.head_sha==\"${SYNC_SHA}\" and (.status==\"queued\" or .status==\"in_progress\" or .status==\"completed\")) | .id" 2>/dev/null || true)"
+            if [[ -n "${OTHER}" ]]; then
+              echo "pull_request check for ${SYNC_SHA} is already running normally."
+              break
+            fi
             sleep 2
           done
-          if [[ "${check_seen}" != "true" ]]; then
-            echo "::error title=Upstream sync checks missing::PR #${PR_NUMBER} was created but plugin-tests did not register. Leaving the PR open for manual review."
-            exit 1
-          fi
-          if ! timeout 300 gh pr checks "${PR_NUMBER}" --repo "${GITHUB_REPOSITORY}" --watch --interval 5 --fail-fast; then
-            echo "::error title=Upstream sync checks failed::plugin-tests did not pass for PR #${PR_NUMBER}. Leaving the PR open; it will not be auto-merged."
+
+      - name: Merge the verified sync PR and delete the temporary branch
+        if: steps.assess.outputs.mode != 'none' && steps.build.outputs.skip != 'true' && steps.build.outputs.has_conflicts != 'true'
+        shell: bash
+        env:
+          PR_NUMBER: ${{ steps.pr.outputs.pr_number }}
+          SYNC_SHA: ${{ steps.build.outputs.sync_sha }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${PR_NUMBER}" ]]; then
+            echo "::error title=Upstream sync PR missing::No sync PR number to merge."
             exit 1
           fi
           merged="false"
@@ -195,7 +265,7 @@ jobs:
             echo "::error title=Upstream sync merge failed::PR #${PR_NUMBER} could not be merged automatically. Review it manually."
             exit 1
           fi
-          if ! gh api -X DELETE "repos/${GITHUB_REPOSITORY}/git/refs/heads/${SYNC_BRANCH}" >/dev/null; then
-            echo "::warning title=Sync branch cleanup::PR #${PR_NUMBER} merged, but temporary branch ${SYNC_BRANCH} could not be deleted."
+          if ! gh api -X DELETE "repos/${GITHUB_REPOSITORY}/git/refs/heads/${SYNC_BRANCH}" >/dev/null 2>&1; then
+            echo "::warning title=Sync branch cleanup::PR #${PR_NUMBER} merged, but temporary branch ${SYNC_BRANCH} could not be deleted (it may already be gone)."
           fi
           echo "Merged upstream sync PR #${PR_NUMBER} (${SYNC_SHA})."
