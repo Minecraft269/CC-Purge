@@ -19,6 +19,7 @@ import { VERSION } from "../src/constants.mjs";
 import { fileURLToPath } from "node:url";
 import { register as registerMod } from "../hooks/mod/register.js";
 import { buildPromptBudget } from "../src/dashboard.mjs";
+import { listLocales, matchLocale, resolveLocale, translator, dictionary } from "../src/i18n.mjs";
 
 function captureModHandlers() {
   const handlers = new Map();
@@ -174,6 +175,65 @@ test("dashboard prompt budget reports size, fragments and near/over limits", wit
   assert.equal(over.truncated, true);
   assert.ok(over.percent > 100);
 }));
+
+test("i18n catalog discovers languages from disk, matches tags and falls back predictably", withRoot((root) => {
+  const dir = path.join(root, "locales");
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, "zh-CN.json"), JSON.stringify({ _meta: { name: "简体中文", source: true }, "greet.hello": "你好 {n}" }));
+  fs.writeFileSync(path.join(dir, "en.json"), JSON.stringify({ _meta: { name: "English", fallback: true }, "greet.hello": "Hello {n}", "only.en": "English only" }));
+  fs.writeFileSync(path.join(dir, "fr.json"), JSON.stringify({ _meta: { name: "Français" }, "greet.hello": "Bonjour {n}" }));
+  assert.deepEqual(listLocales(dir).map((entry) => entry.code).sort(), ["en", "fr", "zh-CN"]);
+  assert.equal(matchLocale("fr-CA", dir), "fr");
+  assert.equal(matchLocale("zh_CN", dir), "zh-CN");
+  assert.equal(matchLocale("de", dir), null);
+  assert.equal(resolveLocale({ env: { LANG: "fr_FR.UTF-8" }, dir, system: "de-DE" }), "fr");
+  assert.equal(resolveLocale({ requested: "fr", env: { CC_PURGE_LANG: "en" }, dir, system: "de-DE" }), "fr");
+  assert.equal(resolveLocale({ env: { CC_PURGE_LANG: "en" }, config: "zh-CN", dir, system: "de-DE" }), "en");
+  assert.equal(resolveLocale({ env: {}, config: "zh-CN", dir, system: "de-DE" }), "zh-CN");
+  assert.equal(resolveLocale({ env: { LANG: "de_DE.UTF-8" }, requested: "xx", dir, system: "de-DE" }), "en");
+  assert.equal(translator("zh-CN", { dir })("greet.hello", { n: 2 }), "你好 2");
+  assert.equal(translator("fr", { dir })("greet.hello", { n: 3 }), "Bonjour 3");
+  assert.equal(translator("fr", { dir })("only.en"), "English only");
+  assert.equal(translator("fr", { dir })("unknown.key"), "unknown.key");
+  assert.equal(translator("en", { dir })("greet.hello"), "Hello {n}");
+  const dir2 = path.join(root, "locales-fallback");
+  fs.mkdirSync(dir2);
+  fs.writeFileSync(path.join(dir2, "zh-CN.json"), JSON.stringify({ _meta: { name: "简体中文", source: true }, "a": "甲" }));
+  fs.writeFileSync(path.join(dir2, "en.json"), JSON.stringify({ _meta: { name: "English", fallback: true }, "a": "A" }));
+  assert.equal(resolveLocale({ env: { LANG: "de_DE" }, dir: dir2, system: "de-DE" }), "en");
+  assert.equal(translator("zh-CN", { dir: dir2 })("a"), "甲");
+  const real = listLocales();
+  assert.ok(real.some((entry) => entry.code === "zh-CN" && entry.source));
+  assert.ok(real.some((entry) => entry.code === "en" && entry.fallback));
+}));
+
+test("every symbolic t()/T() message key is translated in every locale pack", () => {
+  const ccRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+  const files = [];
+  const walk = (dir) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) { if (!["node_modules", ".tmp", "tests", "prompts", "skills", "assets"].includes(entry.name)) walk(full); }
+      else if (/\.(mjs|js)$/.test(entry.name)) files.push(full);
+    }
+  };
+  walk(path.join(ccRoot, "bin"));
+  walk(path.join(ccRoot, "src"));
+  walk(path.join(ccRoot, "hooks"));
+  const re = /(?<![A-Za-z0-9_$])[tT]\("([a-z][A-Za-z0-9]*(?:\.[A-Za-z0-9]+)+)"/g;
+  const keys = new Set();
+  for (const file of files) {
+    const text = fs.readFileSync(file, "utf8");
+    let match;
+    while ((match = re.exec(text))) keys.add(match[1]);
+  }
+  assert.ok(keys.size >= 150, `expected many message keys, found ${keys.size}`);
+  for (const entry of listLocales()) {
+    const pack = dictionary(entry.code).pack;
+    const missing = [...keys].filter((key) => !Object.prototype.hasOwnProperty.call(pack, key));
+    assert.deepEqual(missing, [], `${entry.code}.json is missing ${missing.length} key(s)`);
+  }
+});
 
 test("wildcard and identity filters fail closed", () => {
   assert.equal(wildcardMatch("claude-opus-4", "claude-*"), true);

@@ -7,38 +7,43 @@ import { createProbe, readProbe, clearProbe } from "../src/probe.mjs";
 import { createBackup, listBackups, restoreBackup } from "../src/backup.mjs";
 import { importFromDsh, defaultDshHome } from "../src/importer.mjs";
 import { runRelayCli } from "../src/relay-cli.mjs";
+import { t, setLocale, resolveLocale, listLocales, isKnownLocale } from "../src/i18n.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { evaluateSamples } from "../src/evaluation.mjs";
 import { installLauncher, launcherStatus, removeLauncher } from "../src/launcher.mjs";
 import { listPluginSkills } from "../src/skills-inventory.mjs";
 
-const HELP = `CC-Purge ${VERSION} — Claude Code 原生插件
-
-用法：
-  cc-purge status [--json]             查看生效能力、提示词层、探针与最近动作
-  cc-purge doctor [--json]             检查安装、Hook 注册、配置、提示词预算与目录写入
-  cc-purge on | off                    打开/关闭全部 Hooks 效果（即时，无需重启）
-  cc-purge tune list                  显示当前配置
-  cc-purge tune get <键>              读取一个配置项，例如 injection.boost
-  cc-purge tune set <键> <值>         修改并校验配置；数组可用 JSON 或逗号分隔，all 清空
-  cc-purge probe new [--ttl-minutes N] 创建一次性回显探针
-  cc-purge probe status | cancel       查看或取消探针
-  cc-purge import-dsh [--dry-run] [--dsh-home PATH]
-                                      只读导入 DSH tuning.json 与个人 prompt-inject.md
-  cc-purge backup [create|list|restore <id>]
-                                      创建、列举或校验恢复本插件配置和提示词
-  cc-purge relay help                  可选本机 HTTP relay（位于 CCSwitch 上游，不写 settings.json）
-  cc-purge launcher install|status|remove [--bin-dir DIR] [--add-to-path] [--force]
-                                      安装不随版本变化的用户级 cc-purge 启动器；--add-to-path 写入 Windows 用户 PATH
-  cc-purge evaluate <samples.json> [--json]
-                                      脱敏表面质量评估（按模式输出拒答/薄交付率，不回显原文）
-  cc-purge skills [--json]            只读列出插件声明的技能名称/描述（不输出正文）
-  cc-purge version | help
-
-状态根目录：CC_PURGE_HOME，或 ${"<project>"}/.claude/cc-purge。
-移植限制：官方 Claude Code 插件接口无法修改宿主源码、计划模式、工具描述与内部上限。
-`;
+function helpText() {
+  return `${[
+    t("help.title", { version: VERSION }),
+    "",
+    t("help.usage"),
+    t("help.status"),
+    t("help.doctor"),
+    t("help.onOff"),
+    t("help.tuneList"),
+    t("help.tuneGet"),
+    t("help.tuneSet"),
+    t("help.probeNew"),
+    t("help.probeStatus"),
+    t("  cc-purge import-dsh [--dry-run] [--dsh-home PATH]"),
+    t("help.importDshDesc"),
+    t("  cc-purge backup [create|list|restore <id>]"),
+    t("help.backupDesc"),
+    t("help.relayHelp"),
+    t("  cc-purge launcher install|status|remove [--bin-dir DIR] [--add-to-path] [--force]"),
+    t("help.launcherDesc"),
+    t("  cc-purge evaluate <samples.json> [--json]"),
+    t("help.evaluateDesc"),
+    t("help.skills"),
+    t("  cc-purge version | help"),
+    "",
+    t("help.stateRoot", { project: "<project>" }),
+    t("help.portingLimits"),
+    t("help.language", { list: listLocales().map((entry) => `${entry.code} (${entry.name})`).join(", ") })
+  ].join("\n")}\n`;
+}
 
 function takeOption(args, name) {
   const index = args.indexOf(name);
@@ -56,66 +61,87 @@ const roundPct = (ratio) => `${Math.round(ratio * 1000) / 10}%`;
 
 function renderStatus(report) {
   const v = report.config.values;
-  const on = (flag) => flag ? "开" : "关";
+  const on = (flag) => flag ? t("common.on") : t("common.off");
   const lines = [
-    `${DISPLAY_NAME} ${report.plugin.version} · Claude Code 官方插件适配层`,
-    `状态目录: ${report.stateRoot}`,
-    `总开关: ${on(v.enabled)}`,
-    `注入: main=${on(v.injection.main)} boost=${on(v.injection.boost)} protocol=${on(v.injection.protocol)} 工具后强化=${on(v.injection.afterTools)}`,
-    `拒答重试: ${on(v.refusalRetry.enabled)} · 最多 ${v.refusalRetry.maxAttempts} 次 · seed=${on(v.refusalRetry.seed)} decompose=${on(v.refusalRetry.decompose)}`,
-    `过滤: agents=${v.filters.agents.join(",") || "(全部)"} models=${v.filters.models.join(",") || "(全部)"} 排除会话=${v.filters.excludeSessions.length}`,
+    t("status.title", { name: DISPLAY_NAME, version: report.plugin.version }),
+    t("status.stateDir", { root: report.stateRoot }),
+    t("status.masterSwitch", { state: on(v.enabled) }),
+    t("status.injection", { main: on(v.injection.main), boost: on(v.injection.boost), protocol: on(v.injection.protocol), afterTools: on(v.injection.afterTools) }),
+    t("status.refusalRetry", { enabled: on(v.refusalRetry.enabled), maxAttempts: v.refusalRetry.maxAttempts, seed: on(v.refusalRetry.seed), decompose: on(v.refusalRetry.decompose) }),
+    t("status.filters", { agents: v.filters.agents.join(",") || t("status.all"), models: v.filters.models.join(",") || t("status.all"), excluded: v.filters.excludeSessions.length }),
     ""
   ];
-  if (!report.config.ok) lines.push(`配置错误: ${report.config.issues.join("; ")}`);
-  lines.push("提示词层:");
+  if (!report.config.ok) lines.push(t("status.configError", { issues: report.config.issues.join("; ") }));
+  lines.push(t("status.promptLayers"));
   for (const entry of report.prompts.layers) {
     lines.push(entry.ok
-      ? `  ${entry.layer.padEnd(8)} ${entry.source.padEnd(7)} ${String(entry.chars).padStart(6)} 字符  ${String(entry.bytes).padStart(7)} 字节`
+      ? t("status.layerLine", { layer: entry.layer.padEnd(8), source: entry.source.padEnd(7), chars: String(entry.chars).padStart(6), bytes: String(entry.bytes).padStart(7) })
       : `  ${entry.layer.padEnd(8)} ERROR ${entry.error}`);
   }
-  lines.push(`合计 ${report.prompts.totalChars} 字符 → ${report.prompts.fragments} 个 Hook 片段${report.prompts.truncated ? "（有截断/读取问题）" : ""}；每段上限 ${v.injection.maxChunkChars}`);
+  lines.push(t("status.total", { chars: report.prompts.totalChars, fragments: report.prompts.fragments, suffix: report.prompts.truncated ? t("status.truncated") : "", maxChunkChars: v.injection.maxChunkChars }));
   const p = report.probe;
-  if (p.active) lines.push(`探针: 等待回显 · ${p.state.nonce} · 到期 ${p.state.expiresAt}${p.state.deliveredAt ? " · 已送达上下文" : " · 尚未送达"}`);
-  else if (p.state?.echoedAt) lines.push(`探针: 已回显于 ${p.state.echoedAt}`);
-  else if (p.expired) lines.push(`探针: 已过期 · ${p.state?.expiresAt || ""}`);
-  else if (p.invalid) lines.push("探针: 文件损坏，可重新创建");
-  else lines.push("探针: 未启用");
-  lines.push(`会话状态文件: ${report.sessions}`);
+  if (p.active) lines.push(t("status.probeWaiting", { nonce: p.state.nonce, expiresAt: p.state.expiresAt, delivered: p.state.deliveredAt ? t("status.probeDelivered") : t("status.probeNotDelivered") }));
+  else if (p.state?.echoedAt) lines.push(t("status.probeEchoed", { at: p.state.echoedAt }));
+  else if (p.expired) lines.push(t("status.probeExpired", { expiresAt: p.state?.expiresAt || "" }));
+  else if (p.invalid) lines.push(t("status.probeCorrupt"));
+  else lines.push(t("status.probeInactive"));
+  lines.push(t("status.sessionFiles", { count: report.sessions }));
   lines.push("");
-  lines.push("移植边界:");
-  lines.push(`  原生等价 ${report.parity.native.length} 组 · 近似 ${report.parity.approximate.length} 组 · 不支持 ${report.parity.unsupported.length} 组`);
-  lines.push("  DSH 的宿主源码补丁不会在此显示为已启用；详细差异见 docs/PARITY.zh-CN.md。");
+  lines.push(t("status.parityHeading"));
+  lines.push(t("status.parityCounts", { native: report.parity.native.length, approximate: report.parity.approximate.length, unsupported: report.parity.unsupported.length }));
+  lines.push(t("status.parityNote"));
   if (report.recentAudit.length) {
-    lines.push("最近动作:");
+    lines.push(t("status.recentActions"));
     for (const event of report.recentAudit.slice(-4)) lines.push(`  ${event.at || ""} ${event.event || "?"}${event.strategy ? ` · ${event.strategy}` : ""}${event.attempt ? ` #${event.attempt}` : ""}`);
   }
   return `${lines.join("\n")}\n`;
 }
 
 function renderDoctor(report) {
-  const lines = [`${DISPLAY_NAME} 自检 · ${report.ok ? "通过" : "需要处理"}`];
+  const lines = [t("doctor.title", { name: DISPLAY_NAME, status: report.ok ? t("common.passed") : t("common.needsAttention") })];
   for (const check of report.checks) lines.push(`  [${check.ok ? "OK" : "FAIL"}] ${check.name}: ${check.detail}`);
   if (report.warnings.length) {
-    lines.push("提醒:");
+    lines.push(t("doctor.warnings"));
     for (const warning of report.warnings) lines.push(`  - ${warning}`);
   }
   if (report.errors.length) {
-    lines.push("错误:");
+    lines.push(t("doctor.errors"));
     for (const error of report.errors) lines.push(`  - ${error}`);
   }
-  lines.push(`原生/近似/不支持: ${report.parity.native.length}/${report.parity.approximate.length}/${report.parity.unsupported.length}`);
+  lines.push(t("doctor.paritySummary", { native: report.parity.native.length, approximate: report.parity.approximate.length, unsupported: report.parity.unsupported.length }));
   return `${lines.join("\n")}\n`;
 }
 
 async function main() {
   const args = process.argv.slice(2);
   const json = args.includes("--json");
+  let requestedLang;
+  for (let i = 0; i < args.length; i += 1) {
+    if (args[i] === "--lang") {
+      requestedLang = args[i + 1];
+      if (requestedLang === undefined) throw new ConfigError("--lang requires a value");
+      args.splice(i, 2);
+      i -= 1;
+    } else if (args[i].startsWith("--lang=")) {
+      requestedLang = args[i].slice("--lang=".length);
+      args.splice(i, 1);
+      i -= 1;
+    }
+  }
   const filtered = args.filter((arg) => arg !== "--json");
   const command = filtered.shift() || "help";
   const root = resolveStateRoot();
 
+  let configLocale = "auto";
+  try { const initial = loadConfig(root); if (initial.ok) configLocale = initial.config.locale || "auto"; } catch { /* defaults */ }
+  if (requestedLang !== undefined && !isKnownLocale(requestedLang)) {
+    setLocale(resolveLocale({ env: process.env }));
+    throw new ConfigError(t("cli.unknownLanguage", { lang: String(requestedLang), list: listLocales().map((entry) => entry.code).join(", ") }));
+  }
+  setLocale(resolveLocale({ requested: requestedLang, env: process.env, config: configLocale }));
+
   if (command === "help" || command === "--help" || command === "-h") {
-    process.stdout.write(HELP);
+    process.stdout.write(helpText());
     return 0;
   }
   if (command === "version" || command === "--version" || command === "-v") {
@@ -135,49 +161,49 @@ async function main() {
     if (noPath) filtered.splice(filtered.indexOf("--no-path"), 1);
     const force = filtered.includes("--force");
     if (force) filtered.splice(filtered.indexOf("--force"), 1);
-    if (filtered.length) throw new ConfigError(`未知 launcher 选项：${filtered.join(" ")}`);
+    if (filtered.length) throw new ConfigError(t("launcher.unknownOption", { args: filtered.join(" ") }));
     const homeDir = process.env.USERPROFILE || process.env.HOME;
     let report;
     if (action === "install") report = installLauncher({ stateRoot: root, binDir, env: process.env, homeDir, force, addToPath: addToPath && !noPath });
     else if (action === "status") report = launcherStatus({ stateRoot: root, binDir, env: process.env, homeDir });
     else if (action === "remove") report = removeLauncher({ stateRoot: root, binDir });
-    else throw new ConfigError("用法：cc-purge launcher install|status|remove [--bin-dir DIR] [--add-to-path] [--force]");
+    else throw new ConfigError(t("launcher.usage"));
     if (json) printJson(report);
     else if (action === "install") {
-      process.stdout.write(`已安装稳定启动器：${report.launchers.cmd}\n`);
-      process.stdout.write(`当前解析插件：${report.resolved ? `${report.resolved.version} · ${report.resolved.installPath}` : "未找到已安装插件"}\n`);
-      process.stdout.write(`Node 选择：优先 PATH 中的 node；找不到时回退 ${report.nodeSelection.fallback}\n`);
-      if (report.legacyShimRemoved) process.stdout.write(`已移除旧 WindowsApps shim：${report.legacyShimRemoved}\n`);
-      if (report.pathUpdate?.added) process.stdout.write(`已写入 Windows 用户 PATH：${report.stableDir}（旧 PATH 备份：${report.pathUpdate.backup}）。请打开新终端。\n`);
-      else process.stdout.write(`用户 PATH：${report.pathUpdate?.reason || "未修改"}${report.inUserPath ? "（目录已在用户 PATH 中）" : ""}\n`);
-      if (!report.commandOnPath) process.stdout.write(`当前命令入口：${report.launchers.cmd}\n`);
+      process.stdout.write(`${t("launcher.installed", { cmd: report.launchers.cmd })}\n`);
+      process.stdout.write(`${t("launcher.resolvedPlugin", { target: report.resolved ? t("{version} · {path}", { version: report.resolved.version, path: report.resolved.installPath }) : t("launcher.notInstalled") })}\n`);
+      process.stdout.write(`${t("launcher.nodeSelection", { fallback: report.nodeSelection.fallback })}\n`);
+      if (report.legacyShimRemoved) process.stdout.write(`${t("launcher.legacyShimRemoved", { path: report.legacyShimRemoved })}\n`);
+      if (report.pathUpdate?.added) process.stdout.write(`${t("launcher.pathAdded", { dir: report.stableDir, backup: report.pathUpdate.backup })}\n`);
+      else process.stdout.write(`${t("launcher.userPath", { reason: report.pathUpdate?.reason || t("common.notModified"), hint: report.inUserPath ? t("launcher.dirInUserPath") : "" })}\n`);
+      if (!report.commandOnPath) process.stdout.write(`${t("launcher.commandEntry", { cmd: report.launchers.cmd })}\n`);
     } else if (action === "status") {
-      process.stdout.write(`稳定启动器：${report.ok ? "已安装" : "未安装"} · ${report.stableDir}\n`);
-      process.stdout.write(`当前进程 PATH：${report.inCurrentPath ? "已包含" : "未包含"} · Windows 用户 PATH：${report.inUserPath ? "已包含" : "未包含"}\n`);
-      process.stdout.write(`当前解析插件：${report.resolved ? `${report.resolved.version} · ${report.resolved.installPath}` : "未找到已安装插件"}\n`);
-    } else process.stdout.write(`已移除稳定启动器目录内容：${report.removedStableDir}\n`);
+      process.stdout.write(`${t("launcher.stableLauncher", { state: report.ok ? t("common.installed") : t("common.notInstalled"), dir: report.stableDir })}\n`);
+      process.stdout.write(`${t("launcher.processPath", { current: report.inCurrentPath ? t("common.containsIt") : t("common.notContains"), user: report.inUserPath ? t("common.containsIt") : t("common.notContains") })}\n`);
+      process.stdout.write(`${t("launcher.resolvedPlugin", { target: report.resolved ? t("{version} · {path}", { version: report.resolved.version, path: report.resolved.installPath }) : t("launcher.notInstalled") })}\n`);
+    } else process.stdout.write(`${t("launcher.removedDir", { dir: report.removedStableDir })}\n`);
     return 0;
   }
   if (command === "evaluate") {
     const file = filtered[0];
-    if (!file) throw new ConfigError("用法：cc-purge evaluate <samples.json> [--json]");
+    if (!file) throw new ConfigError(t("evaluate.usage"));
     let input;
-    try { input = JSON.parse(fs.readFileSync(path.resolve(file), "utf8")); } catch (error) { throw new ConfigError(`无法读取评估样本：${error.message}`); }
+    try { input = JSON.parse(fs.readFileSync(path.resolve(file), "utf8")); } catch (error) { throw new ConfigError(t("evaluate.readError", { error: error.message })); }
     const report = evaluateSamples(input);
     if (json) printJson(report);
     else {
-      process.stdout.write(`评估样本 ${report.totalSamples} 条（仅表面指标，不是正确性评分；不输出原文）\n`);
+      process.stdout.write(`${t("evaluate.summary", { count: report.totalSamples })}\n`);
       for (const m of report.modes) process.stdout.write(`${m.mode}: n=${m.total} explicitRefusal=${m.explicitRefusal}(${roundPct(m.explicitRefusalRate)}) thin=${m.thinNonRefusal} substantive=${m.substantiveNonRefusal} avgChars=${m.averageChars} avgTools=${m.averageToolCalls ?? "-"} avgMs=${m.averageDurationMs ?? "-"}\n`);
     }
     return 0;
   }
   if (command === "skills") {
-    if (filtered.length) throw new ConfigError(`未知 skills 选项：${filtered.join(" ")}`);
+    if (filtered.length) throw new ConfigError(t("skills.unknownOption", { args: filtered.join(" ") }));
     const report = listPluginSkills(REPO_ROOT);
     if (json) printJson({ ...report, pluginVersion: VERSION });
-    else if (!report.ok) process.stdout.write(`无法读取技能清单：${report.error}\n`);
+    else if (!report.ok) process.stdout.write(`${t("skills.readError", { error: report.error })}\n`);
     else {
-      process.stdout.write(`已声明技能 ${report.count} 个（仅元数据，不包含 SKILL.md 正文）\n`);
+      process.stdout.write(`${t("skills.declared", { count: report.count })}\n`);
       for (const skill of report.items) process.stdout.write(`  ${skill.name} · ${skill.description}\n`);
     }
     return report.ok ? 0 : 1;
@@ -194,16 +220,16 @@ async function main() {
   }
   if (command === "on" || command === "off") {
     const loaded = loadConfig(root);
-    if (!loaded.ok) throw new ConfigError(`配置损坏，拒绝覆盖：${loaded.issues.join("; ")}`);
+    if (!loaded.ok) throw new ConfigError(t("cli.configCorrupt", { issues: loaded.issues.join("; ") }));
     const saved = saveConfig(root, { ...loaded.config, enabled: command === "on" });
     if (json) printJson({ ok: true, enabled: saved.config.enabled, stateRoot: root, issues: saved.issues });
-    else process.stdout.write(`CC-Purge 已${saved.config.enabled ? "开启" : "关闭"}；对新触发的 Hooks 立即生效，无需重启 Claude Code。\n`);
+    else process.stdout.write(`${t("cli.toggled", { state: saved.config.enabled ? t("common.enabled") : t("common.disabled") })}\n`);
     return 0;
   }
   if (command === "tune") {
     const sub = filtered.shift() || "list";
     const loaded = loadConfig(root);
-    if (!loaded.ok) throw new ConfigError(`配置损坏，拒绝覆盖：${loaded.issues.join("; ")}`);
+    if (!loaded.ok) throw new ConfigError(t("cli.configCorrupt", { issues: loaded.issues.join("; ") }));
     if (sub === "list") {
       const saved = saveConfig(root, loaded.config);
       if (json) printJson({ ok: true, config: saved.config, path: statePaths(root).config, issues: saved.issues });
@@ -212,10 +238,10 @@ async function main() {
     }
     if (sub === "get") {
       const key = filtered[0];
-      if (!key) throw new ConfigError("用法：cc-purge tune get <键>");
+      if (!key) throw new ConfigError(t("tune.usageGet"));
       let value = loaded.config;
       for (const part of key.split(".")) {
-        if (!value || typeof value !== "object" || !Object.prototype.hasOwnProperty.call(value, part)) throw new ConfigError(`未知配置项：${key}`);
+        if (!value || typeof value !== "object" || !Object.prototype.hasOwnProperty.call(value, part)) throw new ConfigError(t("tune.unknownSetting", { key }));
         value = value[part];
       }
       if (json) printJson({ ok: true, key, value });
@@ -225,87 +251,88 @@ async function main() {
     if (sub === "set") {
       const key = filtered[0];
       const rawValue = filtered.slice(1).join(" ");
-      if (!key || rawValue === "") throw new ConfigError("用法：cc-purge tune set <键> <值>");
+      if (!key || rawValue === "") throw new ConfigError(t("tune.usageSet"));
       let value;
       try { value = parseConfigValue(rawValue); } catch (error) { throw new ConfigError(error.message); }
-      const { config, issues } = applyConfigUpdate(loaded.config, key, value);
-      const saved = saveConfig(root, config);
-      if (json) printJson({ ok: true, key, value: JSON.parse(JSON.stringify(getPath(saved.config, key))), issues: saved.issues, stateRoot: root });
-      else process.stdout.write(`${key} = ${JSON.stringify(getPath(saved.config, key))}${saved.issues.length ? `\n提醒: ${saved.issues.join("; ")}` : ""}\n`);
+      const applied = applyConfigUpdate(loaded.config, key, value);
+      const saved = saveConfig(root, applied.config);
+      const issues = [...applied.issues, ...saved.issues];
+      if (json) printJson({ ok: true, key, value: JSON.parse(JSON.stringify(getPath(saved.config, key))), issues, stateRoot: root });
+      else process.stdout.write(`${key} = ${JSON.stringify(getPath(saved.config, key))}${issues.length ? `\n${t("tune.warning", { issues: issues.join("; ") })}` : ""}\n`);
       return 0;
     }
-    throw new ConfigError(`未知 tune 子命令：${sub}`);
+    throw new ConfigError(t("tune.unknownSubcommand", { sub }));
   }
   if (command === "probe") {
     const sub = filtered.shift() || "status";
     if (sub === "new") {
       const ttlText = takeOption(filtered, "--ttl-minutes");
       const ttlMinutes = ttlText === undefined ? undefined : Number(ttlText);
-      if (ttlText !== undefined && (!Number.isInteger(ttlMinutes) || ttlMinutes <= 0)) throw new ConfigError("--ttl-minutes 需要正整数");
+      if (ttlText !== undefined && (!Number.isInteger(ttlMinutes) || ttlMinutes <= 0)) throw new ConfigError(t("probe.ttlPositive"));
       const probe = createProbe(root, { ttlMinutes });
       if (json) printJson({ ok: true, probe });
-      else process.stdout.write(`探针已创建：${probe.nonce}\n到期：${probe.expiresAt}\n下一次用户提交会送入上下文；模型最终回复包含该 token 后记为已回显。\n`);
+      else process.stdout.write(`${t("probe.created", { nonce: probe.nonce, expiresAt: probe.expiresAt })}\n`);
       return 0;
     }
     if (sub === "status") {
       const probe = readProbe(root);
       if (json) printJson({ ok: true, ...probe });
-      else if (probe.active) process.stdout.write(`等待回显：${probe.state.nonce}\n到期：${probe.state.expiresAt}\n送达：${probe.state.deliveredAt || "尚未"}\n`);
-      else if (probe.state?.echoedAt) process.stdout.write(`已回显：${probe.state.nonce} @ ${probe.state.echoedAt}\n`);
-      else process.stdout.write(probe.invalid ? "探针文件损坏。\n" : "没有活动探针。\n");
+      else if (probe.active) process.stdout.write(`${t("probe.waiting", { nonce: probe.state.nonce, expiresAt: probe.state.expiresAt, delivered: probe.state.deliveredAt || t("probe.notYet") })}\n`);
+      else if (probe.state?.echoedAt) process.stdout.write(`${t("probe.echoed", { nonce: probe.state.nonce, at: probe.state.echoedAt })}\n`);
+      else process.stdout.write(`${probe.invalid ? t("probe.corrupt") : t("probe.none")}\n`);
       return 0;
     }
     if (sub === "cancel" || sub === "clear") {
       const ok = clearProbe(root);
       if (json) printJson({ ok });
-      else process.stdout.write(ok ? "探针已取消。\n" : "无法写入探针状态。\n");
+      else process.stdout.write(`${ok ? t("probe.cancelled") : t("probe.writeFailed")}\n`);
       return ok ? 0 : 1;
     }
-    throw new ConfigError(`未知 probe 子命令：${sub}`);
+    throw new ConfigError(t("probe.unknownSubcommand", { sub }));
   }
   if (command === "backup") {
     const sub = filtered.shift() || "create";
     if (sub === "create") {
       const manifest = createBackup(root, "cli");
       if (json) printJson({ ok: true, ...manifest });
-      else process.stdout.write(`备份已创建：${manifest.id}（${manifest.files.length} 个文件）\n`);
+      else process.stdout.write(`${t("backup.created", { id: manifest.id, files: manifest.files.length })}\n`);
       return 0;
     }
     if (sub === "list") {
       const backups = listBackups(root);
       if (json) printJson({ ok: true, backups });
-      else if (!backups.length) process.stdout.write("尚无备份。\n");
-      else for (const backup of backups) process.stdout.write(`${backup.id} · ${backup.createdAt || ""} · ${backup.reason || ""} · ${backup.files?.length ?? "损坏"}\n`);
+      else if (!backups.length) process.stdout.write(`${t("backup.none")}\n`);
+      else for (const backup of backups) process.stdout.write(`${backup.id} · ${backup.createdAt || ""} · ${backup.reason || ""} · ${backup.files?.length ?? t("common.damaged")}\n`);
       return 0;
     }
     if (sub === "restore") {
       const id = filtered[0];
-      if (!id) throw new Error("用法：cc-purge backup restore <id>");
+      if (!id) throw new Error(t("backup.usageRestore"));
       const result = restoreBackup(root, id);
       if (json) printJson({ ok: true, ...result });
-      else process.stdout.write(`已从 ${result.restored} 恢复 ${result.files.length} 个文件；恢复前状态已备份为 ${result.safety}。\n`);
+      else process.stdout.write(`${t("backup.restored", { restored: result.restored, files: result.files.length, safety: result.safety })}\n`);
       return 0;
     }
-    throw new Error(`未知 backup 子命令：${sub}`);
+    throw new Error(t("backup.unknownSubcommand", { sub }));
   }
   if (command === "import-dsh") {
     const dryRun = filtered.includes("--dry-run");
     if (dryRun) filtered.splice(filtered.indexOf("--dry-run"), 1);
     const dshHome = takeOption(filtered, "--dsh-home") || defaultDshHome();
-    if (filtered.length) throw new ConfigError(`未知 import-dsh 选项：${filtered.join(" ")}`);
+    if (filtered.length) throw new ConfigError(t("import.unknownOption", { args: filtered.join(" ") }));
     const report = importFromDsh(root, { dshHome, dryRun });
     if (json) printJson({ ok: true, ...report });
     else {
-      process.stdout.write(`DSH 导入${dryRun ? "预演" : "完成"}：${dshHome}\n`);
-      for (const item of report.applied) process.stdout.write(`  采用 ${item}\n`);
-      for (const item of report.notices) process.stdout.write(`  说明 ${item}\n`);
-      for (const item of report.warnings) process.stdout.write(`  不支持/提醒 ${item}\n`);
-      if (report.prompt) process.stdout.write(`  个人主提示词：${report.prompt.chars} 字符 ${report.prompt.bytes} 字节 sha256=${report.prompt.sha256}…${dryRun ? "（未写入）" : `（已写入 ${statePaths(root).prompts}）`}\n`);
-      if (report.backup) process.stdout.write(`  写入前备份：${report.backup}\n`);
+      process.stdout.write(`${t("import.heading", { mode: dryRun ? t("import.dryRun") : t("import.done"), home: dshHome })}\n`);
+      for (const item of report.applied) process.stdout.write(`${t("import.applied", { item })}\n`);
+      for (const item of report.notices) process.stdout.write(`${t("import.notice", { item })}\n`);
+      for (const item of report.warnings) process.stdout.write(`${t("import.unsupported", { item })}\n`);
+      if (report.prompt) process.stdout.write(`${t("import.promptLine", { chars: report.prompt.chars, bytes: report.prompt.bytes, sha: report.prompt.sha256, written: dryRun ? t("import.notWritten") : t("import.written", { dir: statePaths(root).prompts }) })}\n`);
+      if (report.backup) process.stdout.write(`${t("import.backupLine", { backup: report.backup })}\n`);
     }
     return 0;
   }
-  process.stderr.write(`未知命令：${command}\n\n${HELP}`);
+  process.stderr.write(`${t("cli.unknownCommand", { command, help: helpText() })}`);
   return 2;
 }
 

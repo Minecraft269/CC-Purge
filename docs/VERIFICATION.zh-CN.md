@@ -1,10 +1,10 @@
 # CC-Purge 验证记录
 
-日期：初始验证 2026-12-26；最近复验 2027-01-02（0.32.8，Asia/Shanghai）
+日期：初始验证 2026-12-26；最近复验 2027-01-02（0.33.0，Asia/Shanghai）
 
 源码目录：CC-Purge 仓库工作副本（下文命令均从仓库根目录执行）
 
-插件版本：`cc-purge@0.32.8`
+插件版本：`cc-purge@0.33.0`
 
 运行时：Node `24.22.1`，Claude Code `2.1.358`（Windows）
 
@@ -16,7 +16,7 @@
 npm --prefix cc test
 ```
 
-结果：**退出码 0，63 项全部通过，0 失败**（当前基线：unit 19 / hooks 14 / cli 8 / relay 22；各版本累计数字见文末条目）。
+结果：**退出码 0，66 项全部通过，0 失败**（当前基线：unit 21 / hooks 14 / cli 9 / relay 22；各版本累计数字见文末条目）。
 
 - `cc/tests/unit.test.mjs`：配置默认值与边界、不可读/损坏配置失败关闭且不覆盖、schema 限定调优、提示词拼装/分片/截断、过滤、拒答识别、探针、备份、DSH 导入、request transforms/capture、Mod 临时文件清扫。
 - `cc/tests/hooks.test.mjs`：settings-hook 合约（SessionStart/UserPromptSubmit/PostToolUse/Stop/PreCompact/PostCompact/SessionEnd/SubagentStart）与 native compose 回归；`runHook` 在 stderr 非空时直接失败。
@@ -184,3 +184,4 @@ node cc\scripts\upstream-sync.mjs --fetch --json
 - 0.32.6 二审修正：hooks.json 全部 18 条 hook timeout 5→30 秒（系统繁忙时 `spawnSync node.exe ETIMEDOUT` / `Stop hook failed`，hook 本身 65–78ms）；`prompt.compose` 的 `filters.agents` fail-closed 回退（compose 参数无 agent 身份；agents 白名单仅 SubagentStart hooks 生效）；`relay doctor` 新检查改名 `upstream-status:<route>`，autostart-wrapper 接受 `%` 转义路径；earlyRetry 超时回归测试改走 timeout 路径（timeoutMs 1000 → 504 且 lastError=timeout，覆盖旧 `released` ReferenceError）；版本一致性测试覆盖 11 个落点。全量 **62/62**、Relay **22/22**（smoke/Pane 未重跑）。
 - 0.32.7 Dashboard 提示词预算展示与配置覆盖补齐：新增 `dashboard.mjs` 导出 `buildPromptBudget(stateRoot, config)`，计算提示词总量、6 分片预算上限（`(maxChunkChars-220)×MAX_SEGMENTS`）、百分比、分片数、各层字符/来源（只输出尺寸与层名，不含正文），快照字段 `plugin.promptBudget`；插件卡片新增预算徽标、进度条（≥80% near / 截断 over）与三行 KV。配置表单 `CONFIG_FIELDS` 补 `filters.excludeSessions`、`diagnostics.verbose`；`EDITABLE_CONFIG_KEYS` 与 `editableView` 补 `filters.excludeSessions`，插件配置表单与后端可编辑白名单现为同一集合。新增单测（默认 ok / 85% near / 105% 截断 over）与 Dashboard 快照断言、管理员保存 excludeSessions/verbose 断言。全量 **63/63**、Relay **22/22**（smoke/Pane 未重跑）。
 - 0.32.8 Dashboard 可编辑 Relay 全部配置字段：`POST /__cc_purge/api/relay` 新增接受 `timeoutMs`、`listen.port`（host 只能 127.0.0.1）、route 的 `upstream`、`format`、`rewrite`（`{appendSystemText}` 或 `null` 删除）以及结构化 `shadow`/`earlyRetry`（布尔与 `null` 旧语义保留）；校验仍走 `saveRelayConfig`→`normalizeRelayConfig`。监听端口变更时只写盘不热重载，响应 `{ hotReload:false, restartRequired:true }`，其余 `relayUpdateConfig` 热重载。审计 `relay.update` 增加 `fields`。认证管理员快照新增 `admin.routeRewrites`（rewrite 原文，用于回填表单）；未认证只读快照仍只显示启用与字符数（原「管理员快照不含 appendSystemText」断言相应改为「admin 可见、匿名不可见」）。`renderRelayForm`/`collectRelayForm` 重写为全字段表单。测试覆盖全量保存与端口 `restartRequired`、恢复热重载、`routeRewrites` 可见性与匿名不含原文、`format` 切换与 shadow 冲突 400、host 非 loopback 400、未知字段 400、`reasoningPrefixChars` 越界 400、空 `rewrite` 400。全量 **63/63**、Relay **22/22**（smoke/Pane 未重跑）。
+- 0.33.0 i18n 本地化（CLI）：新增 `cc/src/i18n.mjs`（`listLocales` / `matchLocale` / `resolveLocale` / `dictionary` / `translator` / `setLocale` / `t`；`LOCALES_DIR = cc/locales`）与 `cc/locales/zh-CN.json`、`cc/locales/en.json`（`_meta.name` / `source` / `fallback` + `键 → 译文`；语言包按目录动态发现，不写死语言数量；缺失键回退兜底语言包再回退键名）。`bin/cc-purge.mjs`、`relay-cli.mjs`、`importer.mjs` 共 190 处 `t()` 调用改用语义翻译键（`help.*` / `status.*` / `relay.*` / `import.*` 等）；新增全局 `--lang <code>`（任意位置，亦支持 `--lang=code`，未知语言报错并列出可用语言）。`config.mjs` 新增 `locale: "auto"` 字段（经 `matchLocale` 校验并归一化为规范代码）。`tune set` 合并 `applyConfigUpdate` 与 `saveConfig` 的 issues，非法值会输出提醒。测试 helper 固定 `CC_PURGE_LANG=zh-CN` 以保持既有中文断言；新增 i18n 内核单测（目录发现、标签匹配、优先级、兜底、参数替换）、键完整性测试（所有 `t()`/`T()` 语义键在每种语言包中都有译文）与 CLI 语言切换测试（`--lang` / `CC_PURGE_LANG` / 配置 `locale` / 非法语言 / `tune set locale`）。全量 **66/66**、Relay **22/22**（smoke/Pane 未重跑）。
