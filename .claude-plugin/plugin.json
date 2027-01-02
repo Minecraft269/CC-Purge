@@ -1,7 +1,7 @@
 {
   "name": "cc-purge",
   "displayName": "CC Purge",
-  "version": "0.35.3",
+  "version": "0.35.4",
   "description": "Purge for Claude Code: layered context injection, bounded refusal recovery, diagnostics, and portable red-team skills.",
   "author": {
     "name": "CC-Purge contributors; based on dsh-purge by 小杨 and kingcharleslzy-ai"

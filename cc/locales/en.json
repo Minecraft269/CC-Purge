@@ -514,5 +514,6 @@
   "dash.cap.chars": " chars",
   "dash.cap.more": " … ({n} more chars)",
   "dash.cap.parseFailed": "Body could not be parsed as JSON (likely truncated); raise the per-entry limit, then disable and re-enable capture to record it fully. Raw text below.",
-  "dash.cap.prompt": "Prompt"
+  "dash.cap.prompt": "Prompt",
+  "dash.cap.ccPromptHits": "CC-Purge prompt ×{n}"
 }

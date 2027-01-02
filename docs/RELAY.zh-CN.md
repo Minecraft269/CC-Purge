@@ -122,6 +122,7 @@ Route 可配置 `transforms`，在请求层改写模型可见的 `system` / `too
 - 只捕获文本/JSON 类正文；压缩或二进制请求会保留元数据并标注未捕获正文的原因。GET/HEAD 无正文。
 - 默认：TTL 600 秒、最多 20 条、单条正文上限 8 MiB；可配置 TTL 60..3600 秒、条数 1..50、正文 4096..33554432 字节。内存预算硬上限 512 MiB（按 `条数 × 单条上限 × 2` 估算），超出组合会被拒绝；超过单条上限的正文截断并标注。超量按最旧条目淘汰。
 - 管理员 API：`POST /__cc_purge/api/capture`，`action` 为 `enable` / `disable` / `clear` / `read` / `delete`；`enable` 可带 `ttlSeconds`、`maxEntries`、`maxBodyBytes`。所有调用要求管理员会话、同源自定义头与 loopback Host，且仅 admin 角色通过权限检查。
+- Dashboard 详情（0.35.0 起）：正文按 System prompt / 工具定义 / 逐条消息 Prompt / 其他参数 / 原始 JSON 分类折叠；轮询重建列表时复用已展开的详情节点（保留分类展开状态与滚动，不重复解析正文）。`read` 响应附带当前生效的提示词层原文（`promptLayers`，state 自定义优先），详情内属于 CC-Purge 的提示词（`<cc_purge_fragment|tail|boost>` 包装块或提示词层原文）以 `<mark class="cc-prompt-mark">` 高亮，分类标题显示命中数（0.35.4 起）。
 
 ## SSE opt-in 早停重试（0.18.0）
 
