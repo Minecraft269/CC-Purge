@@ -380,11 +380,15 @@ function dashboardHtml({ t, client, locale, locales }) {
 </nav>
 <section class="pane" id="paneOverview" data-pane="overview">
   <div class="grid">
-    <article class="card"><h2>${t("dash.pluginStatus")}</h2><div id="pluginBadges" class="badges"></div><dl id="pluginKv"></dl><div id="promptBudget" class="meter" hidden title="${t("dash.promptInjectionBudget")}"><div id="promptBudgetFill"></div></div><details><summary id="skillSummary">${t("dash.skillsReadOnly2")}</summary><div id="skillList"></div></details></article>
+    <article class="card"><h2>${t("dash.pluginStatus")}</h2><div id="pluginBadges" class="badges"></div><dl id="pluginKv"></dl><div id="promptBudget" class="meter" hidden title="${t("dash.promptInjectionBudget")}"><div id="promptBudgetFill"></div></div></article>
     <article class="card"><h2>${t("dash.relayStatus")}</h2><div id="relayBadges" class="badges"></div><dl id="relayKv"></dl></article>
     <article class="card"><h2>Native / Fallback</h2><dl id="nativeKv"></dl></article>
     <article class="card"><h2>${t("dash.liveModSnapshot")}</h2><dl id="modKv"></dl></article>
   </div>
+  <details class="card collapsible" id="pluginSkillsCard">
+    <summary id="skillSummary">${t("dash.skillsReadOnly2")}</summary>
+    <div id="skillList" class="skill-list"></div>
+  </details>
   <section class="card">
     <h2>${t("dash.relayCounters")}</h2>
     <div id="stats" class="stats"></div>
@@ -472,23 +476,6 @@ function dashboardHtml({ t, client, locale, locales }) {
     <div class="button-row">
       <button id="newSkillBtn" type="button">${t("dash.newSkill")}</button>
     </div>
-    <div id="skillEditor" hidden>
-      <div class="form-grid">
-        <div class="form-field">
-          <label for="skillNameInput">${t("dash.skills.nameLabel")}</label>
-          <input id="skillNameInput" type="text" autocomplete="off" spellcheck="false" placeholder="my-skill">
-        </div>
-      </div>
-      <div class="form-field wide" style="margin-top:12px">
-        <label for="skillRawInput">${t("dash.skills.rawLabel")}</label>
-        <textarea id="skillRawInput" rows="14" spellcheck="false"></textarea>
-      </div>
-      <div class="button-row">
-        <button id="saveSkillBtn" type="button">${t("dash.saveSkill")}</button>
-        <button id="cancelSkillBtn" class="secondary" type="button">${t("dash.cancel")}</button>
-        <span id="skillEditorMode" class="muted" style="font-size:13px"></span>
-      </div>
-    </div>
   </section>
 </section>
 
@@ -532,14 +519,6 @@ function dashboardHtml({ t, client, locale, locales }) {
     </div>
     <div id="captureStatus" class="notice"></div>
     <div id="captureList" class="backup-list"></div>
-    <div id="captureViewer" hidden style="margin-top:12px">
-      <div class="bar">
-        <strong id="captureViewerTitle">${t("dash.captureDetail")}</strong>
-        <button id="downloadCaptureBtn" type="button" class="secondary">${t("dash.downloadJson")}</button>
-        <button id="closeCaptureViewerBtn" type="button" class="secondary">${t("dash.closeDetail")}</button>
-      </div>
-      <div id="captureBody"></div>
-    </div>
   </section>
 </section>
 

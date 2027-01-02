@@ -12,6 +12,9 @@ function T(key, params) { var v = Object.prototype.hasOwnProperty.call(I18N.pack
   var adminAuditEntries = [];
   var auditFilterValue = "";
   var skillEditingCreate = false;
+  var skillEditingFolder = null;
+  var skillEditingRaw = "";
+  var skillSaving = false;
   var adminRouteTransforms = {};
   var adminRouteRewrites = {};
   var captureState = null;
@@ -123,7 +126,7 @@ function T(key, params) { var v = Object.prototype.hasOwnProperty.call(I18N.pack
     return current;
   }
   function splitList(text) {
-    return String(text || "").split(/[,，\\n]/).map(function (item) { return item.trim(); }).filter(Boolean);
+    return String(text || "").split(/[,，\n]/).map(function (item) { return item.trim(); }).filter(Boolean);
   }
   function can(permission) {
     return adminPermissions.indexOf(permission) !== -1;
@@ -262,7 +265,7 @@ function T(key, params) { var v = Object.prototype.hasOwnProperty.call(I18N.pack
         box.textContent = T("dash.noChangesYet");
         box.className = "diff-box";
       } else {
-        box.textContent = result.diffs.join("\\n");
+        box.textContent = result.diffs.join("\n");
         box.className = "diff-box changed";
       }
     } catch (error) {
@@ -298,6 +301,7 @@ function T(key, params) { var v = Object.prototype.hasOwnProperty.call(I18N.pack
         input.value = value || "anthropic";
       } else {
         if (type === "number") input.type = "number";
+        else if (type === "text") input.type = "text";
         if (type === "textarea") { input.rows = 2; input.spellcheck = false; }
         input.value = value === null || value === undefined ? "" : String(value);
       }
@@ -447,19 +451,52 @@ function T(key, params) { var v = Object.prototype.hasOwnProperty.call(I18N.pack
     parent.appendChild(pre);
   }
   function closeCaptureViewer() {
+    var wasOpen = captureViewId !== null;
     captureViewId = null;
     captureViewerData = null;
-    E("captureViewer").hidden = true;
-    E("captureBody").textContent = "";
+    var old = E("captureViewer");
+    if (old) { old.hidden = true; old.textContent = ""; }
+    if (wasOpen && captureState && Array.isArray(captureState.entries)) renderCapture(captureState);
   }
-  function renderCaptureViewer(record) {
-    var body = E("captureBody");
-    body.textContent = "";
-    E("captureViewer").hidden = false;
-    var statusText = record.status === null || record.status === undefined ? T("dash.inProgress") : "HTTP " + record.status;
-    E("captureViewerTitle").textContent = localTime(record.startedAt) + " · " + record.method + " " + record.route + " · " + statusText + (record.model ? " · " + record.model : "");
+  function downloadCaptureRecord(record) {
+    if (!record) return;
+    var blob = new Blob([JSON.stringify(record, null, 2)], { type: "application/json" });
+    var url = URL.createObjectURL(blob);
+    var anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = String(record.id || "cc-purge-capture") + ".json";
+    document.body.appendChild(anchor);
+    anchor.click();
+    document.body.removeChild(anchor);
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+  }
+  function fillCaptureDetail(container, record) {
+    container.textContent = "";
     var inbound = record.inbound || {};
     var upstream = record.upstream || null;
+    var statusText = record.status === null || record.status === undefined ? T("dash.inProgress") : "HTTP " + record.status;
+    var head = document.createElement("div");
+    head.className = "capture-detail-head";
+    var title = document.createElement("strong");
+    title.textContent = localTime(record.startedAt) + " · " + record.method + " " + record.route + " · " + statusText + (record.model ? " · " + record.model : "");
+    var controls = document.createElement("div");
+    controls.className = "button-row";
+    controls.style.marginTop = "0";
+    var download = document.createElement("button");
+    download.type = "button";
+    download.className = "secondary small";
+    download.textContent = T("dash.downloadJson");
+    download.addEventListener("click", function () { downloadCaptureRecord(record); });
+    var closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.className = "secondary small";
+    closeBtn.textContent = T("dash.closeDetail");
+    closeBtn.addEventListener("click", closeCaptureViewer);
+    controls.appendChild(download);
+    controls.appendChild(closeBtn);
+    head.appendChild(title);
+    head.appendChild(controls);
+    container.appendChild(head);
     var bits = [T("dash.path") + record.path, T("dash.duration") + record.durationMs + " ms", T("dash.inbound") + (inbound.bytes || 0) + " B"];
     if (upstream) bits.push(T("dash.upstream") + upstream.bytes + " B" + (upstream.changed ? T("dash.rewrittenByRelay") : ""));
     if (record.aborted) bits.push(T("dash.aborted"));
@@ -467,27 +504,36 @@ function T(key, params) { var v = Object.prototype.hasOwnProperty.call(I18N.pack
     var summary = document.createElement("div");
     summary.className = "muted";
     summary.style.fontSize = "12px";
+    summary.style.marginTop = "6px";
     summary.textContent = bits.join(" · ");
-    body.appendChild(summary);
-    appendCaptureBlock(body, T("dash.capture.reqHeaders"), JSON.stringify(record.headers || {}, null, 2));
+    container.appendChild(summary);
+    appendCaptureBlock(container, T("dash.capture.reqHeaders"), JSON.stringify(record.headers || {}, null, 2));
     if (inbound.omittedReason) {
-      appendCaptureBlock(body, T("dash.inboundRequestBodyNotCaptured"), inbound.omittedReason);
+      appendCaptureBlock(container, T("dash.inboundRequestBodyNotCaptured"), inbound.omittedReason);
     } else if (inbound.body === null || inbound.body === undefined) {
-      appendCaptureBlock(body, T("dash.inboundRequestBody"), T("dash.noBody"));
+      appendCaptureBlock(container, T("dash.inboundRequestBody"), T("dash.noBody"));
     } else {
-      appendCaptureBlock(body, T("dash.capture.inboundTitleSuffix") + (inbound.truncated ? T("dash.truncated") : "") + T("dash.closingParen"), prettyMaybe(inbound.body));
+      appendCaptureBlock(container, T("dash.capture.inboundTitleSuffix") + (inbound.truncated ? T("dash.truncated") : "") + T("dash.closingParen"), prettyMaybe(inbound.body));
     }
     if (upstream && upstream.changed) {
-      appendCaptureBlock(body, T("dash.capture.upstreamTitleSuffix") + (upstream.truncated ? T("dash.truncated") : "") + T("dash.closingParen"), prettyMaybe(upstream.body || ""));
+      appendCaptureBlock(container, T("dash.capture.upstreamTitleSuffix") + (upstream.truncated ? T("dash.truncated") : "") + T("dash.closingParen"), prettyMaybe(upstream.body || ""));
+    }
+  }
+  function scrollToCaptureItem(id) {
+    var items = document.querySelectorAll("[data-capture-id]");
+    for (var i = 0; i < items.length; i += 1) {
+      if (items[i].getAttribute("data-capture-id") === id) { items[i].scrollIntoView({ block: "nearest" }); return; }
     }
   }
   async function openCapture(id) {
+    if (captureViewId === id) { closeCaptureViewer(); return; }
+    if (captureViewId !== id) captureViewerData = null;
     try {
       var result = await apiPost("/__cc_purge/api/capture", { action: "read", id: id });
       captureViewId = id;
       captureViewerData = result.record;
-      renderCaptureViewer(result.record);
-      E("captureViewer").scrollIntoView({ block: "nearest" });
+      renderCapture(captureState);
+      scrollToCaptureItem(id);
     } catch (error) {
       setNotice("adminMessage", T("dash.failedToReadCapture") + error.message, "bad");
     }
@@ -505,6 +551,10 @@ function T(key, params) { var v = Object.prototype.hasOwnProperty.call(I18N.pack
       list.textContent = captureState.enabled ? T("dash.capture.emptyList") : T("dash.captureIsOff");
     }
     entries.forEach(function (entry) {
+      var item = document.createElement("div");
+      var isOpen = captureViewId === entry.id;
+      item.className = "capture-item" + (isOpen ? " open" : "");
+      item.setAttribute("data-capture-id", entry.id);
       var row = document.createElement("div");
       row.className = "backup-row";
       var meta = document.createElement("div");
@@ -530,7 +580,8 @@ function T(key, params) { var v = Object.prototype.hasOwnProperty.call(I18N.pack
       var view = document.createElement("button");
       view.type = "button";
       view.className = "secondary";
-      view.textContent = T("dash.view");
+      view.textContent = isOpen ? T("dash.closeDetail") : T("dash.view");
+      view.setAttribute("data-capture-view", entry.id);
       view.addEventListener("click", function () { openCapture(entry.id); });
       var remove = document.createElement("button");
       remove.type = "button";
@@ -548,7 +599,15 @@ function T(key, params) { var v = Object.prototype.hasOwnProperty.call(I18N.pack
       actions.appendChild(remove);
       row.appendChild(meta);
       row.appendChild(actions);
-      list.appendChild(row);
+      item.appendChild(row);
+      if (isOpen) {
+        var detailBox = document.createElement("div");
+        detailBox.className = "capture-detail";
+        if (captureViewerData && captureViewerData.id === entry.id) fillCaptureDetail(detailBox, captureViewerData);
+        else detailBox.textContent = T("dash.captureDetail");
+        item.appendChild(detailBox);
+      }
+      list.appendChild(item);
     });
     if (captureViewId && !entries.some(function (entry) { return entry.id === captureViewId; })) closeCaptureViewer();
   }
@@ -671,7 +730,7 @@ function T(key, params) { var v = Object.prototype.hasOwnProperty.call(I18N.pack
     }
     items.forEach(function (skill) {
       var row = document.createElement("div");
-      row.className = "backup-row";
+      row.className = "skill-item";
       var meta = document.createElement("div");
       meta.className = "backup-meta";
       var name = document.createElement("strong");
@@ -685,67 +744,177 @@ function T(key, params) { var v = Object.prototype.hasOwnProperty.call(I18N.pack
     });
   }
   function skillTemplate(name) {
-    return "---\\nname: " + name + "\\ndescription: Describe when this skill should be used.\\n---\\n\\n# " + name + "\\n\\nAdd instructions here.\\n";
+    return "---\nname: " + name + "\ndescription: Describe when this skill should be used.\n---\n\n# " + name + "\n\nAdd instructions here.\n";
+  }
+  function highlightSkill(folder) {
+    var rows = document.querySelectorAll("[data-skill-folder]");
+    for (var i = 0; i < rows.length; i += 1) {
+      if (rows[i].getAttribute("data-skill-folder") === folder) {
+        var flashTarget = rows[i].querySelector(".skill-row") || rows[i];
+        flashTarget.scrollIntoView({ block: "center", behavior: "smooth" });
+        flashTarget.classList.remove("flash");
+        void flashTarget.offsetWidth;
+        flashTarget.classList.add("flash");
+        return;
+      }
+    }
+  }
+  function currentUserSkills() {
+    return (lastData && lastData.admin && lastData.admin.userSkills) || { items: [] };
+  }
+  function skillEntry(folder) {
+    var entries = document.querySelectorAll("[data-skill-folder]");
+    for (var i = 0; i < entries.length; i += 1) if (entries[i].getAttribute("data-skill-folder") === folder) return entries[i];
+    return null;
   }
   function closeSkillEditor() {
-    E("skillEditor").hidden = true;
-    E("skillNameInput").disabled = false;
-    E("skillNameInput").value = "";
-    E("skillRawInput").value = "";
-    E("skillEditorMode").textContent = "";
     skillEditingCreate = false;
+    skillEditingFolder = null;
+    skillEditingRaw = "";
+    if (E("userSkillList")) renderUserSkills(currentUserSkills());
+  }
+  function buildSkillEditor() {
+    var wrap = document.createElement("div");
+    wrap.className = "skill-editor-inline";
+    var head = document.createElement("div");
+    head.className = "skill-editor-head";
+    head.textContent = skillEditingCreate ? T("dash.newUserSkill") : T("dash.editSkill") + String(skillEditingFolder || "");
+    wrap.appendChild(head);
+    var grid = document.createElement("div");
+    grid.className = "form-grid";
+    var nameField = document.createElement("div");
+    nameField.className = "form-field";
+    var nameLabel = document.createElement("label");
+    nameLabel.setAttribute("for", "skillNameInput");
+    nameLabel.textContent = T("dash.skills.nameLabel");
+    var nameInput = document.createElement("input");
+    nameInput.id = "skillNameInput";
+    nameInput.type = "text";
+    nameInput.autocomplete = "off";
+    nameInput.spellcheck = false;
+    nameInput.placeholder = "my-skill";
+    nameInput.value = skillEditingCreate ? "new-skill" : String(skillEditingFolder || "");
+    nameInput.disabled = !skillEditingCreate;
+    nameField.appendChild(nameLabel);
+    nameField.appendChild(nameInput);
+    grid.appendChild(nameField);
+    wrap.appendChild(grid);
+    var rawField = document.createElement("div");
+    rawField.className = "form-field wide";
+    rawField.style.marginTop = "12px";
+    var rawLabel = document.createElement("label");
+    rawLabel.setAttribute("for", "skillRawInput");
+    rawLabel.textContent = T("dash.skills.rawLabel");
+    var rawInput = document.createElement("textarea");
+    rawInput.id = "skillRawInput";
+    rawInput.rows = 14;
+    rawInput.spellcheck = false;
+    rawInput.value = skillEditingCreate ? skillTemplate("new-skill") : String(skillEditingRaw || "");
+    rawField.appendChild(rawLabel);
+    rawField.appendChild(rawInput);
+    wrap.appendChild(rawField);
+    var buttons = document.createElement("div");
+    buttons.className = "button-row";
+    var save = document.createElement("button");
+    save.type = "button";
+    save.id = "saveSkillBtn";
+    save.textContent = T("dash.saveSkill");
+    save.addEventListener("click", async function () {
+      var name = String(nameInput.value || "").trim();
+      var raw = String(rawInput.value || "");
+      if (skillSaving) return;
+      skillSaving = true;
+      save.disabled = true;
+      try {
+        var result = await apiPost("/__cc_purge/api/skills/save", { name: name, raw: raw, create: skillEditingCreate });
+        setNotice("adminMessage", (result.created ? T("dash.skillCreated") : T("dash.skillUpdated")) + name, "ok");
+        skillEditingCreate = false;
+        skillEditingFolder = null;
+        skillEditingRaw = "";
+        adminLoaded = false;
+        await load();
+        highlightSkill(name);
+      } catch (error) {
+        setNotice("adminMessage", T("dash.failedToSaveSkill") + error.message, "bad");
+      } finally { skillSaving = false; save.disabled = false; }
+    });
+    var cancel = document.createElement("button");
+    cancel.type = "button";
+    cancel.id = "cancelSkillBtn";
+    cancel.className = "secondary";
+    cancel.textContent = T("dash.cancel");
+    cancel.addEventListener("click", closeSkillEditor);
+    buttons.appendChild(save);
+    buttons.appendChild(cancel);
+    wrap.appendChild(buttons);
+    wrap.addEventListener("keydown", function (event) { if (event.key === "Escape") closeSkillEditor(); });
+    return wrap;
   }
   function renderUserSkills(userSkills) {
     var list = E("userSkillList");
     var items = userSkills && Array.isArray(userSkills.items) ? userSkills.items : [];
     E("userSkillCount").textContent = String(items.length);
     list.textContent = "";
-    if (!items.length) {
+    if (skillEditingCreate) {
+      var createEntry = document.createElement("div");
+      createEntry.className = "skill-entry skill-entry-new";
+      createEntry.appendChild(buildSkillEditor());
+      list.appendChild(createEntry);
+    }
+    if (!items.length && !skillEditingCreate) {
       list.textContent = T("dash.noUserSkills");
       return;
     }
     items.forEach(function (skill) {
+      var folder = String(skill.folder || "");
+      var editing = !skillEditingCreate && skillEditingFolder === folder;
+      var entry = document.createElement("div");
+      entry.className = "skill-entry" + (editing ? " open" : "");
+      entry.setAttribute("data-skill-folder", folder);
       var row = document.createElement("div");
-      row.className = "backup-row";
+      row.className = "backup-row skill-row";
       var meta = document.createElement("div");
       meta.className = "backup-meta";
       var name = document.createElement("strong");
-      name.textContent = String(skill.name || skill.folder || "");
+      name.textContent = String(skill.name || folder);
       var description = document.createElement("span");
-      description.textContent = String(skill.description || "") + (skill.editable ? "" : T("dash.readOnlySymlinkSpecialFile")) + " · " + String(skill.folder || "");
+      description.textContent = String(skill.description || "") + (skill.editable ? "" : T("dash.readOnlySymlinkSpecialFile")) + " · " + folder;
       meta.appendChild(name);
       meta.appendChild(description);
       row.appendChild(meta);
       if (can("writeSkills") && skill.editable) {
         var actions = document.createElement("div");
         actions.className = "button-row";
+        actions.style.marginTop = "0";
         var editButton = document.createElement("button");
         editButton.type = "button";
         editButton.className = "secondary";
-        editButton.textContent = T("dash.edit");
+        editButton.textContent = editing ? T("dash.cancel") : T("dash.edit");
         editButton.addEventListener("click", async function () {
+          if (editing) { closeSkillEditor(); return; }
           try {
             var data = await apiPost("/__cc_purge/api/skills/read", { name: skill.folder });
             skillEditingCreate = false;
-            E("skillNameInput").value = skill.folder;
-            E("skillNameInput").disabled = true;
-            E("skillRawInput").value = data.skill.raw;
-            E("skillEditorMode").textContent = T("dash.editSkill") + skill.folder;
-            E("skillEditor").hidden = false;
-            E("skillEditor").scrollIntoView({ block: "nearest" });
+            skillEditingFolder = folder;
+            skillEditingRaw = data.skill.raw;
+            renderUserSkills(currentUserSkills());
+            var ta = E("skillRawInput");
+            if (ta) ta.focus();
+            var opened = skillEntry(folder);
+            if (opened) opened.scrollIntoView({ block: "nearest" });
           } catch (error) { setNotice("adminMessage", T("dash.failedToReadSkill") + error.message, "bad"); }
         });
         actions.appendChild(editButton);
         var deleteButton = document.createElement("button");
         deleteButton.type = "button";
-        deleteButton.className = "secondary";
+        deleteButton.className = "secondary danger";
         deleteButton.textContent = T("dash.delete");
         deleteButton.addEventListener("click", async function () {
           if (!window.confirm(T("dash.deleteUserSkill") + skill.folder + T("dash.skills.confirmDeleteSuffix"))) return;
           try {
             await apiPost("/__cc_purge/api/skills/delete", { name: skill.folder });
             setNotice("adminMessage", T("dash.skillDeletedAndBackedUp") + skill.folder, "ok");
-            closeSkillEditor();
+            if (skillEditingFolder === folder) { skillEditingCreate = false; skillEditingFolder = null; skillEditingRaw = ""; }
             adminLoaded = false;
             await load();
           } catch (error) { setNotice("adminMessage", T("dash.failedToDeleteSkill") + error.message, "bad"); }
@@ -753,7 +922,9 @@ function T(key, params) { var v = Object.prototype.hasOwnProperty.call(I18N.pack
         actions.appendChild(deleteButton);
         row.appendChild(actions);
       }
-      list.appendChild(row);
+      entry.appendChild(row);
+      if (editing) entry.appendChild(buildSkillEditor());
+      list.appendChild(entry);
     });
   }
   function renderDoctor(report) {
@@ -983,6 +1154,7 @@ function T(key, params) { var v = Object.prototype.hasOwnProperty.call(I18N.pack
       conn.textContent = T("dash.connected");
       conn.className = "pill ok";
     } catch (error) {
+      if (typeof console !== "undefined" && console.error) console.error("dashboard load failed:", error);
       var c = E("conn");
       c.textContent = T("dash.connectionFailed");
       c.className = "pill bad";
@@ -1139,24 +1311,13 @@ function T(key, params) { var v = Object.prototype.hasOwnProperty.call(I18N.pack
   });
   E("newSkillBtn").addEventListener("click", function () {
     skillEditingCreate = true;
-    E("skillNameInput").disabled = false;
-    E("skillNameInput").value = "new-skill";
-    E("skillRawInput").value = skillTemplate("new-skill");
-    E("skillEditorMode").textContent = T("dash.newUserSkill");
-    E("skillEditor").hidden = false;
-    E("skillEditor").scrollIntoView({ block: "nearest" });
-  });
-  E("cancelSkillBtn").addEventListener("click", closeSkillEditor);
-  E("saveSkillBtn").addEventListener("click", async function () {
-    var name = String(E("skillNameInput").value || "").trim();
-    var raw = String(E("skillRawInput").value || "");
-    try {
-      var result = await apiPost("/__cc_purge/api/skills/save", { name: name, raw: raw, create: skillEditingCreate });
-      setNotice("adminMessage", (result.created ? T("dash.skillCreated") : T("dash.skillUpdated")) + name, "ok");
-      closeSkillEditor();
-      adminLoaded = false;
-      await load();
-    } catch (error) { setNotice("adminMessage", T("dash.failedToSaveSkill") + error.message, "bad"); }
+    skillEditingFolder = null;
+    skillEditingRaw = "";
+    renderUserSkills(currentUserSkills());
+    var input = E("skillNameInput");
+    if (input) { input.focus(); input.select(); }
+    var list = E("userSkillList");
+    if (list && list.firstChild) list.firstChild.scrollIntoView({ block: "nearest" });
   });
   E("runDoctorBtn").addEventListener("click", async function () {
     setNotice("adminMessage", T("dash.runningRelayDoctor"), "");
@@ -1204,19 +1365,6 @@ function T(key, params) { var v = Object.prototype.hasOwnProperty.call(I18N.pack
     } catch (error) { setNotice("adminMessage", T("dash.failedToClearCapture") + error.message, "bad"); }
   });
   E("refreshCaptureBtn").addEventListener("click", load);
-  E("closeCaptureViewerBtn").addEventListener("click", closeCaptureViewer);
-  E("downloadCaptureBtn").addEventListener("click", function () {
-    if (!captureViewerData) return;
-    var blob = new Blob([JSON.stringify(captureViewerData, null, 2)], { type: "application/json" });
-    var url = URL.createObjectURL(blob);
-    var anchor = document.createElement("a");
-    anchor.href = url;
-    anchor.download = String(captureViewerData.id || "cc-purge-capture") + ".json";
-    document.body.appendChild(anchor);
-    anchor.click();
-    document.body.removeChild(anchor);
-    setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
-  });
   schedule();
   load();
 })();
