@@ -1,7 +1,8 @@
 name: Sync upstream
 
-# A scheduled poll only acts when fork master is at least MIN_BEHIND commits
-# behind upstream; a manual workflow_dispatch syncs immediately. While an open
+# A scheduled poll syncs as soon as fork master is behind upstream by at least
+# MIN_BEHIND commits (1 = any new upstream commit); a manual workflow_dispatch
+# syncs immediately. While an open
 # automation/upstream-sync PR exists, later upstream commits are merged into
 # that same branch/PR; a new branch/PR is opened only when none is open.
 on:
@@ -27,7 +28,7 @@ jobs:
       UPSTREAM_BRANCH: ${{ vars.UPSTREAM_BRANCH || 'master' }}
       BASE_BRANCH: master
       SYNC_BRANCH: automation/upstream-sync
-      MIN_BEHIND: "10"
+      MIN_BEHIND: "1"
     steps:
       - name: Check out fork base branch
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2

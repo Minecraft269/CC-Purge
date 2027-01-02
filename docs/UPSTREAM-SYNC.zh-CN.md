@@ -6,10 +6,11 @@ CC-Purge 是 [kingcharleslzy-ai/dsh-purge](https://github.com/kingcharleslzy-ai/
 
 - `origin`：`https://github.com/Minecraft269/CC-Purge.git`（你的 Fork）
 - `upstream`：`https://github.com/kingcharleslzy-ai/dsh-purge.git`（只读同步源）
-- `cc/upstream-baseline.json`：Fork 起点 `v1.9.0` / `2e18ee86…`，经过 `v1.9.2` / `5195375f…`、`v1.9.12` / `9faa6c9…`、`v1.9.15` / `c3c9fadc…`、`master@073c02b`（`v1.9.15` 之后未打 tag 的 3 个 PR），当前同步基线 `v1.9.17` / `edf6870…`；另记行为参照安装版 `1.8.27` / 市场提交 `679a5e59…`。
+- `cc/upstream-baseline.json`：Fork 起点 `v1.9.0` / `2e18ee86…`，经过 `v1.9.2` / `5195375f…`、`v1.9.12` / `9faa6c9…`、`v1.9.15` / `c3c9fadc…`、`master@073c02b`（`v1.9.15` 之后未打 tag 的 3 个 PR），当前同步基线 `v1.9.18` / `681bf8e…`；另记行为参照安装版 `1.8.27` / 市场提交 `679a5e59…`。
 - `v1.9.15` 同步审阅：上游主要更新 DSH 宿主资格校验、`SCOPE_INTRO` 补丁、redteam/安装器/owner-admission 安全、`lib/refusal-retry.js` 尾部判定重构（行为不变）、`lib/tuning.js` 移除旧兼容字段，以及面板/发布说明；没有需要移植到 `cc/` 的新提示词或拒答行为，因此本 Fork 只同步历史与文档，保留自有 README/workflows。
 - `master@073c02b` 同步审阅（`v1.9.15` 之后 3 个 PR）：#736 仅 DSH 的 Windows 预览发布/市场回读 CI 与安装脚本；#733 修复 DSH 自动压缩时保留实时会话历史（`lib/core.js`、`lib/patches/new-tools.mjs` 的 #77 宿主补丁）；#739 把 DSH 的 `TUNING_DEFAULTS.refusalRetry` 默认改为 `true`（显式 `false` 仍关闭，改文档/面板文案/测试）。CC-Purge 的 `refusalRetry.enabled` 默认本来就是 `true`（`cc/src/config.mjs`），无需改 `cc/` 行为；其余为 DSH 宿主/CI 专用，不移植。
 - v1.9.17 同步审阅（含 v1.9.16）：v1.9.16 为已入 main 的 #733/#736/#739 打包发版与发行说明；v1.9.17 适配 dsh-go 2.4.0 的 #40/#87/#88 系统提示锚点（`lib/core.js` 的 `splitOwnerMatches`、`lib/patches/new-tools.mjs` 宿主补丁变体，#741/#745）并加固发布草稿/附件恢复 CI（#742/#743），另有贡献者头像文档更新。均为 DSH 宿主/发布层改动，无提示词/拒答/技能行为变化，`cc/` 无需移植。
+- v1.9.18 同步审阅：#747/#748 为 DSH 规则页新增「按实例与预设调整原生规则容量」（`lib/rule-budget.mjs`、Cordis 非持久化更新、64/128/256 KiB 档位），#749 为 1.9.18 发版与发行说明；均为 DSH 宿主/面板层改动，默认提示词、推理档与 tuning 不变，无提示词/拒答/技能行为变化，`cc/` 无需移植。
 - Claude 版新代码集中在 `.claude-plugin/`（含 `marketplace.json` 持久安装目录）、`cc/`、`docs/PARITY.zh-CN.md`、`docs/UPSTREAM-SYNC.zh-CN.md` 及本 Fork 的根 README。上游 DSH 文件尽量保持原样。`README.md`/`README.zh-CN.md` 是 Fork 自己重写的（上游原版在 Git 历史与 `upstream` 远端可取）。
 
 ## 分支与 PR 约定
@@ -71,7 +72,7 @@ CC-Purge 是 [kingcharleslzy-ai/dsh-purge](https://github.com/kingcharleslzy-ai/
 
 1. 用完整 SHA 固定的 `actions/checkout`、`actions/setup-node` 检出 Fork，Node 24。
 2. fetch 上游默认分支并计算 `master..upstream` 的落后提交数；如果上游 tip 已是 `master` 的祖先，直接成功退出，不建分支、不开 PR。
-3. 触发规则：没有打开的 `automation/upstream-sync` PR 时，`schedule` 只有落后 **≥ 10 个提交**（`MIN_BEHIND`）才同步，否则只记录落后数量并退出；`workflow_dispatch` 手动触发无视阈值、立即同步。若已存在打开的 `automation/upstream-sync` PR（且不是 Draft/冲突 PR），后续同步直接并入**同一个分支/PR**：把新上游合并进该分支、更新 PR 标题/正文后再次合并，不另开 PR。Draft/冲突 PR 保持不动，等待人工处理。
+3. 触发规则：没有打开的 `automation/upstream-sync` PR 时，`schedule` 只要落后 **≥ 1 个提交**（`MIN_BEHIND`，即上游有新提交）就同步，落后 0 个提交则直接退出；`workflow_dispatch` 手动触发立即同步。若已存在打开的 `automation/upstream-sync` PR（且不是 Draft/冲突 PR），后续同步直接并入**同一个分支/PR**：把新上游合并进该分支、更新 PR 标题/正文后再次合并，不另开 PR。Draft/冲突 PR 保持不动，等待人工处理。
 4. 从 `origin/master`（`create`，无打开 PR 时）或现有 `origin/automation/upstream-sync`（`update`，积累到同一 PR 时）出发，`git merge --no-commit --no-ff` 尝试合入上游；无论是否冲突，都把 **Fork 自有的 `README.md`、`README.zh-CN.md`、`.github/workflows`** 恢复为 Fork 版本。上游对上游 README（含协作头像等）和上游 CI workflow 的改动不进入我们的主线，这是有意的路径级忽略，其他文件正常同步。
 5. 若恢复后没有剩余冲突：提交合并，在候选树上先运行一次 `npm --prefix cc test`。测试通过后推送专用分支并创建/更新 PR，直接以 `--match-head-commit` 合并并删除临时分支——**不再等待** PR 上的独立 `CC-Purge checks/plugin-tests`：由 `schedule`（`github-actions[bot]`）创建的 PR 上，这个 `pull_request` run 会被 GitHub 挂起为 `action_required` 等待人工 Approve，不会自动运行（2027-01-02 前曾因此让自动合并卡死）。推送后 workflow 会尽力对挂起 run 调 `approve` API，让独立检查照常运行并清掉审批横幅；该调用失败也不影响合并。
 6. 若仍有其他文件冲突：**job 不报错退出，也不自动合并**。`create` 时 workflow 以 `upstream/master` tip 为起点、仅叠加紧回 Fork 自有 README/workflow 的提交后推送到同一专用分支，创建指向 Fork `master` 的 **Draft PR**（GitHub 标为冲突，正文列出冲突文件，不跑测试）；`update` 时（已有打开的同步 PR 再遇冲突）只记 warning 并保持该分支/PR 原样。维护者在该分支合并 `master` 并解决冲突、推送，然后标记 Ready for review，随后人工审查合并。冲突 PR 正文带 “Conflicts remain outside fork-owned…” 标记，后续轮询识别该标记后保持不动，不会在标 Ready 后自动合并。workflow 不写入冲突标记假合并。`update` 推送是普通 push（仅 `create` 使用 force）。
