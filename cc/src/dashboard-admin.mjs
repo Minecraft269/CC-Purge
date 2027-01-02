@@ -30,6 +30,7 @@ export const EDITABLE_CONFIG_KEYS = Object.freeze([
   "mod.toolNotes",
   "filters.models",
   "filters.agents",
+  "filters.excludeSessions",
   "diagnostics.verbose"
 ]);
 const EDITABLE = new Set(EDITABLE_CONFIG_KEYS);
@@ -44,6 +45,7 @@ function editableView(config) {
     filters: {
       models: [...config.filters.models],
       agents: [...config.filters.agents],
+      excludeSessions: [...config.filters.excludeSessions],
       excludeSessionsCount: config.filters.excludeSessions.length
     },
     refusalRetry: { ...config.refusalRetry },

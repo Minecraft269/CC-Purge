@@ -1,6 +1,6 @@
 export const PLUGIN_ID = "cc-purge";
 export const DISPLAY_NAME = "CC Purge";
-export const VERSION = "0.32.6";
+export const VERSION = "0.32.7";
 export const SCHEMA_VERSION = 1;
 export const PROMPT_LAYERS = Object.freeze(["main", "boost", "protocol"]);
 export const MAX_ATTEMPTS = 5;

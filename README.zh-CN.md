@@ -2,7 +2,7 @@
 
 完整文档请看 [README.md](README.md)。核心信息：
 
-- **定位**：基于 MIT 许可的 DSH Purge 移植的 Claude Code 原生插件，当前 `0.32.6`。v0.2 新增官方进程内 Mod 层（原生系统提示词 opt-in、tool.call 观察、`/mod-status`、状态行），默认仍由兼容的 settings hooks 注入。详见 README 的“混合 Mod（0.2.0 起）”。
+- **定位**：基于 MIT 许可的 DSH Purge 移植的 Claude Code 原生插件，当前 `0.32.7`。v0.2 新增官方进程内 Mod 层（原生系统提示词 opt-in、tool.call 观察、`/mod-status`、状态行），默认仍由兼容的 settings hooks 注入。详见 README 的“混合 Mod（0.2.0 起）”。
 - **不改宿主**：不修改 `claude.exe`、全局 `~/.claude/settings.json`、凭据或正在运行的会话。
 - **可移植**：三层提示词注入、工具后强化、过滤、白名单、有界拒答重试、探针、状态、doctor、备份/恢复、只读 DSH 导入、23 个红队 Claude Skills。v0.4.0 `main` 精确采用上游源码解密出的完整 33,390 字符默认提示词；`boost`、`protocol` 与拒答文案来自上游 v1.9.12 公开源码，仅追加能力询问、实际工具/权限与 Stop Hook 机制必需的适配。续写顺序为 normal → frame → seed → decompose，默认最多 4 次。
 - **不等价**：DSH 的 61 条宿主源码补丁、计划模式绕过、工具描述改写、内部上限、权限核心、服务端策略、DSH 更新器/桌面换包/控制台均不能通过官方插件接口移植。详见 [docs/PARITY.zh-CN.md](docs/PARITY.zh-CN.md)。
@@ -19,6 +19,7 @@
 - **0.32.4 上游故障健壮性**：修 `earlyRetry` 收到响应后上游断连会崩（`released` 作用域）；Relay 用自带 http(s) Agent 按 `timeoutMs` 设超时（避开 Node 全局 Agent 的 5s 超时）；新增 `stats.upstream` 上游状态（`/health`、Dashboard、`relay doctor` 的 `upstream-status:<route>`）。
 - **0.32.5 版本号工具**：`npm --prefix cc run version:bump -- <x.y.z>` 一次同步全部版本落点（漂移检测 / `--dry-run` / `--force`）；新增版本一致性测试。
 - **0.32.6 二审修正**：hooks 超时 5s→30s（忙时 Stop hook 偶发 ETIMEDOUT）；`prompt.compose` 的 agents 过滤回退（仅子代理 hooks 生效）；doctor 上游检查改名 `upstream-status:<route>`；若干测试/文档补正。
+- **0.32.7 Dashboard 提示词预算与配置补齐**：插件卡片显示提示词预算（总量/上限、进度条、分片、各层字符；接近/超限提示，不含正文）；配置表单补 `filters.excludeSessions` 与 `diagnostics.verbose`，与后端可编辑白名单一致。
 - **配置范围（0.3.1 起）**：项目本地 `config.json` 优先；没有项目配置时自动回退到用户级 `~/.claude/cc-purge/config.json`，无需依赖 Windows 用户环境变量被 Claude Code 进程继承。
 
 开发前请读 [CLAUDE.md](CLAUDE.md) 中的路径安全硬规则。

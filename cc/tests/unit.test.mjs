@@ -18,6 +18,7 @@ import { evaluateSamples } from "../src/evaluation.mjs";
 import { VERSION } from "../src/constants.mjs";
 import { fileURLToPath } from "node:url";
 import { register as registerMod } from "../hooks/mod/register.js";
+import { buildPromptBudget } from "../src/dashboard.mjs";
 
 function captureModHandlers() {
   const handlers = new Map();
@@ -148,6 +149,30 @@ test("default and custom prompt layers assemble, hash and chunk under caps", wit
   assert.ok(tail.chars <= config.injection.maxChunkChars);
   const none = normalizeConfig({ ...DEFAULT_CONFIG, enabled: false }).config;
   assert.equal(assemblePromptPack(root, { ...none, injection: { ...none.injection, main: false, boost: false, protocol: false } }).text, "");
+}));
+
+test("dashboard prompt budget reports size, fragments and near/over limits", withRoot((root) => {
+  const config = structuredClone(DEFAULT_CONFIG);
+  const base = buildPromptBudget(root, config);
+  assert.equal(base.available, true);
+  assert.equal(base.state, "ok");
+  assert.equal(base.maxSegments, 6);
+  assert.equal(base.limitChars, (9000 - 220) * 6);
+  assert.equal(base.maxChunkChars, 9000);
+  assert.ok(base.totalChars > 30000 && base.percent < 80);
+  assert.deepEqual(base.layers.map((layer) => layer.layer), ["main", "boost", "protocol"]);
+  assert.equal(base.layers[0].source, "default");
+  const others = base.totalChars - base.layers[0].chars;
+  atomicWrite(path.join(statePaths(root).prompts, "main.md"), "近".repeat(Math.round(base.limitChars * 0.85) - others));
+  const near = buildPromptBudget(root, config);
+  assert.equal(near.state, "near");
+  assert.equal(near.truncated, false);
+  assert.equal(near.layers[0].source, "custom");
+  atomicWrite(path.join(statePaths(root).prompts, "main.md"), "超".repeat(Math.round(base.limitChars * 1.05) - others));
+  const over = buildPromptBudget(root, config);
+  assert.equal(over.state, "over");
+  assert.equal(over.truncated, true);
+  assert.ok(over.percent > 100);
 }));
 
 test("wildcard and identity filters fail closed", () => {

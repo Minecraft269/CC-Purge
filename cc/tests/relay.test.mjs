@@ -629,6 +629,12 @@ test("relay dashboard is read-only, loopback-Host guarded and fully redacted", a
     assert.deepEqual(snapshot.plugin.config.mod.toolNotes, [{ pattern: "Bash", chars: "TOOL_NOTE_SECRET".length }]);
     assert.equal(snapshot.plugin.config.filters.excludeSessionsCount, 1);
     assert.deepEqual(snapshot.plugin.customPromptLayers, ["main"]);
+    assert.equal(snapshot.plugin.promptBudget.available, true);
+    assert.equal(snapshot.plugin.promptBudget.state, "ok");
+    assert.equal(snapshot.plugin.promptBudget.maxSegments, 6);
+    assert.equal(snapshot.plugin.promptBudget.layers[0].layer, "main");
+    assert.equal(snapshot.plugin.promptBudget.layers[0].source, "custom");
+    assert.ok(snapshot.plugin.promptBudget.totalChars > snapshot.plugin.promptBudget.layers[0].chars);
     assert.ok(snapshot.plugin.skills.count >= 20);
     assert.ok(snapshot.plugin.skills.items.some((skill) => skill.name === "cc-purge-redteam-active-scan"));
     assert.ok(!("content" in snapshot.plugin.skills.items[0]));
@@ -691,7 +697,7 @@ test("dashboard administrator auth protects validated config, backup and relay w
     assert.equal(snapshot.admin.config.mod.nativePrompt, true);
     const originalMtime = snapshot.admin.mtimeMs;
     const saved = await post("/__cc_purge/api/config", {
-      updates: { "injection.main": false, "mod.turnShadow": true, "mod.hideTools": ["Bash", "Write"], "mod.toolNotes": { Bash: "NOTE_DASH" } },
+      updates: { "injection.main": false, "mod.turnShadow": true, "mod.hideTools": ["Bash", "Write"], "mod.toolNotes": { Bash: "NOTE_DASH" }, "filters.excludeSessions": ["sess-a", "sess-b"], "diagnostics.verbose": true },
       expectedMtimeMs: originalMtime
     }, { cookie });
     assert.equal(saved.status, 200, saved.text);
@@ -702,6 +708,9 @@ test("dashboard administrator auth protects validated config, backup and relay w
     assert.equal(onDisk.injection.main, false);
     assert.deepEqual(onDisk.mod.hideTools, ["Bash", "Write"]);
     assert.equal(onDisk.mod.toolNotes.Bash, "NOTE_DASH");
+    assert.deepEqual(onDisk.filters.excludeSessions, ["sess-a", "sess-b"]);
+    assert.equal(onDisk.diagnostics.verbose, true);
+    assert.deepEqual(savedBody.config.filters.excludeSessions, ["sess-a", "sess-b"]);
     assert.equal((await post("/__cc_purge/api/config", { updates: { "injection.main": true }, expectedMtimeMs: originalMtime }, { cookie })).status, 409);
     assert.equal((await post("/__cc_purge/api/config", { updates: { "mod.toolNotes": "not-object" }, expectedMtimeMs: savedBody.mtimeMs }, { cookie })).status, 400);
     assert.equal((await post("/__cc_purge/api/config", { updates: { "injection.main": true }, expectedMtimeMs: savedBody.mtimeMs }, { cookie, origin: "http://evil.example" })).status, 403);
