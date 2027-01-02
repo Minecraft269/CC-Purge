@@ -4,6 +4,8 @@ function T(key, params) { var v = Object.prototype.hasOwnProperty.call(I18N.pack
   var auto = document.getElementById("auto");
   var timer = null;
   var adminLoaded = false;
+  var builtTabs = {};
+  var lastAuditSig = "";
   var adminMtime = null;
   var lastData = null;
   var saving = false;
@@ -1159,6 +1161,9 @@ function T(key, params) { var v = Object.prototype.hasOwnProperty.call(I18N.pack
   }
   function renderAudit(entries) {
     adminAuditEntries = entries || [];
+    var auditSig = JSON.stringify(adminAuditEntries) + "|" + auditFilterValue;
+    if (auditSig === lastAuditSig) return;
+    lastAuditSig = auditSig;
     var list = E("auditList");
     list.textContent = "";
     var filtered = adminAuditEntries.filter(function (entry) {
@@ -1445,6 +1450,7 @@ function T(key, params) { var v = Object.prototype.hasOwnProperty.call(I18N.pack
     setEditorLock(!unlocked);
     if (!unlocked) {
       adminLoaded = false;
+      builtTabs = {};
       adminPermissions = [];
       E("captureSection").hidden = true;
       var lockedCaptureTab = E("tabCapture");
@@ -1459,40 +1465,56 @@ function T(key, params) { var v = Object.prototype.hasOwnProperty.call(I18N.pack
     var captureTab = E("tabCapture");
     if (captureTab) captureTab.hidden = !captureAllowed;
     if (!captureAllowed && currentTab === "capture") showTab("overview");
-    if (captureAllowed) renderCapture(admin.capture);
-    else if (captureViewId) closeCaptureViewer();
-    if (admin && !admin.error) renderAudit(admin.audit || []);
-    if (adminLoaded) return;
+    if (captureAllowed) {
+      if (currentTab === "capture") renderCapture(admin.capture);
+    } else if (captureViewId) closeCaptureViewer();
+    if (admin && !admin.error && currentTab === "audit") renderAudit(admin.audit || []);
     if (!admin || admin.error) {
-      setNotice("adminMessage", T("dash.configUnavailable") + (admin && admin.error ? admin.error : T("dash.noAdminData")), "bad");
+      if (!adminLoaded) setNotice("adminMessage", T("dash.configUnavailable") + (admin && admin.error ? admin.error : T("dash.noAdminData")), "bad");
       adminLoaded = true;
       return;
     }
-    adminMtime = admin.mtimeMs;
-    adminBaseline = admin.config || {};
-    adminRouteTransforms = admin.routeTransforms || {};
-    adminRouteRewrites = admin.routeRewrites || {};
-    buildConfigForm(admin.config || {});
-    updateConfigDiff();
-    renderRelayForm();
-    renderTransformsForm();
-    renderBackups(admin.backups || []);
-    renderUserSkills(admin.userSkills || { items: [] });
-    closeSkillEditor();
-    E("saveConfigBtn").hidden = !can("writeConfig");
-    E("configDiff").hidden = !can("writeConfig");
-    E("saveRelayBtn").hidden = !can("writeRelay");
-    E("createBackupBtn").hidden = !can("writeBackup");
-    E("saveBackupPolicyBtn").hidden = !can("writeBackup");
-    E("pruneBackupsBtn").hidden = !can("writeBackup");
-    E("backupKeep").disabled = !can("writeBackup");
-    E("backupAuto").disabled = !can("writeBackup");
-    E("runDoctorBtn").hidden = !can("doctor");
-    E("restartRelayBtn").hidden = !can("restart");
-    E("newSkillBtn").hidden = !can("writeSkills");
-    if (admin.backupPolicy) {
-      E("backupKeep").value = admin.backupPolicy.keep;
-      E("backupAuto").checked = admin.backupPolicy.autoPrune !== false;
+    if (!adminLoaded) {
+      builtTabs = {};
+      adminMtime = admin.mtimeMs;
+      adminBaseline = admin.config || {};
+      adminRouteTransforms = admin.routeTransforms || {};
+      adminRouteRewrites = admin.routeRewrites || {};
+      E("saveConfigBtn").hidden = !can("writeConfig");
+      E("configDiff").hidden = !can("writeConfig");
+      E("saveRelayBtn").hidden = !can("writeRelay");
+      E("createBackupBtn").hidden = !can("writeBackup");
+      E("saveBackupPolicyBtn").hidden = !can("writeBackup");
+      E("pruneBackupsBtn").hidden = !can("writeBackup");
+      E("backupKeep").disabled = !can("writeBackup");
+      E("backupAuto").disabled = !can("writeBackup");
+      E("runDoctorBtn").hidden = !can("doctor");
+      E("restartRelayBtn").hidden = !can("restart");
+      E("newSkillBtn").hidden = !can("writeSkills");
+      if (admin.backupPolicy) {
+        E("backupKeep").value = admin.backupPolicy.keep;
+        E("backupAuto").checked = admin.backupPolicy.autoPrune !== false;
+      }
+    }
+    // Only render the visible tab; hidden tabs are (re)built lazily when opened.
+    if (currentTab === "config" && !builtTabs.config) {
+      builtTabs.config = true;
+      buildConfigForm(admin.config || {});
+      updateConfigDiff();
+    }
+    if (currentTab === "relay" && !builtTabs.relay) {
+      builtTabs.relay = true;
+      renderRelayForm();
+      renderTransformsForm();
+    }
+    if (currentTab === "backups" && !builtTabs.backups) {
+      builtTabs.backups = true;
+      renderBackups(admin.backups || []);
+    }
+    if (currentTab === "skills" && !builtTabs.skills) {
+      builtTabs.skills = true;
+      renderUserSkills(admin.userSkills || { items: [] });
+      closeSkillEditor();
     }
     adminLoaded = true;
   }
@@ -1517,6 +1539,7 @@ function T(key, params) { var v = Object.prototype.hasOwnProperty.call(I18N.pack
     var mode = pm.nativePrompt ? (pm.nativeFallback ? "native auto" : "native system prompt") : "settings hooks";
     E("ver").textContent = "v" + (d.version || "");
     E("updated").textContent = T("dash.updated") + new Date(d.generatedAt).toLocaleTimeString() + T("dash.relayUptime") + fmtAge(r.uptimeMs).replace(T("dash.uptimeTrim"), "");
+    if (currentTab !== "overview") { renderAdmin(d.admin || null, d.auth || {}); return; }
     renderBadges("pluginBadges", [
       [T("dash.plugin") + val(pc.enabled), pc.enabled === true ? "ok" : "warn"],
       ["Mod " + val(pm.enabled), pm.enabled === true ? "ok" : "warn"],
@@ -1649,6 +1672,7 @@ function T(key, params) { var v = Object.prototype.hasOwnProperty.call(I18N.pack
   function gotoHash(name) {
     showTab(name);
     if (window.location.hash !== "#" + name) window.history.replaceState(null, "", "#" + name);
+    if (lastData) render(lastData);
   }
   tabs.forEach(function (b) { b.addEventListener("click", function () { gotoHash(b.getAttribute("data-tab")); }); });
   document.addEventListener("click", function (event) {
@@ -1659,7 +1683,7 @@ function T(key, params) { var v = Object.prototype.hasOwnProperty.call(I18N.pack
   });
   window.addEventListener("hashchange", function () {
     var name = String(window.location.hash || "").replace(/^#/, "");
-    if (name && name !== currentTab) showTab(name);
+    if (name && name !== currentTab) { showTab(name); if (lastData) render(lastData); }
   });
   var langSelect = E("langSelect");
   if (langSelect) {
