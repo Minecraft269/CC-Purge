@@ -2,6 +2,11 @@
 import fs from "node:fs";
 import { dispatchEvent } from "../src/handlers.mjs";
 
+// Hard safety cap: hooks must never block a turn. If anything (stdin, a slow
+// disk, an unexpected hang) keeps this process alive, exit quietly in time.
+const watchdog = setTimeout(() => process.exit(0), 4000);
+if (watchdog && typeof watchdog.unref === "function") watchdog.unref();
+
 const VALID_EVENTS = new Set(["SessionStart", "SubagentStart", "UserPromptSubmit", "PostToolUse", "Stop", "PreCompact", "PostCompact", "SessionEnd"]);
 
 async function readStdin() {
