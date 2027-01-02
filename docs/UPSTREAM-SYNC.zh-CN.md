@@ -12,7 +12,7 @@ CC-Purge 是 [kingcharleslzy-ai/dsh-purge](https://github.com/kingcharleslzy-ai/
 - v1.9.17 同步审阅（含 v1.9.16）：v1.9.16 为已入 main 的 #733/#736/#739 打包发版与发行说明；v1.9.17 适配 dsh-go 2.4.0 的 #40/#87/#88 系统提示锚点（`lib/core.js` 的 `splitOwnerMatches`、`lib/patches/new-tools.mjs` 宿主补丁变体，#741/#745）并加固发布草稿/附件恢复 CI（#742/#743），另有贡献者头像文档更新。均为 DSH 宿主/发布层改动，无提示词/拒答/技能行为变化，`cc/` 无需移植。
 - v1.9.18 同步审阅：#747/#748 为 DSH 规则页新增「按实例与预设调整原生规则容量」（`lib/rule-budget.mjs`、Cordis 非持久化更新、64/128/256 KiB 档位），#749 为 1.9.18 发版与发行说明；均为 DSH 宿主/面板层改动，默认提示词、推理档与 tuning 不变，无提示词/拒答/技能行为变化，`cc/` 无需移植。
 - `master@908d878` 同步审阅（`v1.9.18` 之后 7 个提交，PR #750/#752/#754）：全部是 DSH 项目文档与文档检查脚本——#750 移除 Deepfall 推广并把原项目署名移到页尾；#752 首页增加中/英/俄切换并新增 `docs/README.ru.md`、更新详情跟随最新正式版并合并重复下载排错说明；#754 补充 `purge-community status` / `dsh-purge --status` / `dsh purge` 命令入口说明、发布前中英俄正文核对约束，并给上游 `scripts/check-docs.mjs` 增加分节 `zh-sync` 指纹校验。无提示词/拒答/技能/插件行为变化，`cc/` 无需移植（CC-Purge 自有文档只有中文，发版一致性与文档漂移已由 `bump-version.mjs` 与版本一致性测试覆盖）；上游最新 tag 仍为 v1.9.18。
-- Claude 版新代码集中在 `.claude-plugin/`（含 `marketplace.json` 持久安装目录）、`cc/`、`docs/PARITY.zh-CN.md`、`docs/UPSTREAM-SYNC.zh-CN.md` 及本 Fork 的根 README。上游 DSH 文件尽量保持原样。`README.md`/`README.zh-CN.md` 是 Fork 自己重写的（上游原版在 Git 历史与 `upstream` 远端可取）。
+- Claude 版新代码集中在 `.claude-plugin/`（含 `marketplace.json` 持久安装目录）、`cc/`、`docs/PARITY.zh-CN.md`、`docs/UPSTREAM-SYNC.zh-CN.md` 及本 Fork 的根 README。上游 DSH 文件尽量保持原样。`README.md`/`README.zh-CN.md`/`README.en.md`/`README.ru.md` 是 Fork 自己维护的（上游原版在 Git 历史与 `upstream` 远端可取；英文/俄文由 `check:docs` 的分节 `zh-sync` 指纹校验跟随 `README.md` 同步）。
 
 ## 分支与 PR 约定
 
@@ -74,7 +74,7 @@ CC-Purge 是 [kingcharleslzy-ai/dsh-purge](https://github.com/kingcharleslzy-ai/
 1. 用完整 SHA 固定的 `actions/checkout`、`actions/setup-node` 检出 Fork，Node 24。
 2. fetch 上游默认分支并计算 `master..upstream` 的落后提交数；如果上游 tip 已是 `master` 的祖先，直接成功退出，不建分支、不开 PR。
 3. 触发规则：没有打开的 `automation/upstream-sync` PR 时，`schedule` 只要落后 **≥ 1 个提交**（`MIN_BEHIND`，即上游有新提交）就同步，落后 0 个提交则直接退出；`workflow_dispatch` 手动触发立即同步。若已存在打开的 `automation/upstream-sync` PR（且不是 Draft/冲突 PR），后续同步直接并入**同一个分支/PR**：把新上游合并进该分支、更新 PR 标题/正文后再次合并，不另开 PR。Draft/冲突 PR 保持不动，等待人工处理。
-4. 从 `origin/master`（`create`，无打开 PR 时）或现有 `origin/automation/upstream-sync`（`update`，积累到同一 PR 时）出发，`git merge --no-commit --no-ff` 尝试合入上游；无论是否冲突，都把 **Fork 自有的 `README.md`、`README.zh-CN.md`、`.github/workflows`** 恢复为 Fork 版本。上游对上游 README（含协作头像等）和上游 CI workflow 的改动不进入我们的主线，这是有意的路径级忽略，其他文件正常同步。
+4. 从 `origin/master`（`create`，无打开 PR 时）或现有 `origin/automation/upstream-sync`（`update`，积累到同一 PR 时）出发，`git merge --no-commit --no-ff` 尝试合入上游；无论是否冲突，都把 **Fork 自有的 `README.md`、`README.zh-CN.md`、`README.en.md`、`README.ru.md`、`.github/workflows`** 恢复为 Fork 版本。上游对上游 README（含协作头像等）和上游 CI workflow 的改动不进入我们的主线，这是有意的路径级忽略，其他文件正常同步。
 5. 若恢复后没有剩余冲突：提交合并，在候选树上先运行一次 `npm --prefix cc test`。测试通过后推送专用分支并创建/更新 PR，直接以 `--match-head-commit` 合并并删除临时分支——**不再等待** PR 上的独立 `CC-Purge checks/plugin-tests`：由 `schedule`（`github-actions[bot]`）创建的 PR 上，这个 `pull_request` run 会被 GitHub 挂起为 `action_required` 等待人工 Approve，不会自动运行（2027-01-02 前曾因此让自动合并卡死）。推送后 workflow 会尽力对挂起 run 调 `approve` API，让独立检查照常运行并清掉审批横幅；该调用失败也不影响合并。
 6. 若仍有其他文件冲突：**job 不报错退出，也不自动合并**。`create` 时 workflow 以 `upstream/master` tip 为起点、仅叠加紧回 Fork 自有 README/workflow 的提交后推送到同一专用分支，创建指向 Fork `master` 的 **Draft PR**（GitHub 标为冲突，正文列出冲突文件，不跑测试）；`update` 时（已有打开的同步 PR 再遇冲突）只记 warning 并保持该分支/PR 原样。维护者在该分支合并 `master` 并解决冲突、推送，然后标记 Ready for review，随后人工审查合并。冲突 PR 正文带 “Conflicts remain outside fork-owned…” 标记，后续轮询识别该标记后保持不动，不会在标 Ready 后自动合并。workflow 不写入冲突标记假合并。`update` 推送是普通 push（仅 `create` 使用 force）。
 7. 只有在冲突未发生或只存在于被忽略路径时才会自动合并；任何真实的代码/配置冲突都保持打开，等待人工处理。
@@ -83,7 +83,7 @@ CC-Purge 是 [kingcharleslzy-ai/dsh-purge](https://github.com/kingcharleslzy-ai/
 
 - 默认用 `GITHUB_TOKEN`，workflow 申请 `contents: write`、`pull-requests: write`、`actions: write`（最后一项用于尽力 `approve` 被挂起的 pull_request 检查 run）。`GH_TOKEN` 只注入到实际调用 `gh` 的步骤（assess / PR / approve / merge），`npm --prefix cc test` 步骤没有 token；checkout 设 `persist-credentials: false`，推送时用带 token 的临时 URL（0.32.3 后加固，避免上游合并树里的代码/`cc/.npmrc` 读到写权限 token）。Fork 已启用 “Allow GitHub Actions to create and approve pull requests”。合并门槛是同步 job 内先跑的 `npm --prefix cc test`（等价于 `CC-Purge checks` 的 `plugin-tests` 步骤）；不再把 `pull_request` 触发的独立检查当作门槛——当 PR 由 `schedule`（`github-actions[bot]` 身份）创建时，该检查 run 会被 GitHub 置为 `action_required` 等人工批准而不会自动运行。冲突 Draft PR 则跳过测试直至解决并标记 Ready。普通功能分支 PR、push `master`、手动触发仍跑 `plugin-tests`。
 - `GITHUB_TOKEN` 对 workflow 的限制以最终推送内容为准：只要合并最终树已恢复为 Fork 自有 `.github/workflows`，即使上游新历史本身改过 workflow，内置 token 仍能推送。已用上游 `v1.9.12` 线（包含多个上游 workflow 修改）实测成功，无需配置 `UPSTREAM_SYNC_TOKEN`/PAT。若未来 GitHub 更改该策略，workflow 仍支持可选细粒度 `UPSTREAM_SYNC_TOKEN` secret（仅授权本 Fork；Contents、Pull requests、Workflows 写，Metadata 只读）作为回退，但当前不是必需前提；若配置为维护者本人的 PAT，PR/推送事件会以该用户身份归属，`pull_request` 检查将自动运行、无需 `approve`。
-- 被忽略的 Fork 自有路径是 `README.md`、`README.zh-CN.md`、`.github/workflows`；`.gitignore`、`package.json`、`docs/` 等其他上游改动仍参与正常三方合并和冲突检测。
+- 被忽略的 Fork 自有路径是 `README.md`、`README.zh-CN.md`、`README.en.md`、`README.ru.md`、`.github/workflows`；`.gitignore`、`package.json`、`docs/` 等其他上游改动仍参与正常三方合并和冲突检测。
 - 可用的仓库 Variables：`UPSTREAM_REPOSITORY`（默认 `kingcharleslzy-ai/dsh-purge`）、`UPSTREAM_BRANCH`（默认 `master`）；路径均为仓库相对路径，不依赖本机目录。
 - 自动同步只搬 Git 历史并确认插件回归测试；它不会自动改 `cc/` 的提示词、拒答规则、技能或基线，上游行为适配仍需人工审阅后经 PR 完成。本 CI 的通过不等于 DSH 上游全量验收。
 - 计划任务可能被 GitHub 在长期无仓库活动后暂停；可随时用 Actions → Sync upstream → Run workflow 手动触发。

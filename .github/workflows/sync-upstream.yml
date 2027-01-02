@@ -127,7 +127,7 @@ jobs:
             set -e
             # README is fork-specific documentation; inherited workflows are
             # disabled and replaced by our own. Never accept upstream edits there.
-            git restore --source="${FORK_SOURCE}" --staged --worktree -- README.md README.zh-CN.md .github/workflows
+            git restore --source="${FORK_SOURCE}" --staged --worktree -- README.md README.zh-CN.md README.en.md README.ru.md .github/workflows
             UNMERGED="$(git diff --name-only --diff-filter=U)"
             if [[ -n "${UNMERGED}" ]]; then
               CONFLICT_FILES="$(printf '%s\n' "${UNMERGED}" | paste -sd ',' -)"
@@ -141,7 +141,7 @@ jobs:
                 # but intentionally does not resolve the other conflicts. GitHub
                 # marks this PR as conflicting and will not allow merging it.
                 git switch -C "${SYNC_BRANCH}" "${UPSTREAM_SHA}"
-                git restore --source="${FORK_SOURCE}" --staged --worktree -- README.md README.zh-CN.md .github/workflows
+                git restore --source="${FORK_SOURCE}" --staged --worktree -- README.md README.zh-CN.md README.en.md README.ru.md .github/workflows
                 if ! git diff --cached --quiet; then
                   git commit -m "chore: preserve fork-owned files for upstream ${UPSTREAM_SHA:0:12}"
                 fi
@@ -203,7 +203,7 @@ jobs:
             "- Candidate head: ${SYNC_SHA}" \
             "- Status: ${STATUS_LINE}" \
             "" \
-            "Fork-owned README.md, README.zh-CN.md, and .github/workflows are always preserved. This PR only synchronizes git history; it does not auto-port upstream behavior into the Claude plugin." \
+            "Fork-owned README.md, README.zh-CN.md, README.en.md, README.ru.md, and .github/workflows are always preserved. This PR only synchronizes git history; it does not auto-port upstream behavior into the Claude plugin." \
             "While this PR stays open, later sync runs merge new upstream commits into this same branch and PR instead of opening another PR.")"
           if [[ -z "${PR_NUMBER}" ]]; then
             CREATE_ARGS=(--repo "${GITHUB_REPOSITORY}" --base "${BASE_BRANCH}" --head "${SYNC_BRANCH}" --title "${TITLE}" --body "${BODY}")

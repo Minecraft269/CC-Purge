@@ -1,5 +1,7 @@
 # CC-Purge（中文说明）
 
+<!-- lang -->**简体中文** · [English](README.en.md) · [Русский](README.ru.md)
+
 完整文档请看 [README.md](README.md)。核心信息：
 
 - **定位**：基于 MIT 许可的 DSH Purge 移植的 Claude Code 原生插件，当前 `0.35.7`。v0.2 新增官方进程内 Mod 层（原生系统提示词 opt-in、tool.call 观察、`/mod-status`、状态行），默认仍由兼容的 settings hooks 注入。详见 README 的“混合 Mod（0.2.0 起）”。
