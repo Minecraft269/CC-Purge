@@ -10,8 +10,9 @@ import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { writeJsonAtomic } from "./fs-utils.mjs";
 import { createSseShadow } from "./sse-shadow.mjs";
-import { VERSION } from "./constants.mjs";
+import { PROMPT_LAYERS, VERSION } from "./constants.mjs";
 import { loadConfig } from "./config.mjs";
+import { readPromptLayer } from "./prompts.mjs";
 import { RETRY_NUDGE } from "./refusal.mjs";
 import {
   DASHBOARD_AUTH_PATH, DASHBOARD_BACKUP_DELETE_PATH, DASHBOARD_BACKUP_DOWNLOAD_PATH, DASHBOARD_BACKUP_PATH, DASHBOARD_BACKUP_POLICY_PATH,
@@ -149,6 +150,21 @@ function readBody(req, limit) {
     });
     req.on("error", reject);
   });
+}
+
+// Prompt layer texts currently in effect (state custom prompt wins over the
+// packaged template). Sent with a capture read so the dashboard can highlight
+// CC-Purge's own prompt inside captured system/prompt text.
+function capturePromptLayers(stateRoot) {
+  if (!stateRoot) return [];
+  const layers = [];
+  for (const layer of PROMPT_LAYERS) {
+    try {
+      const loaded = readPromptLayer(stateRoot, layer);
+      if (loaded.ok && typeof loaded.text === "string" && loaded.text.trim()) layers.push(loaded.text.trim());
+    } catch { /* best effort */ }
+  }
+  return layers;
 }
 
 function dashboardOriginAllowed(req) {
@@ -850,7 +866,7 @@ export function createRelayServer(rawConfig, { logger = () => {}, stateRoot = nu
                 return;
               }
               appendDashboardAudit(stateRoot, { action: "capture.read", role: session.role, capture: id });
-              sendAdminJson(200, { ok: true, record });
+              sendAdminJson(200, { ok: true, record, promptLayers: capturePromptLayers(stateRoot) });
               return;
             }
             const removed = capture.remove(id);

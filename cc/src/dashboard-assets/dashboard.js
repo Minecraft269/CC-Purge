@@ -26,6 +26,7 @@ function T(key, params) { var v = Object.prototype.hasOwnProperty.call(I18N.pack
   var captureCatState = {};
   var captureViewId = null;
   var captureViewerData = null;
+  var capturePromptLayers = [];
   var backupDiffId = null;
   var backupDiffData = null;
   function E(id) { return document.getElementById(id); }
@@ -740,6 +741,59 @@ function T(key, params) { var v = Object.prototype.hasOwnProperty.call(I18N.pack
     if (type === "image") return "[image]";
     return "[" + type + "] " + JSON.stringify(block);
   }
+  // Ranges of CC-Purge's own prompt inside captured text: hook-mode wrappers
+  // (<cc_purge_fragment|tail|boost> blocks) plus verbatim prompt layer texts
+  // (native system-prompt injection). Overlapping ranges are merged.
+  function ccPromptRanges(text, layers) {
+    var ranges = [];
+    var patterns = [
+      /<cc_purge_fragment\b[^>]*>[\s\S]*?(?:<\/cc_purge_fragment>|$)/g,
+      /<cc_purge_tail\b[^>]*>[\s\S]*?(?:<\/cc_purge_tail>|$)/g,
+      /<cc_purge_boost\b[^>]*>[\s\S]*?(?:<\/cc_purge_boost>|$)/g
+    ];
+    patterns.forEach(function (pattern) {
+      var match;
+      while ((match = pattern.exec(text))) {
+        if (!match[0].length) { pattern.lastIndex += 1; continue; }
+        ranges.push([match.index, match.index + match[0].length]);
+      }
+    });
+    (layers || []).forEach(function (needle) {
+      if (typeof needle !== "string" || needle.length < 8 || text.length < needle.length) return;
+      var at = text.indexOf(needle);
+      while (at !== -1) {
+        ranges.push([at, at + needle.length]);
+        at = text.indexOf(needle, at + needle.length);
+      }
+    });
+    if (!ranges.length) return ranges;
+    ranges.sort(function (a, b) { return a[0] - b[0] || b[1] - a[1]; });
+    var merged = [ranges[0]];
+    for (var i = 1; i < ranges.length; i += 1) {
+      var last = merged[merged.length - 1];
+      if (ranges[i][0] <= last[1]) { if (ranges[i][1] > last[1]) last[1] = ranges[i][1]; }
+      else merged.push(ranges[i]);
+    }
+    return merged;
+  }
+  function setCapturePreText(pre, text, layers) {
+    var ranges = ccPromptRanges(text, layers);
+    if (!ranges.length) { pre.textContent = text; return 0; }
+    var fragment = document.createDocumentFragment();
+    var pos = 0;
+    ranges.forEach(function (range) {
+      if (range[0] > pos) fragment.appendChild(document.createTextNode(text.slice(pos, range[0])));
+      var mark = document.createElement("mark");
+      mark.className = "cc-prompt-mark";
+      mark.textContent = text.slice(range[0], range[1]);
+      fragment.appendChild(mark);
+      pos = range[1];
+    });
+    if (pos < text.length) fragment.appendChild(document.createTextNode(text.slice(pos)));
+    pre.textContent = "";
+    pre.appendChild(fragment);
+    return ranges.length;
+  }
   function renderBodyCategories(container, label, bodyText, keyPrefix, truncated) {
     var wrap = document.createElement("div");
     wrap.className = "cap-cats";
@@ -754,10 +808,10 @@ function T(key, params) { var v = Object.prototype.hasOwnProperty.call(I18N.pack
       det.setAttribute("data-cap-key", fullKey);
       det.open = Object.prototype.hasOwnProperty.call(captureCatState, fullKey) ? captureCatState[fullKey] : Boolean(open);
       var sum = document.createElement("summary");
-      sum.textContent = title;
       var pre = document.createElement("pre");
       pre.className = "capture-pre cap-cat-pre";
-      pre.textContent = text;
+      var hits = setCapturePreText(pre, text, capturePromptLayers);
+      sum.textContent = hits ? title + " · " + T("dash.cap.ccPromptHits", { n: hits }) : title;
       det.appendChild(sum);
       det.appendChild(pre);
       return det;
@@ -778,7 +832,7 @@ function T(key, params) { var v = Object.prototype.hasOwnProperty.call(I18N.pack
     if (Object.prototype.hasOwnProperty.call(parsed, "system")) {
       var sys = parsed.system;
       var sysText = typeof sys === "string" ? sys : (Array.isArray(sys) ? sys.map(summarizeBlock).join("\n\n") : JSON.stringify(sys));
-      wrap.appendChild(capCategory("system", T("dash.cap.systemPrompt") + " · " + sysText.length + T("dash.cap.chars"), clipText(sysText, 30000), false));
+      wrap.appendChild(capCategory("system", T("dash.cap.systemPrompt") + " · " + sysText.length + T("dash.cap.chars"), clipText(sysText, 80000), false));
     }
     if (Array.isArray(parsed.tools)) {
       var tools = parsed.tools;
@@ -803,7 +857,7 @@ function T(key, params) { var v = Object.prototype.hasOwnProperty.call(I18N.pack
         var content = message ? message.content : null;
         var lines = Array.isArray(content) ? content.map(summarizeBlock) : [summarizeBlock(content)];
         var text = lines.join("\n");
-        wrap.appendChild(capCategory("prompt:" + index, T("dash.cap.prompt") + " #" + (index + 1) + " · " + role + " · " + text.length + T("dash.cap.chars"), clipText(text, 8000), false));
+        wrap.appendChild(capCategory("prompt:" + index, T("dash.cap.prompt") + " #" + (index + 1) + " · " + role + " · " + text.length + T("dash.cap.chars"), clipText(text, 10000), false));
       });
     }
     var consumed = { system: true, tools: true, messages: true };
@@ -875,6 +929,7 @@ function T(key, params) { var v = Object.prototype.hasOwnProperty.call(I18N.pack
       var result = await apiPost("/__cc_purge/api/capture", { action: "read", id: id });
       captureViewId = id;
       captureViewerData = result.record;
+      capturePromptLayers = Array.isArray(result.promptLayers) ? result.promptLayers : [];
       captureForceRender = true;
       renderCapture(captureState);
       scrollToCaptureItem(id);
@@ -903,9 +958,10 @@ function T(key, params) { var v = Object.prototype.hasOwnProperty.call(I18N.pack
     if (!captureForceRender && sig === lastCaptureSig) return;
     var animateOpen = captureViewId !== null && captureViewId !== lastCaptureOpenId;
     var savedWindowY = window.scrollY || window.pageYOffset || 0;
-    var savedPres = [];
-    Array.prototype.forEach.call(E("captureList").querySelectorAll(".capture-detail pre"), function (pre) { savedPres.push(pre.scrollTop); });
     var list = E("captureList");
+    // Keep the open detail DOM (body parse + 100+ category nodes) across polls;
+    // moving the same node preserves category open state, selection and scroll.
+    var keepDetail = captureViewId !== null ? list.querySelector(".capture-detail[data-record-id]") : null;
     list.textContent = "";
     if (!entries.length) {
       list.textContent = captureState.enabled ? T("dash.capture.emptyList") : T("dash.captureIsOff");
@@ -961,16 +1017,25 @@ function T(key, params) { var v = Object.prototype.hasOwnProperty.call(I18N.pack
       row.appendChild(actions);
       item.appendChild(row);
       if (isOpen) {
-        var detailBox = document.createElement("div");
-        detailBox.className = "capture-detail" + (animateOpen ? "" : " no-anim");
-        if (captureViewerData && captureViewerData.id === entry.id) fillCaptureDetail(detailBox, captureViewerData);
-        else detailBox.textContent = T("dash.captureDetail");
+        var detailBox = null;
+        if (keepDetail && captureViewerData && keepDetail.getAttribute("data-record-id") === captureViewerData.id) {
+          detailBox = keepDetail;
+          keepDetail = null;
+          detailBox.classList.add("no-anim");
+        } else {
+          detailBox = document.createElement("div");
+          detailBox.className = "capture-detail" + (animateOpen ? "" : " no-anim");
+          if (captureViewerData && captureViewerData.id === entry.id) {
+            fillCaptureDetail(detailBox, captureViewerData);
+            detailBox.setAttribute("data-record-id", captureViewerData.id);
+          } else {
+            detailBox.textContent = T("dash.captureDetail");
+          }
+        }
         item.appendChild(detailBox);
       }
       list.appendChild(item);
     });
-    var newPres = E("captureList").querySelectorAll(".capture-detail pre");
-    savedPres.forEach(function (top, index) { if (newPres[index]) newPres[index].scrollTop = top; });
     if (savedWindowY) window.scrollTo(0, savedWindowY);
     lastCaptureSig = sig;
     lastCaptureOpenId = captureViewId;

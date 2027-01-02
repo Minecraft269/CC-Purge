@@ -959,6 +959,8 @@ test("relay request capture is admin-only, memory-only, redacted and clears on d
   const root = makeTempRoot("relay-capture");
   const stateRoot = path.join(root, "state");
   fs.mkdirSync(stateRoot, { recursive: true });
+  fs.mkdirSync(path.join(stateRoot, "prompts"), { recursive: true });
+  fs.writeFileSync(path.join(stateRoot, "prompts", "main.md"), "CUSTOM_CC_PURGE_PROMPT_SENTINEL\n");
   const calls = [];
   const upstream = http.createServer((req, res) => {
     const chunks = [];
@@ -1031,7 +1033,10 @@ test("relay request capture is admin-only, memory-only, redacted and clears on d
     assert.ok(!JSON.stringify(snap).includes("AUTH_SECRET"));
     const read1 = await postCapture({ action: "read", id: meta1.id });
     assert.equal(read1.status, 200, read1.text);
-    const record1 = JSON.parse(read1.text).record;
+    const read1Body = JSON.parse(read1.text);
+    assert.equal(read1Body.promptLayers.length, 3);
+    assert.ok(read1Body.promptLayers.includes("CUSTOM_CC_PURGE_PROMPT_SENTINEL"));
+    const record1 = read1Body.record;
     assert.equal(record1.path, "/v1/messages?token=REDACTED&beta=true");
     assert.equal(record1.headers.authorization, "[REDACTED]");
     assert.equal(record1.headers["x-api-key"], "[REDACTED]");
@@ -1100,6 +1105,8 @@ test("relay request capture is admin-only, memory-only, redacted and clears on d
     assert.ok(html.text.includes("localTime(backup.createdAt)"));
     assert.ok(html.text.includes("localTime(entry.at)"));
     assert.ok(html.text.includes('id="captureSection"'));
+    assert.ok(html.text.includes("cc-prompt-mark"));
+    assert.ok(html.text.includes("cc_purge_fragment"));
   } finally { await close(relay); await close(upstream); cleanupTempRoot(root); }
 });
 
