@@ -205,7 +205,7 @@ function proxyResponseHeaders(upstreamHeaders) {
   return headers;
 }
 
-async function serveEarlyRetry({ res, target, transport, method, headers, baseBody, config, route, routeName, stats, logger, started }) {
+async function serveEarlyRetry({ res, target, transport, method, headers, baseBody, config, route, routeName, stats, logger, started, agent, noteStatus, noteFailure }) {
   const policy = route.earlyRetry;
   stats.earlyRetryRequests += 1;
   let retryBody = null;
@@ -235,11 +235,13 @@ async function serveEarlyRetry({ res, target, transport, method, headers, baseBo
         let settled = false;
         let timedOut = false;
         let upRes = null;
+        let released = false;
         const settle = (value) => { if (settled) return; settled = true; resolve(value); };
-        const upReq = transport.request(target, { method, headers: attemptHeaders }, (response) => {
+        const upReq = transport.request(target, { method, headers: attemptHeaders, agent }, (response) => {
           if (settled) { response.resume(); return; }
           upRes = response;
           const status = response.statusCode || 502;
+          if (noteStatus) noteStatus(routeName, status);
           const responseHeaders = proxyResponseHeaders(response.headers);
           const contentType = String(response.headers["content-type"] || "").toLowerCase();
           const encoding = String(response.headers["content-encoding"] || "identity").toLowerCase();
@@ -256,7 +258,6 @@ async function serveEarlyRetry({ res, target, transport, method, headers, baseBo
           if (route.shadow?.enabled) stats.observedStreams += 1;
           let buffered = [];
           let bytes = 0;
-          let released = false;
           let exhaustedRecorded = false;
           let overflowRecorded = false;
           const writeToClient = (chunk) => {
@@ -352,6 +353,7 @@ async function serveEarlyRetry({ res, target, transport, method, headers, baseBo
       }
       if (outcome.kind === "done") return;
       if (clientClosed) return;
+      if (noteFailure) noteFailure(routeName, outcome.kind === "timeout" ? "timeout" : "error");
       if (!res.headersSent) jsonError(res, outcome.kind === "timeout" ? 504 : 502, outcome.kind === "timeout" ? "timeout_error" : "api_error", outcome.kind === "timeout" ? "cc-purge relay: upstream timeout" : "cc-purge relay: upstream connection failed");
       else if (!res.destroyed) res.destroy();
       logger(`${method} ${routeName} ${outcome.kind === "timeout" ? "timeout" : "upstream_error"} ${Date.now() - started}ms`);
@@ -364,12 +366,26 @@ async function serveEarlyRetry({ res, target, transport, method, headers, baseBo
 
 export function createRelayServer(rawConfig, { logger = () => {}, stateRoot = null, relayConfigPath = null, skillsDir = null } = {}) {
   let config = normalizeRelayConfig(rawConfig);
+  let transportAgents = {
+    http: new http.Agent({ keepAlive: true, timeout: config.timeoutMs }),
+    https: new https.Agent({ keepAlive: true, timeout: config.timeoutMs })
+  };
   const serverStartedAt = Date.now();
   let restartScheduled = false;
   const userSkillsDir = skillsDir || (stateRoot ? resolveUserSkillsDir({ stateRoot, env: process.env }) : null);
   const auth = createDashboardAuth({ stateRoot });
   const capture = createRequestCapture();
-  const stats = { observedStreams: 0, completedStreams: 0, reasoningRefusalMatches: 0, textRefusalMatches: 0, toolUseStreams: 0, lastShadow: null, earlyRetryRequests: 0, earlyRetryAttempts: 0, earlyRetryAborted: 0, earlyRetryExhausted: 0, earlyRetryBufferOverflows: 0, transformRequests: 0, transformApplied: 0, transformConditionSkipped: 0, transformSystemChanges: 0, transformToolsRemoved: 0, transformToolNotes: 0 };
+  const stats = { observedStreams: 0, completedStreams: 0, reasoningRefusalMatches: 0, textRefusalMatches: 0, toolUseStreams: 0, lastShadow: null, earlyRetryRequests: 0, earlyRetryAttempts: 0, earlyRetryAborted: 0, earlyRetryExhausted: 0, earlyRetryBufferOverflows: 0, transformRequests: 0, transformApplied: 0, transformConditionSkipped: 0, transformSystemChanges: 0, transformToolsRemoved: 0, transformToolNotes: 0, upstream: {} };
+  const noteUpstreamStatus = (name, status) => {
+    const u = stats.upstream[name] || (stats.upstream[name] = { lastStatus: null, lastError: null, lastOkAt: null, lastErrorAt: null, consecutiveFailures: 0 });
+    u.lastStatus = Number.isInteger(status) ? status : null;
+    if (Number.isInteger(status) && status >= 500) { u.consecutiveFailures += 1; u.lastError = `http_${status}`; u.lastErrorAt = Date.now(); }
+    else { u.consecutiveFailures = 0; u.lastOkAt = Date.now(); u.lastError = null; }
+  };
+  const noteUpstreamFailure = (name, kind) => {
+    const u = stats.upstream[name] || (stats.upstream[name] = { lastStatus: null, lastError: null, lastOkAt: null, lastErrorAt: null, consecutiveFailures: 0 });
+    u.consecutiveFailures += 1; u.lastError = kind; u.lastErrorAt = Date.now();
+  };
   const server = http.createServer(async (req, res) => {
     const started = Date.now();
     let routeName = "";
@@ -829,11 +845,12 @@ export function createRelayServer(rawConfig, { logger = () => {}, stateRoot = nu
       }
       const transport = target.protocol === "https:" ? https : http;
       if (route.earlyRetry) {
-        await serveEarlyRetry({ res, target, transport, method: req.method, headers, baseBody: body, config, route, routeName, stats, logger, started });
+        await serveEarlyRetry({ res, target, transport, method: req.method, headers, baseBody: body, config, route, routeName, stats, logger, started, agent: target.protocol === "https:" ? transportAgents.https : transportAgents.http, noteStatus: noteUpstreamStatus, noteFailure: noteUpstreamFailure });
         return;
       }
       let timedOut = false;
-      upstreamReq = transport.request(target, { method: req.method, headers }, (upstreamRes) => {
+      upstreamReq = transport.request(target, { method: req.method, headers, agent: target.protocol === "https:" ? transportAgents.https : transportAgents.http }, (upstreamRes) => {
+        noteUpstreamStatus(routeName, upstreamRes.statusCode || 502);
         const responseHeaders = {};
         for (const [key, value] of Object.entries(upstreamRes.headers)) {
           if (!HOP_BY_HOP.has(key.toLowerCase())) responseHeaders[key] = value;
@@ -871,6 +888,7 @@ export function createRelayServer(rawConfig, { logger = () => {}, stateRoot = nu
       });
       upstreamReq.setTimeout(config.timeoutMs, () => { timedOut = true; upstreamReq.destroy(new Error("upstream timeout")); });
       upstreamReq.on("error", () => {
+        if (!res.destroyed) noteUpstreamFailure(routeName, timedOut ? "timeout" : "error");
         if (res.headersSent) { res.destroy(); return; }
         jsonError(res, timedOut ? 504 : 502, timedOut ? "timeout_error" : "api_error", timedOut ? "cc-purge relay: upstream timeout" : "cc-purge relay: upstream connection failed");
         logger(`${req.method} ${routeName} ${timedOut ? "timeout" : "upstream_error"} ${Date.now() - started}ms`);
@@ -903,6 +921,10 @@ export function createRelayServer(rawConfig, { logger = () => {}, stateRoot = nu
     const next = normalizeRelayConfig(rawNext);
     if (next.listen.host !== config.listen.host || next.listen.port !== config.listen.port) throw new RelayConfigError("hot reload cannot change listen.host/listen.port; use relay restart");
     config = next;
+    transportAgents = {
+      http: new http.Agent({ keepAlive: true, timeout: config.timeoutMs }),
+      https: new https.Agent({ keepAlive: true, timeout: config.timeoutMs })
+    };
     return config;
   };
   return server;

@@ -490,6 +490,54 @@ test("earlyRetry keeps buffering while thinking stays inside the prefix window",
   }
 });
 
+test("earlyRetry survives an upstream socket error after the response starts and records it", async () => {
+  const ev = (type, payload) => `event: ${type}\ndata: ${JSON.stringify({ type, ...payload })}\n\n`;
+  const upstream = http.createServer((req, res) => {
+    req.resume();
+    req.on("end", () => {
+      res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8" });
+      res.write(ev("message_start", { message: { model: "mock", usage: {} } }));
+      setTimeout(() => res.destroy(), 20);
+    });
+  });
+  const upstreamPort = await listen(upstream);
+  const relay = createRelayServer({ schemaVersion: 1, listen: { host: "127.0.0.1", port: 0 }, routes: { demo: { upstream: `http://127.0.0.1:${upstreamPort}`, format: "anthropic", earlyRetry: { maxRetries: 1 } } } });
+  const relayPort = await listen(relay);
+  try {
+    const sent = JSON.stringify({ model: "mock", messages: [{ role: "user", content: "x" }] });
+    const res = await request({ port: relayPort, path: "/r/demo/v1/messages", headers: { "content-type": "application/json", "content-length": Buffer.byteLength(sent) }, body: sent });
+    assert.equal(res.status, 502);
+    const health = JSON.parse((await request({ port: relayPort, method: "GET", path: "/__cc_purge/health" })).text);
+    assert.equal(health.ok, true);
+    const u = health.stats.upstream.demo;
+    assert.equal(u.lastStatus, 200);
+    assert.equal(u.lastError, "error");
+    assert.ok(u.consecutiveFailures >= 1);
+  } finally { await close(relay); await close(upstream); }
+});
+
+test("relay records upstream HTTP 5xx responses in health stats", async () => {
+  const upstream = http.createServer((req, res) => {
+    req.resume();
+    req.on("end", () => { res.writeHead(502, { "content-type": "text/plain" }); res.end("upstream bad gateway"); });
+  });
+  const upstreamPort = await listen(upstream);
+  const relay = createRelayServer({ schemaVersion: 1, listen: { host: "127.0.0.1", port: 0 }, routes: { demo: { upstream: `http://127.0.0.1:${upstreamPort}`, format: "anthropic", earlyRetry: { maxRetries: 1 } } } });
+  const relayPort = await listen(relay);
+  try {
+    const sent = JSON.stringify({ model: "mock", messages: [{ role: "user", content: "x" }] });
+    for (let i = 0; i < 2; i += 1) {
+      const res = await request({ port: relayPort, path: "/r/demo/v1/messages", headers: { "content-type": "application/json", "content-length": Buffer.byteLength(sent) }, body: sent });
+      assert.equal(res.status, 502);
+      assert.equal(res.text, "upstream bad gateway");
+    }
+    const stats = JSON.parse((await request({ port: relayPort, method: "GET", path: "/__cc_purge/health" })).text).stats;
+    assert.equal(stats.upstream.demo.lastStatus, 502);
+    assert.equal(stats.upstream.demo.lastError, "http_502");
+    assert.equal(stats.upstream.demo.consecutiveFailures, 2);
+  } finally { await close(relay); await close(upstream); }
+});
+
 test("relay dashboard is read-only, loopback-Host guarded and fully redacted", async () => {
   const root = makeTempRoot("dashboard");
   const stateRoot = path.join(root, "state");
