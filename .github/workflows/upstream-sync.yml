@@ -7,7 +7,9 @@ name: Sync upstream
 # that same branch/PR; a new branch/PR is opened only when none is open.
 on:
   schedule:
-    - cron: "*/15 * * * *"
+    # Every 15 minutes, offset away from the top of the hour (GitHub documents
+    # higher schedule delays at the start of every hour).
+    - cron: "7,22,37,52 * * * *"
   workflow_dispatch:
 
 permissions:
