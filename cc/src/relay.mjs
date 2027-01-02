@@ -422,10 +422,11 @@ export function createRelayServer(rawConfig, { logger = () => {}, stateRoot = nu
             const view = dashboardAdminConfig(stateRoot);
             const userSkills = userSkillsDir ? listUserSkills(userSkillsDir) : { ok: false, count: 0, items: [] };
             const routeTransforms = Object.fromEntries(Object.entries(config.routes).map(([name, route]) => [name, route.transforms ?? null]));
+            const routeRewrites = Object.fromEntries(Object.entries(config.routes).map(([name, route]) => [name, route.rewrite?.appendSystemText ?? null]));
             const captureView = session.permissions.includes("readCapture") ? capture.status() : undefined;
             admin = view.ok
-              ? { config: view.config, mtimeMs: view.mtimeMs, backups: dashboardBackups(stateRoot), backupPolicy: dashboardBackupPolicy(stateRoot), audit: recentDashboardAudit(stateRoot), userSkills, routeTransforms, ...(captureView ? { capture: captureView } : {}) }
-              : { error: view.error, mtimeMs: null, backups: dashboardBackups(stateRoot), backupPolicy: dashboardBackupPolicy(stateRoot), audit: recentDashboardAudit(stateRoot), userSkills, routeTransforms, ...(captureView ? { capture: captureView } : {}) };
+              ? { config: view.config, mtimeMs: view.mtimeMs, backups: dashboardBackups(stateRoot), backupPolicy: dashboardBackupPolicy(stateRoot), audit: recentDashboardAudit(stateRoot), userSkills, routeTransforms, routeRewrites, ...(captureView ? { capture: captureView } : {}) }
+              : { error: view.error, mtimeMs: null, backups: dashboardBackups(stateRoot), backupPolicy: dashboardBackupPolicy(stateRoot), audit: recentDashboardAudit(stateRoot), userSkills, routeTransforms, routeRewrites, ...(captureView ? { capture: captureView } : {}) };
           }
           sendDashboardJson(res, buildDashboardSnapshot({
             config, stats, stateRoot, serverStartedAt,
@@ -616,31 +617,89 @@ export function createRelayServer(rawConfig, { logger = () => {}, stateRoot = nu
             jsonError(res, 503, "relay_config_unavailable", "relay config path unavailable; start relay via the CLI");
             return;
           }
-          if (!body.routes || typeof body.routes !== "object" || Array.isArray(body.routes)) {
+          const hasRoutes = Object.prototype.hasOwnProperty.call(body, "routes");
+          const hasTimeout = Object.prototype.hasOwnProperty.call(body, "timeoutMs");
+          const hasListen = Object.prototype.hasOwnProperty.call(body, "listen");
+          if (!hasRoutes && !hasTimeout && !hasListen) {
+            jsonError(res, 400, "relay_config_error", "routes, timeoutMs or listen required");
+            return;
+          }
+          if (hasRoutes && (!body.routes || typeof body.routes !== "object" || Array.isArray(body.routes))) {
             jsonError(res, 400, "relay_config_error", "routes must be an object");
             return;
           }
           try {
             const next = loadRelayConfig(relayConfigPath);
-            for (const [name, changes] of Object.entries(body.routes)) {
+            const changedFields = [];
+            if (hasTimeout) { next.timeoutMs = body.timeoutMs; changedFields.push("timeoutMs"); }
+            if (hasListen) {
+              if (!body.listen || typeof body.listen !== "object" || Array.isArray(body.listen)) throw new Error("listen must be an object");
+              for (const key of Object.keys(body.listen)) if (key !== "host" && key !== "port") throw new Error(`listen setting is not editable: ${key}`);
+              if (body.listen.host !== undefined && body.listen.host !== next.listen.host) throw new Error("relay listen.host must stay 127.0.0.1");
+              if (Object.prototype.hasOwnProperty.call(body.listen, "port")) {
+                next.listen.port = body.listen.port;
+                changedFields.push("listen.port");
+              }
+            }
+            for (const [name, changes] of Object.entries(hasRoutes ? body.routes : {})) {
               const route = next.routes[name];
               if (!route) throw new Error(`unknown route: ${name}`);
               if (!changes || typeof changes !== "object" || Array.isArray(changes)) throw new Error("route changes must be an object");
-              for (const key of Object.keys(changes)) if (key !== "shadow" && key !== "earlyRetry" && key !== "transforms") throw new Error(`route setting is not editable: ${key}`);
-              if (typeof changes.shadow === "boolean") {
-                route.shadow = {
-                  enabled: changes.shadow,
-                  reasoningPrefixChars: route.shadow?.reasoningPrefixChars ?? route.earlyRetry?.reasoningPrefixChars ?? 900
-                };
+              for (const key of Object.keys(changes)) if (!["shadow", "earlyRetry", "transforms", "upstream", "format", "rewrite"].includes(key)) throw new Error(`route setting is not editable: ${key}`);
+              if (Object.prototype.hasOwnProperty.call(changes, "upstream")) {
+                if (typeof changes.upstream !== "string" || !changes.upstream.trim()) throw new Error("upstream must be a non-empty string");
+                route.upstream = changes.upstream.trim();
+                changedFields.push(`${name}.upstream`);
               }
-              if (typeof changes.earlyRetry === "boolean") {
-                if (changes.earlyRetry) {
-                  route.earlyRetry = {
-                    maxRetries: route.earlyRetry?.maxRetries ?? 1,
-                    reasoningPrefixChars: route.earlyRetry?.reasoningPrefixChars ?? route.shadow?.reasoningPrefixChars ?? 900,
-                    maxBufferBytes: route.earlyRetry?.maxBufferBytes ?? 4194304
+              if (Object.prototype.hasOwnProperty.call(changes, "format")) {
+                if (!["anthropic", "openai"].includes(changes.format)) throw new Error("format must be anthropic or openai");
+                route.format = changes.format;
+                changedFields.push(`${name}.format`);
+              }
+              if (Object.prototype.hasOwnProperty.call(changes, "rewrite")) {
+                if (changes.rewrite === null) delete route.rewrite;
+                else if (changes.rewrite && typeof changes.rewrite === "object" && !Array.isArray(changes.rewrite)) {
+                  for (const key of Object.keys(changes.rewrite)) if (key !== "appendSystemText") throw new Error(`rewrite setting is not editable: ${key}`);
+                  route.rewrite = { appendSystemText: changes.rewrite.appendSystemText };
+                } else throw new Error("rewrite must be an object with appendSystemText or null");
+                changedFields.push(`${name}.rewrite`);
+              }
+              if (changes.shadow !== undefined) {
+                if (changes.shadow === null) delete route.shadow;
+                else if (typeof changes.shadow === "boolean") {
+                  route.shadow = {
+                    enabled: changes.shadow,
+                    reasoningPrefixChars: route.shadow?.reasoningPrefixChars ?? route.earlyRetry?.reasoningPrefixChars ?? 900
                   };
-                } else delete route.earlyRetry;
+                } else if (changes.shadow && typeof changes.shadow === "object" && !Array.isArray(changes.shadow)) {
+                  for (const key of Object.keys(changes.shadow)) if (key !== "enabled" && key !== "reasoningPrefixChars") throw new Error(`shadow setting is not editable: ${key}`);
+                  route.shadow = {
+                    enabled: changes.shadow.enabled !== false,
+                    reasoningPrefixChars: changes.shadow.reasoningPrefixChars ?? route.shadow?.reasoningPrefixChars ?? route.earlyRetry?.reasoningPrefixChars ?? 900
+                  };
+                } else throw new Error("shadow must be boolean, object or null");
+                changedFields.push(`${name}.shadow`);
+              }
+              if (changes.earlyRetry !== undefined) {
+                if (changes.earlyRetry === null) delete route.earlyRetry;
+                else if (typeof changes.earlyRetry === "boolean") {
+                  if (changes.earlyRetry) {
+                    route.earlyRetry = {
+                      maxRetries: route.earlyRetry?.maxRetries ?? 1,
+                      reasoningPrefixChars: route.earlyRetry?.reasoningPrefixChars ?? route.shadow?.reasoningPrefixChars ?? 900,
+                      maxBufferBytes: route.earlyRetry?.maxBufferBytes ?? 4194304
+                    };
+                  } else delete route.earlyRetry;
+                } else if (changes.earlyRetry && typeof changes.earlyRetry === "object" && !Array.isArray(changes.earlyRetry)) {
+                  for (const key of Object.keys(changes.earlyRetry)) if (!["enabled", "maxRetries", "reasoningPrefixChars", "maxBufferBytes"].includes(key)) throw new Error(`earlyRetry setting is not editable: ${key}`);
+                  if (changes.earlyRetry.enabled === false) delete route.earlyRetry;
+                  else route.earlyRetry = {
+                    maxRetries: changes.earlyRetry.maxRetries ?? route.earlyRetry?.maxRetries ?? 1,
+                    reasoningPrefixChars: changes.earlyRetry.reasoningPrefixChars ?? route.earlyRetry?.reasoningPrefixChars ?? route.shadow?.reasoningPrefixChars ?? 900,
+                    maxBufferBytes: changes.earlyRetry.maxBufferBytes ?? route.earlyRetry?.maxBufferBytes ?? 4194304
+                  };
+                } else throw new Error("earlyRetry must be boolean, object or null");
+                changedFields.push(`${name}.earlyRetry`);
               }
               if (Object.prototype.hasOwnProperty.call(changes, "transforms")) {
                 const normalized = normalizeRequestTransforms(changes.transforms, {
@@ -650,12 +709,14 @@ export function createRelayServer(rawConfig, { logger = () => {}, stateRoot = nu
                 });
                 if (normalized) route.transforms = normalized;
                 else delete route.transforms;
+                changedFields.push(`${name}.transforms`);
               }
             }
             const saved = saveRelayConfig(relayConfigPath, next);
-            server.relayUpdateConfig(saved);
-            appendDashboardAudit(stateRoot, { action: "relay.update", role: session.role, routes: Object.keys(body.routes) });
-            sendAdminJson(200, { ok: true, routes: Object.keys(saved.routes), hotReload: true, restartRequired: false });
+            const listenChanged = saved.listen.host !== config.listen.host || saved.listen.port !== config.listen.port;
+            if (!listenChanged) server.relayUpdateConfig(saved);
+            appendDashboardAudit(stateRoot, { action: "relay.update", role: session.role, routes: Object.keys(hasRoutes ? body.routes : {}), fields: changedFields });
+            sendAdminJson(200, { ok: true, routes: Object.keys(saved.routes), hotReload: !listenChanged, restartRequired: listenChanged });
           } catch (error) { jsonError(res, 400, "relay_config_error", String(error?.message || error)); }
           return;
         }

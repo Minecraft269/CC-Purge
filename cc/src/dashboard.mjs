@@ -378,6 +378,7 @@ button.secondary { background:transparent; color:var(--text); border:1px solid v
 button.secondary:hover { border-color:var(--accent); }
 .notice { font-size:13px; color:var(--muted); min-height:20px; margin-top:8px; }
 .notice.ok { color:var(--ok); }
+.notice.warn { color:var(--warn); }
 .notice.bad { color:var(--bad); }
 .route-row, .backup-row { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; padding:10px 12px; margin-top:8px; border:1px solid var(--line); border-radius:9px; background:color-mix(in srgb, var(--card) 84%, var(--bg)); }
 .route-row label { display:flex; align-items:center; gap:6px; font-size:13px; }
@@ -449,11 +450,11 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
       </div>
     </details>
     <details>
-      <summary>Relay route 开关</summary>
+      <summary>Relay 设置（路由 / 超时 / 监听）</summary>
+      <div class="muted" style="font-size:13px">保存后写入 relay.json 并热重载；修改监听端口需重启 relay 生效。upstream 变更影响后续请求；earlyRetry 可能增加上游请求和计费。</div>
       <div id="relayForm"></div>
       <div class="button-row">
         <button id="saveRelayBtn" type="button">应用 Relay 设置</button>
-        <span class="muted" style="font-size:13px">Shadow 即时热重载；earlyRetry 可能增加上游请求和计费。</span>
       </div>
     </details>
     <details>
@@ -572,6 +573,7 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
   var auditFilterValue = "";
   var skillEditingCreate = false;
   var adminRouteTransforms = {};
+  var adminRouteRewrites = {};
   var captureState = null;
   var captureViewId = null;
   var captureViewerData = null;
@@ -801,46 +803,98 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
   function renderRelayForm() {
     var form = E("relayForm");
     form.textContent = "";
-    var routes = (lastData && lastData.relay && lastData.relay.config && lastData.relay.config.routes) || [];
+    var rc = (lastData && lastData.relay && lastData.relay.config) || {};
+    var routes = rc.routes || [];
+    var locked = !can("writeRelay");
+    function addField(parent, labelText, input, options) {
+      options = options || {};
+      var wrap = document.createElement("div");
+      wrap.className = "form-field" + (options.check ? " check" : "") + (options.wide ? " wide" : "");
+      var label = document.createElement("label");
+      label.textContent = labelText;
+      if (options.check) { wrap.appendChild(input); wrap.appendChild(label); }
+      else { wrap.appendChild(label); wrap.appendChild(input); }
+      input.disabled = locked;
+      parent.appendChild(wrap);
+    }
+    function inputOf(type, value, attrs) {
+      var input;
+      if (type === "textarea") input = document.createElement("textarea");
+      else if (type === "select") input = document.createElement("select");
+      else input = document.createElement("input");
+      if (type === "checkbox") input.checked = value === true;
+      else if (type === "select") {
+        ["anthropic", "openai"].forEach(function (item) { var option = document.createElement("option"); option.value = item; option.textContent = item; input.appendChild(option); });
+        input.value = value || "anthropic";
+      } else {
+        if (type === "number") input.type = "number";
+        if (type === "textarea") { input.rows = 2; input.spellcheck = false; }
+        input.value = value === null || value === undefined ? "" : String(value);
+      }
+      Object.keys(attrs).forEach(function (key) { input.setAttribute(key, attrs[key]); });
+      return input;
+    }
+    var globals = document.createElement("div");
+    globals.className = "form-grid";
+    addField(globals, "请求超时 timeoutMs（1000..1800000）", inputOf("number", rc.timeoutMs, { "data-relay-global": "timeoutMs" }));
+    addField(globals, "监听端口 listen.port（host 固定 127.0.0.1；改端口需重启 relay）", inputOf("number", rc.listen ? rc.listen.port : "", { "data-relay-global": "listen.port" }));
+    form.appendChild(globals);
     if (!routes.length) {
-      form.textContent = "没有可编辑的 route";
+      var empty = document.createElement("div");
+      empty.className = "muted";
+      empty.textContent = "没有可编辑的 route";
+      form.appendChild(empty);
       return;
     }
     routes.forEach(function (route) {
-      var row = document.createElement("div");
-      row.className = "route-row";
-      var name = document.createElement("strong");
-      name.textContent = route.name;
-      row.appendChild(name);
-      var choices = document.createElement("div");
-      choices.className = "button-row";
-      [["shadow", "Shadow", Boolean(route.shadow && route.shadow.enabled)], ["earlyRetry", "Early retry", Boolean(route.earlyRetry)]].forEach(function (entry) {
-        var label = document.createElement("label");
-        var checkbox = document.createElement("input");
-        checkbox.type = "checkbox";
-        checkbox.checked = entry[2];
-        checkbox.disabled = !can("writeRelay");
-        checkbox.setAttribute("data-relay-route", route.name);
-        checkbox.setAttribute("data-relay-key", entry[0]);
-        label.appendChild(checkbox);
-        label.appendChild(document.createTextNode(" " + entry[1]));
-        choices.appendChild(label);
-      });
-      row.appendChild(choices);
-      form.appendChild(row);
+      function attrs(field) { return { "data-relay-route": route.name, "data-relay-field": field }; }
+      var box = document.createElement("div");
+      box.className = "route-row";
+      var title = document.createElement("strong");
+      title.textContent = "route: " + route.name;
+      box.appendChild(title);
+      var grid = document.createElement("div");
+      grid.className = "form-grid";
+      addField(grid, "upstream（http/https，不含凭据/query）", inputOf("text", route.upstream, attrs("upstream")), { wide: true });
+      addField(grid, "format", inputOf("select", route.format, attrs("format")));
+      addField(grid, "rewrite.appendSystemText（仅 anthropic；留空 = 关闭）", inputOf("textarea", adminRouteRewrites[route.name] || "", attrs("rewrite")), { wide: true });
+      addField(grid, "Shadow 观察", inputOf("checkbox", Boolean(route.shadow && route.shadow.enabled), attrs("shadow.enabled")), { check: true });
+      addField(grid, "shadow.reasoningPrefixChars（128..8000）", inputOf("number", route.shadow ? route.shadow.reasoningPrefixChars : 900, attrs("shadow.reasoningPrefixChars")));
+      addField(grid, "earlyRetry 早停重试", inputOf("checkbox", Boolean(route.earlyRetry), attrs("earlyRetry.enabled")), { check: true });
+      addField(grid, "earlyRetry.maxRetries（1..3）", inputOf("number", route.earlyRetry ? route.earlyRetry.maxRetries : 1, attrs("earlyRetry.maxRetries")));
+      addField(grid, "earlyRetry.reasoningPrefixChars（128..8000）", inputOf("number", route.earlyRetry ? route.earlyRetry.reasoningPrefixChars : (route.shadow ? route.shadow.reasoningPrefixChars : 900), attrs("earlyRetry.reasoningPrefixChars")));
+      addField(grid, "earlyRetry.maxBufferBytes（65536..16777216）", inputOf("number", route.earlyRetry ? route.earlyRetry.maxBufferBytes : 4194304, attrs("earlyRetry.maxBufferBytes")));
+      box.appendChild(grid);
+      form.appendChild(box);
     });
   }
   function collectRelayForm() {
-    var routes = {};
-    var inputs = E("relayForm").querySelectorAll("[data-relay-route]");
+    var payload = { listen: {}, routes: {} };
+    var inputs = E("relayForm").querySelectorAll("[data-relay-field], [data-relay-global]");
     for (var i = 0; i < inputs.length; i += 1) {
       var input = inputs[i];
+      var globalKey = input.getAttribute("data-relay-global");
+      if (globalKey === "timeoutMs") { payload.timeoutMs = Number(input.value); continue; }
+      if (globalKey === "listen.port") { payload.listen.port = Number(input.value); continue; }
       var route = input.getAttribute("data-relay-route");
-      var key = input.getAttribute("data-relay-key");
-      if (!routes[route]) routes[route] = {};
-      routes[route][key] = input.checked;
+      var field = input.getAttribute("data-relay-field");
+      if (!payload.routes[route]) payload.routes[route] = { shadow: { enabled: false }, earlyRetry: { enabled: false } };
+      var target = payload.routes[route];
+      if (field === "upstream") { target.upstream = String(input.value || "").trim(); continue; }
+      if (field === "format") { target.format = input.value; continue; }
+      if (field === "rewrite") {
+        var rewriteText = String(input.value || "");
+        target.rewrite = rewriteText.trim() ? { appendSystemText: rewriteText } : null;
+        continue;
+      }
+      if (field === "shadow.enabled") { target.shadow.enabled = input.checked; continue; }
+      if (field === "shadow.reasoningPrefixChars") { target.shadow.reasoningPrefixChars = Number(input.value); continue; }
+      if (field === "earlyRetry.enabled") { target.earlyRetry.enabled = input.checked; continue; }
+      if (field === "earlyRetry.maxRetries") { target.earlyRetry.maxRetries = Number(input.value); continue; }
+      if (field === "earlyRetry.reasoningPrefixChars") { target.earlyRetry.reasoningPrefixChars = Number(input.value); continue; }
+      if (field === "earlyRetry.maxBufferBytes") { target.earlyRetry.maxBufferBytes = Number(input.value); continue; }
     }
-    return routes;
+    return payload;
   }
   function renderTransformsForm() {
     var form = E("transformForm");
@@ -1280,6 +1334,7 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
     adminMtime = admin.mtimeMs;
     adminBaseline = admin.config || {};
     adminRouteTransforms = admin.routeTransforms || {};
+    adminRouteRewrites = admin.routeRewrites || {};
     buildConfigForm(admin.config || {});
     updateConfigDiff();
     renderRelayForm();
@@ -1477,13 +1532,17 @@ code { background:color-mix(in srgb, var(--bg) 70%, var(--card)); padding:1px 5p
     finally { saving = false; }
   });
   E("saveRelayBtn").addEventListener("click", async function () {
-    var routes = collectRelayForm();
+    var payload = collectRelayForm();
     var current = (lastData && lastData.relay && lastData.relay.config && lastData.relay.config.routes) || [];
-    var enabling = current.some(function (route) { return !route.earlyRetry && routes[route.name] && routes[route.name].earlyRetry === true; });
+    var enabling = current.some(function (route) {
+      var next = payload.routes[route.name];
+      return !route.earlyRetry && next && next.earlyRetry && next.earlyRetry.enabled === true;
+    });
     if (enabling && !window.confirm("启用 earlyRetry 可能增加上游请求、首字节延迟和计费，继续？")) return;
     try {
-      await apiPost("/__cc_purge/api/relay", { routes: routes });
-      setNotice("adminMessage", "Relay 设置已应用，文件热重载生效。", "ok");
+      var result = await apiPost("/__cc_purge/api/relay", payload);
+      if (result && result.restartRequired) setNotice("adminMessage", "Relay 设置已保存；监听端口变更需执行 cc-purge relay restart 后生效。", "warn");
+      else setNotice("adminMessage", "Relay 设置已应用，文件热重载生效。", "ok");
       adminLoaded = false;
       await load();
     } catch (error) { setNotice("adminMessage", "Relay 设置失败：" + error.message, "bad"); }

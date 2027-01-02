@@ -1,6 +1,6 @@
 # CC-Purge
 
-**Purge for Claude Code** — 基于 MIT 许可的 [dsh-purge](https://github.com/kingcharleslzy-ai/dsh-purge) 移植的 Claude Code 原生插件。当前版本 **0.32.7**，不是 DSH 1.8.27 的等价复制，也不修改 Claude Code 安装目录或全局 `~/.claude/settings.json`。
+**Purge for Claude Code** — 基于 MIT 许可的 [dsh-purge](https://github.com/kingcharleslzy-ai/dsh-purge) 移植的 Claude Code 原生插件。当前版本 **0.32.8**，不是 DSH 1.8.27 的等价复制，也不修改 Claude Code 安装目录或全局 `~/.claude/settings.json`。
 
 它把 Purge 中能通过 Claude Code 官方扩展接口实现的部分重新实现为：分层上下文注入、有界拒答续写、项目级配置、探针、诊断、备份/恢复、DSH 设置只读导入，以及 23 个 Claude Skills 格式的红队知识技能。
 
@@ -53,6 +53,7 @@ Claude Code ≥2.1.287 的官方 **Mods** 允许插件在宿主进程内运行 J
 - 0.32.5 版本号工具：新增 `cc/scripts/bump-version.mjs <x.y.z>`（`npm --prefix cc run version:bump -- <x.y.z>`）一次同步 7 个代码落点（8 处：plugin.json / marketplace.json / cc/package.json / constants.mjs / register.js MOD_VERSION / integration-smoke.mjs ×2 / cli.test.mjs）+ README.md、README.zh-CN.md 的当前版本行 + docs/VERIFICATION 版本行（共 11 个替换点）；带漂移检测（计数不符即拒绝）、`--dry-run`、`--force`。新增版本一致性测试。全量 62/62、Relay 22/22。
 - 0.32.6 二审修正：hooks 超时 5s→30s（系统忙时 Stop hook 偶发 `spawnSync ... ETIMEDOUT`；hook 本身 ~70ms）；`prompt.compose` 不再用 `filters.agents` 做 fail-closed（compose 事件没有 agent 身份，agents 白名单只作用于 SubagentStart hooks，避免误伤主会话）；`relay doctor` 的上游状态检查改名 `upstream-status:<route>`（不与既有 `upstream:<route>` 重名），wrapper 新鲜度比对接受 `%` 转义路径；earlyRetry 超时回归测试改走真实 timeout 路径；版本一致性测试覆盖 11 个落点；文档口径修正（`http_<status>`、日期等）。
 - 0.32.7 Dashboard 提示词预算展示与配置覆盖补齐：插件卡片显示提示词注入预算（总量 / 上限字符、百分比进度条、分片数、各层字符与是否自定义；≥80% 为“接近上限”、超出 6 分片预算被截断为“超限”，只含尺寸不含正文）；配置表单补上 `filters.excludeSessions`（此前仅后端缺）与 `diagnostics.verbose`（此前仅表单缺），插件配置项现与 `EDITABLE_CONFIG_KEYS` 完全一致。全量 63/63、Relay 22/22。
+- 0.32.8 Dashboard 可编辑 Relay 全部配置字段：全局 `timeoutMs`、`listen.port`（host 固定 127.0.0.1；改端口保存后需 `relay restart`，响应 `restartRequired: true`），每条 route 的 `upstream`、`format`、`rewrite.appendSystemText`、`shadow.enabled/reasoningPrefixChars`、`earlyRetry.enabled/maxRetries/reasoningPrefixChars/maxBufferBytes` 与 `transforms`；除端口外保存即热重载。`POST /__cc_purge/api/relay` 接受上述字段与 `timeoutMs`/`listen`，校验仍走 `normalizeRelayConfig`；认证管理员快照新增 `routeRewrites` 以回填 rewrite 原文（未认证/只读快照仍只显示启用与字符数）。同步轮询改为每 15 分钟（`cron: "*/15 * * * *"`）。全量 63/63、Relay 22/22。
 - 组织 Guard 可禁止用户 Mod 改系统提示词。0.17.0 起可选 `mod.nativeFallback=true`（须 `nativePrompt=true` 且 `filters.models` 为空）：先用 hooks 注入并写入本会话 marker；仅当 Mod 实际观察到 `prompt.compose` 时刷新 5 分钟 readiness 心跳，后续会话才切到 native。Guard 阻止 hook 时心跳过期，下一会话自动回到 hooks；过期时即使 Mod 恢复也不会重复注入。模型过滤存在时自动回退禁用，仍可手动设 `nativePrompt=false`。Mod 以用户权限运行，只应加载可信代码。
 - Mod 文件位于无 Node/DOM 的沙箱，只用 `$.fs`、`$.store`、`$.command.register`、`$.ui.status` 与静态纯 ESM 数据；默认提示词常量由 `npm run prompts:sync` 从 `cc/prompts/*.md` 生成。
 
