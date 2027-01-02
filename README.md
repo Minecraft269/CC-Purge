@@ -1,6 +1,6 @@
 # CC-Purge
 
-**Purge for Claude Code** — 基于 MIT 许可的 [dsh-purge](https://github.com/kingcharleslzy-ai/dsh-purge) 移植的 Claude Code 原生插件。当前版本 **0.35.4**，不是 DSH 1.8.27 的等价复制，也不修改 Claude Code 安装目录或全局 `~/.claude/settings.json`。
+**Purge for Claude Code** — 基于 MIT 许可的 [dsh-purge](https://github.com/kingcharleslzy-ai/dsh-purge) 移植的 Claude Code 原生插件。当前版本 **0.35.5**，不是 DSH 1.8.27 的等价复制，也不修改 Claude Code 安装目录或全局 `~/.claude/settings.json`。
 
 它把 Purge 中能通过 Claude Code 官方扩展接口实现的部分重新实现为：分层上下文注入、有界拒答续写、项目级配置、探针、诊断、备份/恢复、DSH 设置只读导入，以及 23 个 Claude Skills 格式的红队知识技能。
 
@@ -53,6 +53,7 @@ Claude Code ≥2.1.287 的官方 **Mods** 允许插件在宿主进程内运行 J
 - 0.32.5 版本号工具：新增 `cc/scripts/bump-version.mjs <x.y.z>`（`npm --prefix cc run version:bump -- <x.y.z>`）一次同步 7 个代码落点（8 处：plugin.json / marketplace.json / cc/package.json / constants.mjs / register.js MOD_VERSION / integration-smoke.mjs ×2 / cli.test.mjs）+ README.md、README.zh-CN.md 的当前版本行 + docs/VERIFICATION 版本行（共 11 个替换点）；带漂移检测（计数不符即拒绝）、`--dry-run`、`--force`。新增版本一致性测试。全量 62/62、Relay 22/22。
 - 0.32.6 二审修正：hooks 超时 5s→30s（系统忙时 Stop hook 偶发 `spawnSync ... ETIMEDOUT`；hook 本身 ~70ms）；`prompt.compose` 不再用 `filters.agents` 做 fail-closed（compose 事件没有 agent 身份，agents 白名单只作用于 SubagentStart hooks，避免误伤主会话）；`relay doctor` 的上游状态检查改名 `upstream-status:<route>`（不与既有 `upstream:<route>` 重名），wrapper 新鲜度比对接受 `%` 转义路径；earlyRetry 超时回归测试改走真实 timeout 路径；版本一致性测试覆盖 11 个落点；文档口径修正（`http_<status>`、日期等）。
 - 0.32.7 Dashboard 提示词预算展示与配置覆盖补齐：插件卡片显示提示词注入预算（总量 / 上限字符、百分比进度条、分片数、各层字符与是否自定义；≥80% 为“接近上限”、超出 6 分片预算被截断为“超限”，只含尺寸不含正文）；配置表单补上 `filters.excludeSessions`（此前仅后端缺）与 `diagnostics.verbose`（此前仅表单缺），插件配置项现与 `EDITABLE_CONFIG_KEYS` 完全一致。全量 63/63、Relay 22/22。
+- 0.35.5 开关拖动修复 + 捕获子项展开优化：① 0.35.1 的 Switch 拖动有两个 bug——拖动进度符号写反（已开启时 `1 - dx/18`，向左拖反而钳在 1 不动，改为 `(checked ? 1 : 0) + dx/18`），且 `.dragging::after` 规则写在 `:checked::after` 之前被同优先级覆盖（圆点位置不跟随）；现将 `.dragging` 规则移到 `:checked` 之后，并让轨道背景随 `--drag` 在 `--line`/`--accent` 间混合；② 捕获列表由「清空重建整表」改为按条目 id 增量更新：已有条目节点不再摘离 DOM（行内容按签名变化时才重建，新条目顶部插入、消失条目移除），因此展开详情内部的 `<pre>` 滚动位置、选择与详情在视口内的位置跨轮询保持不变（CDP：pre `scrollTop` 180→180、详情 `top` 不变、0 长任务）；`.cap-cat-pre` 折行改为 `overflow-wrap: break-word` 降低大段文本展开的布局开销。CDP 真实鼠标事件验证开关开启→左拖关闭、关闭→右拖开启、单击切换、小幅拖动回弹均正常。全量 69/69。
 - 0.35.4 捕获详情轮询卡顿修复与提示词高亮：① 展开某条捕获详情后，每个新条目到达触发整表重建时都会重新 `fillCaptureDetail`（`JSON.parse` 多 MB 正文并重建上百个分类节点），还对所有 `<pre>` 保存/恢复 `scrollTop` 强制布局（CDP 实测每次约 130–145ms 长任务，无详情时 0）；现在列表重建时复用已展开的详情 DOM 节点（不重新解析正文，分类展开状态、文本选择、内部滚动原样保留），并移除 `scrollTop` 存取，CDP 复测展开详情时新条目轮询 0 个长任务；② 捕获详情高亮 CC-Purge 自己的提示词：`POST /__cc_purge/api/capture` 的 `read` 响应附带当前生效提示词层原文（`promptLayers`，state 自定义优先），前端把 `<cc_purge_fragment|tail|boost>` 包装块与提示词层原文包成 `<mark class="cc-prompt-mark">`，分类标题追加「CC-Purge 提示词 ×N」；system 分类显示上限 30000→80000 字符、单条 Prompt 8000→10000 字符以容纳完整分片。全量 69/69。
 - 0.35.3 下拉箭头改为垂直翻面：`rotate(45deg) scaleY(1)` ↔ `rotate(45deg) scaleY(-1)`（不再绕中心旋转 180° 中途甩成侧向），过渡时长与颜色仍与菜单同步。
 - 0.35.2 轮询卡顿修复与细节：按当前标签页渲染（隐藏标签不再每 2 秒重写 `#raw` 大 JSON / 预览 / 统计 / 技能列表），配置/Relay/备份/技能改为首次打开该标签时懒构建、编辑内容轮询不覆盖，审计加签名跳过；`dispatch.mjs` 增加 4 秒总兜底 watchdog（任何挂起都不会拖到 hook 超时）；瓦片内控件取消 `:focus-visible` outline（只留瓦片光环）；下拉箭头改为 6px 居中箭头与折叠箭头一致。全量 69/69、Relay 22/22。

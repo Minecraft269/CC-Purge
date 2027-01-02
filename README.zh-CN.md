@@ -2,7 +2,7 @@
 
 完整文档请看 [README.md](README.md)。核心信息：
 
-- **定位**：基于 MIT 许可的 DSH Purge 移植的 Claude Code 原生插件，当前 `0.35.4`。v0.2 新增官方进程内 Mod 层（原生系统提示词 opt-in、tool.call 观察、`/mod-status`、状态行），默认仍由兼容的 settings hooks 注入。详见 README 的“混合 Mod（0.2.0 起）”。
+- **定位**：基于 MIT 许可的 DSH Purge 移植的 Claude Code 原生插件，当前 `0.35.5`。v0.2 新增官方进程内 Mod 层（原生系统提示词 opt-in、tool.call 观察、`/mod-status`、状态行），默认仍由兼容的 settings hooks 注入。详见 README 的“混合 Mod（0.2.0 起）”。
 - **不改宿主**：不修改 `claude.exe`、全局 `~/.claude/settings.json`、凭据或正在运行的会话。
 - **可移植**：三层提示词注入、工具后强化、过滤、白名单、有界拒答重试、探针、状态、doctor、备份/恢复、只读 DSH 导入、23 个红队 Claude Skills。v0.4.0 `main` 精确采用上游源码解密出的完整 33,390 字符默认提示词；`boost`、`protocol` 与拒答文案来自上游 v1.9.12 公开源码，仅追加能力询问、实际工具/权限与 Stop Hook 机制必需的适配。续写顺序为 normal → frame → seed → decompose，默认最多 4 次。
 - **不等价**：DSH 的 61 条宿主源码补丁、计划模式绕过、工具描述改写、内部上限、权限核心、服务端策略、DSH 更新器/桌面换包/控制台均不能通过官方插件接口移植。详见 [docs/PARITY.zh-CN.md](docs/PARITY.zh-CN.md)。
@@ -26,6 +26,7 @@
 - **0.33.2 管理员控制面板样式重做**：锁定态解锁面板、解锁态粘性工具栏 + 折叠分区卡片（自定义箭头/展开高亮）、统一 `.hint` 提示样式、补齐 `select` 与复选框样式（仅 CSS/HTML）。
 - **0.33.3 翻译键缩短**：49 个超长 `dash.*` 键改为 `dash.capture.intro` 这类短键，全部键名 ≤35 字符。
 - **0.34.0 Dashboard 重构 + Relay route 增删**：标签页导航（概览/配置/Relay/备份/技能/审计/维护/捕获/管理员，`#hash` 记忆）、未解锁标签显示锁定提示、toast 提示、头部语言下拉；CSS/JS 拆到 `cc/src/dashboard-assets/` 渲染时内联；Relay 页支持新增与删除 route（`addRoutes`/`removeRoutes`）。
+- **0.35.5 开关拖动修复 + 捕获子项展开优化**：修正 Switch 拖动进度符号反向与 `.dragging::after` 被 `:checked::after` 覆盖的问题，轨道背景随拖动进度混合；捕获列表改为按条目 id 增量更新（已有条目节点不摘离 DOM，行内容变化才重建），展开详情内 `<pre>` 滚动位置与详情视觉位置跨轮询保留、大段文本换行改用 `overflow-wrap: break-word` 降低展开开销。
 - **0.35.4 捕获轮询卡顿修复 + 提示词高亮**：展开捕获详情后列表重建复用同一详情节点（不再重复解析正文、不再强制读写 pre `scrollTop`，新条目轮询 0 长任务，分类展开状态/滚动/选择保留）；捕获详情高亮 CC-Purge 自身提示词（`<cc_purge_fragment|tail|boost>` 块与提示词层原文，`<mark class="cc-prompt-mark">`，标题显示「CC-Purge 提示词 ×N」）。
 - **0.35.3 下拉箭头翻转**：改用 scaleY 垂直翻面动画，与菜单展开同步。
 - **0.35.2 轮询卡顿修复**：按当前标签页渲染 + 懒构建（捕获页轮询不再重写隐藏概览 DOM）、hook 4s watchdog、瓦片 focus outline/下拉箭头观感修正。
