@@ -9,7 +9,8 @@ import { atomicWrite, readJson } from "../src/fs-utils.mjs";
 import { assemblePromptPack, chunkPromptPack, tailReinforcement, hashText } from "../src/prompts.mjs";
 import { classifyRefusal, deliveryIsThin, retryInstruction, refusalMatchIndex, reasoningRefusalMatchIndex, looksLikeReasoningRefusal, REFUSAL_PATTERNS } from "../src/refusal.mjs";
 import { createProbe, readProbe, probeReminder, checkProbeEcho, clearProbe } from "../src/probe.mjs";
-import { createBackup, restoreBackup, listBackups } from "../src/backup.mjs";
+import { createBackup, restoreBackup, listBackups, diffBackup } from "../src/backup.mjs";
+import { lineDiff } from "../src/diff.mjs";
 import { importFromDsh } from "../src/importer.mjs";
 import { wildcardMatch, sessionAllowed } from "../src/filters.mjs";
 import { normalizeRequestTransforms, applyRequestTransforms, summarizeRequestTransforms } from "../src/request-transforms.mjs";
@@ -207,6 +208,39 @@ test("i18n catalog discovers languages from disk, matches tags and falls back pr
   assert.ok(real.some((entry) => entry.code === "en" && entry.fallback));
 }));
 
+test("line diff and backup diff are bounded and report per-file changes", withRoot((root) => {
+  const small = lineDiff("a\nb\nc", "a\nx\nc");
+  assert.equal(small.added, 1);
+  assert.equal(small.removed, 1);
+  assert.deepEqual(small.ops.map((entry) => entry.op), ["same", "del", "add", "same"]);
+  assert.equal(lineDiff("same", "same").ops.length, 0);
+  const base = Array.from({ length: 1200 }, (_, i) => "line" + i);
+  const edited = base.slice();
+  edited[600] = "lineX";
+  const middle = lineDiff(base.join("\n"), edited.join("\n"));
+  assert.equal(middle.added, 1);
+  assert.equal(middle.removed, 1);
+  assert.ok(middle.ops.length <= 14);
+  assert.ok(middle.ops.some((entry) => entry.op === "skip"));
+  const huge = lineDiff(base.map((line) => "a" + line).join("\n"), base.map((line) => "b" + line).join("\n"), { maxCells: 1000 });
+  assert.equal(huge.truncated, true);
+  assert.ok(huge.ops.length <= 500);
+  const config = structuredClone(DEFAULT_CONFIG);
+  saveConfig(root, config);
+  const manifest = createBackup(root, "unit");
+  saveConfig(root, { ...config, enabled: false, mod: { ...config.mod, toolNotes: { Bash: "note" } } });
+  atomicWrite(path.join(statePaths(root).prompts, "main.md"), "custom prompt\n");
+  const report = diffBackup(root, manifest.id);
+  assert.equal(report.ok, true);
+  const cfg = report.files.find((file) => file.path === "config.json");
+  assert.equal(cfg.status, "changed");
+  assert.ok(cfg.added + cfg.removed >= 1);
+  assert.ok(cfg.ops.length >= 1);
+  assert.equal(report.files.find((file) => file.path === "prompts/main.md").status, "added");
+  assert.equal(report.files.some((file) => file.path === "prompts/boost.md"), false);
+  assert.ok(report.files.every((file) => !(file.backupBytes === null && file.currentBytes === null)));
+}));
+
 test("config locale accepts known languages and falls back to auto", () => {
   assert.equal(DEFAULT_CONFIG.locale, "auto");
   assert.equal(normalizeConfig({ ...DEFAULT_CONFIG, locale: "en-US" }).config.locale, "en");
@@ -395,7 +429,10 @@ test("request capture is opt-in, bounded, redacted, metadata-only by default and
   assert.throws(() => normalizeCaptureOptions({ ttlSeconds: 59 }), /ttlSeconds/);
   assert.throws(() => normalizeCaptureOptions({ maxEntries: 0 }), /maxEntries/);
   assert.throws(() => normalizeCaptureOptions({ maxBodyBytes: 2048 }), /maxBodyBytes/);
-  assert.throws(() => normalizeCaptureOptions({ maxEntries: 50, maxBodyBytes: 1048576 }), /memory budget/);
+  assert.equal(normalizeCaptureOptions({}).maxBodyBytes, 4 * 1024 * 1024);
+  assert.equal(normalizeCaptureOptions({ maxEntries: 1, maxBodyBytes: 16 * 1024 * 1024 }).maxBodyBytes, 16 * 1024 * 1024);
+  assert.throws(() => normalizeCaptureOptions({ maxBodyBytes: 16 * 1024 * 1024 + 1 }), /maxBodyBytes/);
+  assert.throws(() => normalizeCaptureOptions({ maxEntries: 50, maxBodyBytes: 16 * 1024 * 1024 }), /memory budget/);
   const started = capture.enable({ ttlSeconds: 60, maxEntries: 2, maxBodyBytes: 4096 });
   assert.equal(started.enabled, true);
   assert.equal(started.remainingMs, 60000);

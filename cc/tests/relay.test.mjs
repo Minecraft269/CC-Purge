@@ -740,6 +740,17 @@ test("dashboard administrator auth protects validated config, backup and relay w
     const second = await post("/__cc_purge/api/config", { updates: { "mod.hideTools": [] }, expectedMtimeMs: savedBody.mtimeMs }, { cookie });
     assert.equal(second.status, 200, second.text);
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(stateRoot, "config.json"), "utf8")).mod.hideTools, []);
+    const diffResp = await post("/__cc_purge/api/backup/diff", { id: backupId }, { cookie });
+    assert.equal(diffResp.status, 200, diffResp.text);
+    const diffBody = JSON.parse(diffResp.text);
+    assert.equal(diffBody.ok, true);
+    const diffCfg = diffBody.files.find((file) => file.path === "config.json");
+    assert.equal(diffCfg.status, "changed");
+    assert.ok(diffCfg.added + diffCfg.removed >= 1);
+    assert.ok(Array.isArray(diffCfg.ops));
+    assert.ok(diffBody.files.every((file) => !JSON.stringify(file).includes("DASHBOARD_TOKEN_SECRET")));
+    assert.equal((await post("/__cc_purge/api/backup/diff", { id: "bad-id" }, { cookie })).status, 400);
+    assert.equal((await post("/__cc_purge/api/backup/diff", { id: backupId })).status, 401);
     const restored = await post("/__cc_purge/api/restore", { id: backupId }, { cookie });
     assert.equal(restored.status, 200, restored.text);
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(stateRoot, "config.json"), "utf8")).mod.hideTools, ["Bash", "Write"]);

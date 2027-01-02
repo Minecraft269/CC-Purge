@@ -18,8 +18,13 @@ function T(key, params) { var v = Object.prototype.hasOwnProperty.call(I18N.pack
   var adminRouteTransforms = {};
   var adminRouteRewrites = {};
   var captureState = null;
+  var lastCaptureSig = "";
+  var lastCaptureOpenId = null;
+  var captureForceRender = false;
   var captureViewId = null;
   var captureViewerData = null;
+  var backupDiffId = null;
+  var backupDiffData = null;
   function E(id) { return document.getElementById(id); }
   function val(v) {
     if (v === true) return "ON";
@@ -82,6 +87,195 @@ function T(key, params) { var v = Object.prototype.hasOwnProperty.call(I18N.pack
     box.appendChild(lab);
     box.appendChild(v);
     E("stats").appendChild(box);
+  }
+  var vselectList = [];
+  function closeVSelects(except) {
+    vselectList.forEach(function (wrap) { if (wrap !== except && wrap._vselect) wrap._vselect.close(false); });
+  }
+  function upgradeSelect(select) {
+    if (!select || select.getAttribute("data-vselect") === "1") return;
+    if (select.multiple || select.size > 1) return;
+    select.setAttribute("data-vselect", "1");
+    select.classList.add("vselect-source");
+    select.setAttribute("tabindex", "-1");
+    select.setAttribute("aria-hidden", "true");
+    var wrap = document.createElement("div");
+    wrap.className = "vselect";
+    var btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "vselect-btn";
+    btn.setAttribute("aria-haspopup", "listbox");
+    btn.setAttribute("aria-expanded", "false");
+    var label = document.createElement("span");
+    label.className = "vselect-label";
+    var arrow = document.createElement("span");
+    arrow.className = "vselect-arrow";
+    arrow.setAttribute("aria-hidden", "true");
+    btn.appendChild(label);
+    btn.appendChild(arrow);
+    var menu = document.createElement("div");
+    menu.className = "vselect-menu";
+    menu.setAttribute("role", "listbox");
+    menu.hidden = true;
+    wrap.appendChild(btn);
+    wrap.appendChild(menu);
+    select.parentNode.insertBefore(wrap, select.nextSibling);
+    var activeIndex = -1;
+    function options() { return Array.prototype.slice.call(select.options); }
+    function sync() {
+      var opts = options();
+      var selIndex = select.selectedIndex;
+      var sel = opts[selIndex];
+      label.textContent = sel ? sel.textContent : "";
+      menu.textContent = "";
+      opts.forEach(function (opt, index) {
+        var item = document.createElement("button");
+        item.type = "button";
+        item.className = "vselect-option" + (index === selIndex ? " selected" : "");
+        item.setAttribute("role", "option");
+        item.setAttribute("aria-selected", index === selIndex ? "true" : "false");
+        item.setAttribute("data-value", opt.value);
+        item.tabIndex = -1;
+        if (opt.disabled) item.disabled = true;
+        item.textContent = opt.textContent;
+        item.addEventListener("click", function (event) { event.stopPropagation(); choose(index); });
+        menu.appendChild(item);
+      });
+      btn.disabled = Boolean(select.disabled);
+      wrap.classList.toggle("disabled", Boolean(select.disabled));
+    }
+    function isOpen() { return !menu.hidden; }
+    function highlight(index) {
+      var items = Array.prototype.slice.call(menu.children);
+      if (!items.length) return;
+      activeIndex = Math.max(0, Math.min(items.length - 1, index));
+      items.forEach(function (item, i) { item.classList.toggle("active", i === activeIndex); });
+      if (items[activeIndex] && items[activeIndex].scrollIntoView) items[activeIndex].scrollIntoView({ block: "nearest" });
+    }
+    function close(focusBack) {
+      if (!isOpen()) return;
+      menu.hidden = true;
+      wrap.classList.remove("open");
+      btn.setAttribute("aria-expanded", "false");
+      activeIndex = -1;
+      if (focusBack) btn.focus();
+    }
+    function openList() {
+      if (select.disabled) return;
+      closeVSelects(wrap);
+      menu.hidden = false;
+      wrap.classList.add("open");
+      btn.setAttribute("aria-expanded", "true");
+      menu.classList.remove("up");
+      var rect = btn.getBoundingClientRect();
+      var menuHeight = Math.min(menu.scrollHeight || 0, 280);
+      if (rect.bottom + menuHeight + 8 > window.innerHeight && rect.top - menuHeight - 8 > 0) menu.classList.add("up");
+      var items = Array.prototype.slice.call(menu.children);
+      var selectedIndex = items.findIndex(function (item) { return item.classList.contains("selected") && !item.disabled; });
+      var firstEnabled = items.findIndex(function (item) { return !item.disabled; });
+      highlight(selectedIndex >= 0 ? selectedIndex : firstEnabled);
+    }
+    function choose(index) {
+      var opts = options();
+      if (!opts[index] || opts[index].disabled) return;
+      var changed = select.selectedIndex !== index;
+      select.selectedIndex = index;
+      sync();
+      close(true);
+      if (changed) {
+        select.dispatchEvent(new Event("input", { bubbles: true }));
+        select.dispatchEvent(new Event("change", { bubbles: true }));
+      }
+    }
+    btn.addEventListener("click", function (event) {
+      event.stopPropagation();
+      if (isOpen()) close(false); else openList();
+    });
+    btn.addEventListener("keydown", function (event) {
+      var key = event.key;
+      var items = Array.prototype.slice.call(menu.children);
+      if (key === "ArrowDown" || key === "ArrowUp") {
+        event.preventDefault();
+        if (!isOpen()) { openList(); return; }
+        var dir = key === "ArrowDown" ? 1 : -1;
+        var next = activeIndex;
+        for (var step = 0; step < items.length; step += 1) {
+          next = (next + dir + items.length) % items.length;
+          if (!items[next].disabled) break;
+        }
+        highlight(next);
+      } else if (key === "Enter" || key === " ") {
+        event.preventDefault();
+        if (!isOpen()) openList(); else if (activeIndex >= 0) choose(activeIndex);
+      } else if (key === "Escape") {
+        if (isOpen()) { event.stopPropagation(); close(true); }
+      } else if (key === "Tab") {
+        close(false);
+      }
+    });
+    wrap._vselect = { sync: sync, close: close };
+    vselectList.push(wrap);
+    sync();
+  }
+  function upgradeNumberInput(input) {
+    if (!input || input.getAttribute("data-stepper") === "1") return;
+    if (input.type !== "number") return;
+    input.setAttribute("data-stepper", "1");
+    var wrap = document.createElement("div");
+    wrap.className = "num-wrap";
+    input.parentNode.insertBefore(wrap, input);
+    wrap.appendChild(input);
+    var btns = document.createElement("div");
+    btns.className = "num-btns";
+    var up = document.createElement("button");
+    up.type = "button";
+    up.className = "num-btn";
+    up.tabIndex = -1;
+    up.setAttribute("aria-label", T("dash.stepperUp"));
+    var down = document.createElement("button");
+    down.type = "button";
+    down.className = "num-btn";
+    down.tabIndex = -1;
+    down.setAttribute("aria-label", T("dash.stepperDown"));
+    btns.appendChild(up);
+    btns.appendChild(down);
+    wrap.appendChild(btns);
+    function step(dir) {
+      if (input.disabled || input.readOnly) return;
+      try { if (dir > 0) input.stepUp(); else input.stepDown(); } catch (error) { return; }
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+    up.addEventListener("click", function (event) { event.preventDefault(); event.stopPropagation(); step(1); });
+    down.addEventListener("click", function (event) { event.preventDefault(); event.stopPropagation(); step(-1); });
+  }
+  function upgradeWithin(node) {
+    if (!node || node.nodeType !== 1) return;
+    if (node.tagName === "SELECT") upgradeSelect(node);
+    if (node.tagName === "INPUT" && node.type === "number") upgradeNumberInput(node);
+    if (node.querySelectorAll) {
+      Array.prototype.forEach.call(node.querySelectorAll("select"), upgradeSelect);
+      Array.prototype.forEach.call(node.querySelectorAll('input[type="number"]'), upgradeNumberInput);
+    }
+  }
+  var upgradesInstalled = false;
+  function installUpgrades() {
+    if (upgradesInstalled) return;
+    upgradesInstalled = true;
+    upgradeWithin(document.body);
+    if (typeof MutationObserver === "undefined") return;
+    var observer = new MutationObserver(function (mutations) {
+      mutations.forEach(function (mutation) {
+        Array.prototype.forEach.call(mutation.addedNodes, upgradeWithin);
+      });
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    document.addEventListener("click", function (event) {
+      var target = event.target;
+      while (target && target !== document && !(target.closest && target.closest(".vselect"))) target = target.parentElement;
+      if (!target || target === document) closeVSelects(null);
+    });
+    window.addEventListener("resize", function () { closeVSelects(null); });
   }
   var toastTimer = null;
   function showToast(text, kind) {
@@ -456,7 +650,7 @@ function T(key, params) { var v = Object.prototype.hasOwnProperty.call(I18N.pack
     captureViewerData = null;
     var old = E("captureViewer");
     if (old) { old.hidden = true; old.textContent = ""; }
-    if (wasOpen && captureState && Array.isArray(captureState.entries)) renderCapture(captureState);
+    if (wasOpen && captureState && Array.isArray(captureState.entries)) { captureForceRender = true; renderCapture(captureState); }
   }
   function downloadCaptureRecord(record) {
     if (!record) return;
@@ -469,6 +663,103 @@ function T(key, params) { var v = Object.prototype.hasOwnProperty.call(I18N.pack
     anchor.click();
     document.body.removeChild(anchor);
     setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+  }
+  function clipText(text, max) {
+    var str = String(text === null || text === undefined ? "" : text);
+    if (str.length <= max) return str;
+    return str.slice(0, max) + T("dash.cap.more", { n: str.length - max });
+  }
+  function summarizeBlock(block) {
+    if (typeof block === "string") return block;
+    if (!block || typeof block !== "object") return JSON.stringify(block);
+    var type = String(block.type || "unknown");
+    if (type === "text") return String(block.text || "");
+    if (type === "thinking") return "[thinking] " + String(block.thinking || block.text || "");
+    if (type === "tool_use") return "[tool_use] " + String(block.name || "") + " · " + JSON.stringify(block.input || {});
+    if (type === "tool_result") {
+      var content = block.content;
+      if (Array.isArray(content)) content = content.map(summarizeBlock).join("\n");
+      return "[tool_result] " + String(content === undefined ? "" : (typeof content === "string" ? content : JSON.stringify(content)));
+    }
+    if (type === "image") return "[image]";
+    return "[" + type + "] " + JSON.stringify(block);
+  }
+  function renderBodyCategories(container, label, bodyText, defaultOpenMessages) {
+    var wrap = document.createElement("div");
+    wrap.className = "cap-cats";
+    var header = document.createElement("div");
+    header.className = "cap-cats-title";
+    header.textContent = label;
+    wrap.appendChild(header);
+    var parsed = null;
+    try { parsed = JSON.parse(String(bodyText)); } catch (error) { parsed = null; }
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      wrap.appendChild(capCategory(T("dash.cap.raw"), clipText(bodyText, 20000), false));
+      container.appendChild(wrap);
+      return;
+    }
+    function capCategory(title, text, open) {
+      var det = document.createElement("details");
+      det.className = "cap-cat";
+      if (open) det.open = true;
+      var sum = document.createElement("summary");
+      sum.textContent = title;
+      var pre = document.createElement("pre");
+      pre.className = "capture-pre cap-cat-pre";
+      pre.textContent = text;
+      det.appendChild(sum);
+      det.appendChild(pre);
+      return det;
+    }
+    if (Object.prototype.hasOwnProperty.call(parsed, "system")) {
+      var sys = parsed.system;
+      var sysText = typeof sys === "string" ? sys : (Array.isArray(sys) ? sys.map(summarizeBlock).join("\n\n") : JSON.stringify(sys));
+      wrap.appendChild(capCategory(T("dash.cap.systemPrompt") + " · " + sysText.length + T("dash.cap.chars"), clipText(sysText, 30000), false));
+    }
+    if (Array.isArray(parsed.tools)) {
+      var tools = parsed.tools;
+      var toolsDet = document.createElement("details");
+      toolsDet.className = "cap-cat cap-cat-group";
+      var toolsSum = document.createElement("summary");
+      toolsSum.textContent = T("dash.cap.tools") + " · " + tools.length + " · " + JSON.stringify(tools).length + T("dash.cap.chars");
+      toolsDet.appendChild(toolsSum);
+      var toolsBox = document.createElement("div");
+      toolsBox.className = "cap-cat-children";
+      tools.forEach(function (tool) {
+        var name = tool && tool.name ? String(tool.name) : "(unnamed)";
+        var det = capCategory(name + " · " + JSON.stringify(tool || {}).length + T("dash.cap.chars"), clipText(prettyMaybe(JSON.stringify(tool || {})), 8000), false);
+        toolsBox.appendChild(det);
+      });
+      toolsDet.appendChild(toolsBox);
+      wrap.appendChild(toolsDet);
+    }
+    if (Array.isArray(parsed.messages)) {
+      var messages = parsed.messages;
+      var messagesDet = document.createElement("details");
+      messagesDet.className = "cap-cat cap-cat-group";
+      if (defaultOpenMessages) messagesDet.open = true;
+      var mSum = document.createElement("summary");
+      mSum.textContent = T("dash.cap.messages") + " · " + messages.length;
+      messagesDet.appendChild(mSum);
+      var mBox = document.createElement("div");
+      mBox.className = "cap-cat-children";
+      messages.forEach(function (message, index) {
+        var role = message && message.role ? String(message.role) : "?";
+        var content = message ? message.content : null;
+        var lines = Array.isArray(content) ? content.map(summarizeBlock) : [summarizeBlock(content)];
+        var text = lines.join("\n");
+        var det = capCategory("#" + (index + 1) + " " + role + " · " + text.length + T("dash.cap.chars"), clipText(text, 8000), false);
+        mBox.appendChild(det);
+      });
+      messagesDet.appendChild(mBox);
+      wrap.appendChild(messagesDet);
+    }
+    var consumed = { system: true, tools: true, messages: true };
+    var others = {};
+    Object.keys(parsed).forEach(function (key) { if (!consumed[key]) others[key] = parsed[key]; });
+    if (Object.keys(others).length) wrap.appendChild(capCategory(T("dash.cap.other"), clipText(prettyMaybe(JSON.stringify(others)), 12000), false));
+    wrap.appendChild(capCategory(T("dash.cap.raw"), clipText(prettyMaybe(bodyText), 20000), false));
+    container.appendChild(wrap);
   }
   function fillCaptureDetail(container, record) {
     container.textContent = "";
@@ -513,10 +804,10 @@ function T(key, params) { var v = Object.prototype.hasOwnProperty.call(I18N.pack
     } else if (inbound.body === null || inbound.body === undefined) {
       appendCaptureBlock(container, T("dash.inboundRequestBody"), T("dash.noBody"));
     } else {
-      appendCaptureBlock(container, T("dash.capture.inboundTitleSuffix") + (inbound.truncated ? T("dash.truncated") : "") + T("dash.closingParen"), prettyMaybe(inbound.body));
+      renderBodyCategories(container, T("dash.capture.inboundTitleSuffix") + (inbound.truncated ? T("dash.truncated") : "") + T("dash.closingParen"), inbound.body, true);
     }
     if (upstream && upstream.changed) {
-      appendCaptureBlock(container, T("dash.capture.upstreamTitleSuffix") + (upstream.truncated ? T("dash.truncated") : "") + T("dash.closingParen"), prettyMaybe(upstream.body || ""));
+      renderBodyCategories(container, T("dash.capture.upstreamTitleSuffix") + (upstream.truncated ? T("dash.truncated") : "") + T("dash.closingParen"), upstream.body || "", true);
     }
   }
   function scrollToCaptureItem(id) {
@@ -532,6 +823,7 @@ function T(key, params) { var v = Object.prototype.hasOwnProperty.call(I18N.pack
       var result = await apiPost("/__cc_purge/api/capture", { action: "read", id: id });
       captureViewId = id;
       captureViewerData = result.record;
+      captureForceRender = true;
       renderCapture(captureState);
       scrollToCaptureItem(id);
     } catch (error) {
@@ -544,9 +836,25 @@ function T(key, params) { var v = Object.prototype.hasOwnProperty.call(I18N.pack
       ? T("dash.capturingRemaining") + Math.ceil((captureState.remainingMs || 0) / 1000) + T("dash.sSaved") + (captureState.count || 0) + " / " + captureState.maxEntries + T("dash.entriesPerEntryLimit") + captureState.maxBodyBytes + T("dash.bytes")
       : T("dash.capture.offHint");
     E("captureStatus").textContent = status;
+    var entries = Array.isArray(captureState.entries) ? captureState.entries : [];
+    var sig = JSON.stringify({
+      enabled: Boolean(captureState.enabled),
+      count: captureState.count || 0,
+      max: captureState.maxEntries || 0,
+      maxBytes: captureState.maxBodyBytes || 0,
+      viewId: captureViewId,
+      recordId: captureViewerData ? captureViewerData.id : null,
+      entries: entries.map(function (entry) {
+        return [entry.id, entry.status, entry.durationMs, entry.aborted, entry.inboundBytes, entry.upstreamBytes, entry.upstreamChanged, entry.inboundTruncated, entry.upstreamTruncated, entry.bodyOmittedReason];
+      })
+    });
+    if (!captureForceRender && sig === lastCaptureSig) return;
+    var animateOpen = captureViewId !== null && captureViewId !== lastCaptureOpenId;
+    var savedWindowY = window.scrollY || window.pageYOffset || 0;
+    var savedPres = [];
+    Array.prototype.forEach.call(E("captureList").querySelectorAll(".capture-detail pre"), function (pre) { savedPres.push(pre.scrollTop); });
     var list = E("captureList");
     list.textContent = "";
-    var entries = Array.isArray(captureState.entries) ? captureState.entries : [];
     if (!entries.length) {
       list.textContent = captureState.enabled ? T("dash.capture.emptyList") : T("dash.captureIsOff");
     }
@@ -602,14 +910,103 @@ function T(key, params) { var v = Object.prototype.hasOwnProperty.call(I18N.pack
       item.appendChild(row);
       if (isOpen) {
         var detailBox = document.createElement("div");
-        detailBox.className = "capture-detail";
+        detailBox.className = "capture-detail" + (animateOpen ? "" : " no-anim");
         if (captureViewerData && captureViewerData.id === entry.id) fillCaptureDetail(detailBox, captureViewerData);
         else detailBox.textContent = T("dash.captureDetail");
         item.appendChild(detailBox);
       }
       list.appendChild(item);
     });
+    var newPres = E("captureList").querySelectorAll(".capture-detail pre");
+    savedPres.forEach(function (top, index) { if (newPres[index]) newPres[index].scrollTop = top; });
+    if (savedWindowY) window.scrollTo(0, savedWindowY);
+    lastCaptureSig = sig;
+    lastCaptureOpenId = captureViewId;
+    captureForceRender = false;
     if (captureViewId && !entries.some(function (entry) { return entry.id === captureViewId; })) closeCaptureViewer();
+  }
+  function scrollToBackupItem(id) {
+    var items = document.querySelectorAll("[data-backup-id]");
+    for (var i = 0; i < items.length; i += 1) {
+      if (items[i].getAttribute("data-backup-id") === id) { items[i].scrollIntoView({ block: "nearest" }); return; }
+    }
+  }
+  function closeBackupDiff() {
+    backupDiffId = null;
+    backupDiffData = null;
+    renderBackups((lastData && lastData.admin && lastData.admin.backups) || []);
+  }
+  function fillBackupDiff(container, report) {
+    container.textContent = "";
+    var head = document.createElement("div");
+    head.className = "capture-detail-head";
+    var title = document.createElement("strong");
+    title.textContent = T("dash.backupDiffTitle") + (report && report.id ? " · " + report.id : "");
+    var closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.className = "secondary small";
+    closeBtn.textContent = T("dash.diffClose");
+    closeBtn.addEventListener("click", closeBackupDiff);
+    head.appendChild(title);
+    head.appendChild(closeBtn);
+    container.appendChild(head);
+    var files = report && Array.isArray(report.files) ? report.files : [];
+    var changed = files.filter(function (file) { return file.status !== "same"; });
+    if (!changed.length) {
+      var note = document.createElement("div");
+      note.className = "hint";
+      note.textContent = T("dash.diffNoChanges");
+      container.appendChild(note);
+      return;
+    }
+    changed.forEach(function (file) {
+      var block = document.createElement("div");
+      block.className = "diff-file";
+      var fh = document.createElement("div");
+      fh.className = "diff-file-head";
+      var nameEl = document.createElement("strong");
+      nameEl.textContent = file.path;
+      var badge = document.createElement("span");
+      badge.className = "pill " + (file.status === "changed" ? "warn" : file.status === "added" ? "ok" : "bad");
+      badge.textContent = file.status === "changed" ? T("dash.diffChanged") : file.status === "added" ? T("dash.diffAdded") : file.status === "removed" ? T("dash.diffRemoved") : T("dash.diffSame");
+      var counts = document.createElement("span");
+      counts.className = "diff-counts";
+      counts.textContent = "+" + (file.added || 0) + " / -" + (file.removed || 0) + (file.truncated ? " · " + T("dash.diffTruncated") : "");
+      fh.appendChild(nameEl);
+      fh.appendChild(badge);
+      fh.appendChild(counts);
+      block.appendChild(fh);
+      var opsBox = document.createElement("pre");
+      opsBox.className = "diff-lines capture-pre";
+      (file.ops || []).forEach(function (entry) {
+        var line = document.createElement("span");
+        line.className = "diff-line " + entry.op;
+        if (entry.op === "skip") line.textContent = "⋯";
+        else line.textContent = (entry.op === "add" ? "+ " : entry.op === "del" ? "- " : "  ") + entry.text;
+        opsBox.appendChild(line);
+      });
+      block.appendChild(opsBox);
+      container.appendChild(block);
+    });
+  }
+  function openBackupDiff(backup) {
+    if (backupDiffId === backup.id) { closeBackupDiff(); return; }
+    backupDiffId = backup.id;
+    backupDiffData = null;
+    renderBackups((lastData && lastData.admin && lastData.admin.backups) || []);
+    scrollToBackupItem(backup.id);
+    apiPost("/__cc_purge/api/backup/diff", { id: backup.id }).then(function (report) {
+      if (backupDiffId !== backup.id) return;
+      backupDiffData = report;
+      renderBackups((lastData && lastData.admin && lastData.admin.backups) || []);
+      scrollToBackupItem(backup.id);
+    }).catch(function (error) {
+      if (backupDiffId !== backup.id) return;
+      backupDiffId = null;
+      backupDiffData = null;
+      renderBackups((lastData && lastData.admin && lastData.admin.backups) || []);
+      setNotice("adminMessage", T("dash.diffFailed") + error.message, "bad");
+    });
   }
   function renderBackups(backups) {
     var list = E("backupList");
@@ -619,6 +1016,10 @@ function T(key, params) { var v = Object.prototype.hasOwnProperty.call(I18N.pack
       return;
     }
     backups.forEach(function (backup) {
+      var isOpen = backupDiffId === backup.id;
+      var entry = document.createElement("div");
+      entry.className = "backup-entry" + (isOpen ? " open" : "");
+      entry.setAttribute("data-backup-id", backup.id);
       var row = document.createElement("div");
       row.className = "backup-row";
       var meta = document.createElement("div");
@@ -632,7 +1033,16 @@ function T(key, params) { var v = Object.prototype.hasOwnProperty.call(I18N.pack
       row.appendChild(meta);
       var actions = document.createElement("div");
       actions.className = "button-row";
-      if (can("writeBackup") && !backup.damaged && backup.files !== null && backup.files !== undefined) {
+      actions.style.marginTop = "0";
+      var hasFiles = !backup.damaged && backup.files !== null && backup.files !== undefined;
+      if (can("writeBackup") && hasFiles) {
+        var diffButton = document.createElement("button");
+        diffButton.type = "button";
+        diffButton.className = "secondary";
+        diffButton.textContent = isOpen ? T("dash.diffClose") : T("dash.diff");
+        diffButton.setAttribute("data-backup-diff", backup.id);
+        diffButton.addEventListener("click", function () { openBackupDiff(backup); });
+        actions.appendChild(diffButton);
         var button = document.createElement("button");
         button.type = "button";
         button.className = "secondary";
@@ -671,13 +1081,14 @@ function T(key, params) { var v = Object.prototype.hasOwnProperty.call(I18N.pack
       if (can("writeBackup")) {
         var deleteButton = document.createElement("button");
         deleteButton.type = "button";
-        deleteButton.className = "secondary";
+        deleteButton.className = "secondary danger";
         deleteButton.textContent = T("dash.delete");
         deleteButton.addEventListener("click", async function () {
           if (!window.confirm(T("dash.deleteBackup") + backup.id + T("dash.thisCannotBeUndone"))) return;
           try {
             await apiPost("/__cc_purge/api/backup/delete", { id: backup.id });
             setNotice("adminMessage", T("dash.backupDeleted") + backup.id, "ok");
+            if (backupDiffId === backup.id) { backupDiffId = null; backupDiffData = null; }
             adminLoaded = false;
             await load();
           } catch (error) { setNotice("adminMessage", T("dash.deleteFailed") + error.message, "bad"); }
@@ -685,7 +1096,15 @@ function T(key, params) { var v = Object.prototype.hasOwnProperty.call(I18N.pack
         actions.appendChild(deleteButton);
       }
       row.appendChild(actions);
-      list.appendChild(row);
+      entry.appendChild(row);
+      if (isOpen) {
+        var diffBox = document.createElement("div");
+        diffBox.className = "backup-diff";
+        if (backupDiffData && backupDiffData.id === backup.id) fillBackupDiff(diffBox, backupDiffData);
+        else diffBox.textContent = T("dash.diffLoading");
+        entry.appendChild(diffBox);
+      }
+      list.appendChild(entry);
     });
   }
   function renderAudit(entries) {
@@ -1365,6 +1784,7 @@ function T(key, params) { var v = Object.prototype.hasOwnProperty.call(I18N.pack
     } catch (error) { setNotice("adminMessage", T("dash.failedToClearCapture") + error.message, "bad"); }
   });
   E("refreshCaptureBtn").addEventListener("click", load);
+  installUpgrades();
   schedule();
   load();
 })();

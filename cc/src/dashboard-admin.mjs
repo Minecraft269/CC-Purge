@@ -4,7 +4,7 @@
 import fs from "node:fs";
 import { statePaths } from "./paths.mjs";
 import { loadConfig, saveConfig, applyConfigUpdate } from "./config.mjs";
-import { applyBackupPolicy, createBackup, deleteBackup, listBackups, readBackupBundle, readBackupPolicy, restoreBackup, writeBackupPolicy } from "./backup.mjs";
+import { applyBackupPolicy, createBackup, deleteBackup, diffBackup, listBackups, readBackupBundle, readBackupPolicy, restoreBackup, writeBackupPolicy } from "./backup.mjs";
 
 export const EDITABLE_CONFIG_KEYS = Object.freeze([
   "enabled",
@@ -128,6 +128,10 @@ export function deleteDashboardBackup(stateRoot, id) {
 
 export function readDashboardBackupBundle(stateRoot, id) {
   return readBackupBundle(stateRoot, id);
+}
+
+export function diffDashboardBackup(stateRoot, id) {
+  return diffBackup(stateRoot, id);
 }
 
 export function pruneDashboardBackups(stateRoot) {
