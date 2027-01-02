@@ -30,7 +30,7 @@ Node built-ins only. Keep `.claude-plugin/plugin.json` version and `cc/src/const
 
 ## Localization (i18n)
 
-- User-facing text (CLI, `relay` subcommands, DSH import report, Dashboard HTML/JS) uses symbolic translation keys via `t("section.key", params)` (server/CLI, `cc/src/i18n.mjs`) or client-side `T("dash.…")` inside the Dashboard script. Never add new literal user-facing Chinese/English text inline — add the key to **every** `cc/locales/*.json` pack.
+- User-facing text (CLI, `relay` subcommands, DSH import report, Dashboard HTML/JS) uses symbolic translation keys via `t("section.key", params)` (server/CLI, `cc/src/i18n.mjs`) or client-side `T("dash.…")` inside the Dashboard script. Never add new literal user-facing Chinese/English text inline — add the key to **every** `cc/locales/*.json` pack. Keep keys short and semantic (`dash.capture.intro`, `dash.admin.lockedIntro`, `relay.stopped`); never derive keys from full translated sentences.
 - Languages are discovered from `cc/locales/*.json` at runtime; never hard-code a language count or list in code. Adding a language = adding one JSON file (plus `_meta.name`; `_meta.fallback` marks the fallback pack, `_meta.source` the source language `zh-CN`).
 - Missing keys fall back: selected pack → fallback pack → the key itself. Locale selection: CLI `--lang` > `CC_PURGE_LANG` > config `locale` > `LC_ALL/LC_MESSAGES/LANG` > OS; Dashboard `?lang=` > config `locale` > `Accept-Language` > env/OS > fallback.
 - `tests/unit.test.mjs` "every symbolic t()/T() message key is translated in every locale pack" fails when a key is missing from any pack; keep it green. Test helpers pin `CC_PURGE_LANG=zh-CN` so existing Chinese assertions stay valid.
